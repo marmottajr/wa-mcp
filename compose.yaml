@@ -55,6 +55,7 @@ services:
     secrets: [api_key_pepper, url_signing_key]
     environment:
       TZ: Europe/Lisbon
+      WA_MCP_WA_LOG: ${WA_MCP_WA_LOG:-WARN}   # INFO/DEBUG: logs da biblioteca whatsmeow (diagnóstico)
       WA_MCP_SENTINEL_FILE: /data/.wa-mcp-volume
       WA_MCP_SENTINEL_ID: ${WA_MCP_VOLUME_ID:?definir WA_MCP_VOLUME_ID no .env (bootstrap.sh)}
       # Acréscimos de âmbito (ativos a partir das Etapas 2b/2c/4a; aqui só configuração):
