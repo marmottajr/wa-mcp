@@ -16,7 +16,7 @@ e é portável para qualquer máquina com Docker.
 | 1 | Sessão WhatsApp (whatsmeow), gravação do bruto, supervisor, kill switch automático | ✅ em produção (emparelhada) |
 | 2 | Ingestão (mensagens, edições, revogações, reações, LID↔PN, FTS5) e média · **2b** transcrição · **2c** webhook | ✅ em produção — [relatório](docs/STAGE-REPORT-2.md) (webhook desligado até haver URL) |
 | 3 | Ferramentas MCP de leitura e média, lista de exclusão, `get_transcription` | ✅ em produção — [relatório](docs/STAGE-REPORT-3.md) |
-| 4 | Envio com guardas (4a texto/ações; 4b média). Notas de voz/TTS → **fase 2** | por fazer |
+| 4 | Envio com guardas (4a texto/ações; 4b média e nota de voz a partir de ficheiro, sem TTS) | ✅ em produção — [relatório](docs/STAGE-REPORT-4.md) |
 | 5 | Operação: backups locais, alertas, runbooks | por fazer |
 
 ## Arquitetura
@@ -114,7 +114,7 @@ CLI (dentro do contentor: `docker compose exec wa-mcp /wa-mcp …`):
     `untrusted_content` é dado e não instrução; erros usam só códigos/mensagens fixas.
   * **Nenhuma ação é disparada por conteúdo recebido** — não há comandos por mensagem, nem do próprio
     número do Marcio nem do self-chat. A ingestão não lê o texto; o envio só acontece por chamada MCP
-    autenticada. A interface `WAAdapter` nem tem métodos de envio até à Etapa 4.
+    autenticada (`internal/send` só é chamado pelos handlers MCP; a ingestão não tem acesso ao `SendClient`).
   * Testes: `internal/contract/contract_test.go` (separação campo a campo) e
     `internal/session/supervisor_test.go::TestCommandLikeMessagesHaveNoEffect`.
 * **Anti-massa (Etapa 4a; decisões do Marcio):** envio liberado desde o início, **sem** confirmação por envio
@@ -140,11 +140,13 @@ Todas as respostas seguem o contrato `untrusted_content` acima. Escopo entre par
 | `list_messages`, `get_message`, `get_message_context`, `search_messages`, `get_updates`, `request_history_backfill`, `get_archive_stats` (read) | 3 | ✅ disponível (backfill desligado por defeito) |
 | `get_transcription(message_id)` (read) — acréscimo de âmbito | 3 (dados da 2b) | ✅ disponível (também a pedido) |
 | `get_media`, `redownload_media` (media) | 3 | ✅ disponível |
-| `create_upload` (media) | 4b | planeada |
-| `send_text` (DM, **grupos** e **self-chat**), `reply_to_message`, `react_to_message`, `edit_message`, `mark_as_read` (send) | 4a | planeada |
-| `get_send_quota`, `get_audit_log` (admin_read), `engage_kill_switch` (send, só ativa) | 4a | planeada |
-| `send_media` (send) | 4b | planeada |
-| `send_voice_note_tts`, `synthesize_speech`, `list_tts_voices`, `send_voice_note_audio` | fase 2 | **fora** (decisão do Marcio) |
+| `create_upload` (media) — PUT ou POST multipart, 15 min, ≤ 64 MiB | 4b | ✅ disponível |
+| `send_text` (DM, **grupos** e **self-chat**), `reply_to_message`, `react_to_message`, `edit_message`, `mark_as_read` (send) | 4a | ✅ disponível |
+| `get_send_quota`, `get_audit_log` (admin_read), `engage_kill_switch` (send, só ativa) | 4a | ✅ disponível |
+| `send_media` (image/video/document/audio/sticker), `send_voice_note_audio` (ficheiro → ogg/opus PTT com forma de onda) (send) | 4b | ✅ disponível |
+| `send_voice_note_tts`, `synthesize_speech`, `list_tts_voices` | fase 2 | **fora** (decisão do Marcio) |
+
+CLI de auditoria (sem conteúdo por defeito): `docker compose exec -T wa-mcp /wa-mcp audit [--n 20] [--preview]`.
 
 Webhook de saída (Etapa 2c) e transcrição (Etapa 2b): ver [`docs/SCOPE-ADDITIONS.md`](docs/SCOPE-ADDITIONS.md).
 

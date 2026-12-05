@@ -153,3 +153,34 @@
     macOS); `ResetDerived` com `foreign_keys=OFF` na cópia. Nota: `messages.quoted_message_id` sem índice (fusões raras).
 37. **Logs:** saída do whatsmeow sempre redigida (texto entre aspas e números longos) e nível WARN; `query` redigida em `tool_calls`.
 38. **Schemas estáveis:** golden test + `docs/MCP-TOOLS.md` gerado (`UPDATE_GOLDEN=1`).
+
+## Registo de 05/12/2026 (noite) — Etapa 4 (envio com guardas)
+
+39. **Média antiga — opção a) do Marcio:** sem campanha de recuperação; `redownload_media` só a pedido (30/h).
+40. **Pipeline de envio único e serializado** (`internal/send.Service.Execute`, mutex): kill switch → envio ligado →
+    validação do destinatário (JID/E.164; nunca nome; status/broadcast/newsletter e `send_blocked` → `recipient_not_allowed`;
+    `mcp_denied` → `chat_denied`; grupo desconhecido → `not_found`) → idempotência (`client_request_id` + sha do pedido)
+    → quota de contactos novos (3/dia, 10/semana, sem confirmação) → limites → anti-repetição → dry-run → ligação →
+    auditoria `pending` + outbox → intervalo mínimo 3 s + 0–2 s → nova verificação do kill switch → envio → `sent|failed`.
+41. **Limites (janelas deslizantes sobre `send_audit`, só `outcome='sent'` não isentos):** global 40/h e 250/dia; por chat
+    6/min e 60/h; voz 10/h, média 20/h, reações 30/h, edições 20/h; `mark_as_read` 60/h à parte (não conta no global).
+    Reações e edições contam no global, não no limite por chat.
+42. **Isenções:** só o self-chat (PN/LID próprios) e `WA_MCP_SEND_EXEMPT_CHATS` (vazia até a Donna dar o JID do grupo
+    "Resumo de áudio"). Isentos continuam auditados (`limit_exempt=self_chat|allowlist`) e sujeitos ao kill switch,
+    à validação e à idempotência; não gastam quota de contactos novos.
+43. **Kill switch automático (read_only):** 3 falhas seguidas; > 2× o limite horário em tentativas em 10 min; ≥ 10
+    bloqueios de contacto novo/h (≥ 5/h só alerta). `halt` fecha o socket já (`Supervisor.Kick`) e não reconecta até
+    `wa-mcp killswitch off` (só CLI). Arranque: `Recover()` marca envios interrompidos como `failed` — nunca reenvia.
+44. **Repetição do mesmo `client_request_id`:** devolve o resultado anterior (`duplicate:true`) sem nova linha de auditoria;
+    com conteúdo diferente → `duplicate_request`. Dry-run e erros de validação não escrevem auditoria.
+45. **Sem pré-visualização de links** (o servidor nunca vai buscar URLs de terceiros) e **sem indicador "a escrever"**.
+46. **URLs de origem (`send_media` source.url):** só https, ≤ 3 redirecionamentos https, IP verificado no *dial*
+    (privados/loopback/link-local/CGNAT/multicast recusados), ≤ 25 MB. Uploads: PUT ou multipart, O_EXCL, sha opcional
+    verificado, MIME confirmado por *sniffing* (415 se não bater), apagados 1 h depois de usados/expirados.
+47. **Média enviada:** imagens recodificadas (remove EXIF; webp→jpeg), miniatura ≤ 320 px; vídeo via ffprobe/ffmpeg
+    (copia se já for h264/aac, senão transcodifica); nota de voz → ogg/opus mono 48 kHz 32 kbps, validada com ffprobe,
+    ≤ 15 min e ≤ 16 MB, forma de onda de 64 pontos. ffmpeg/ffprobe estáticos (`mwader/static-ffmpeg:7.1`) na imagem distroless.
+48. **Mensagens enviadas entram no arquivo** pelo mesmo caminho do bruto (`raw_events`, `sent_via=wa-mcp`, `source='sent'`),
+    determinístico no *reprocess*; a média enviada vai para o CAS (`media_files`).
+49. **`edit_message`:** só texto próprio, ≤ 15 min (`details.rule` `only_own_text` / `edit_window_15min`).
+    `reply_to_message`: a citação tem de ser do mesmo chat. `mark_as_read`: por defeito até à última recebida (≤ 7 dias).
