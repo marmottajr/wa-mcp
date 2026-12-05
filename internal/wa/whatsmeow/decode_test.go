@@ -2,6 +2,7 @@ package whatsmeow
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,5 +98,16 @@ func TestDecodeHistory(t *testing.T) {
 	}
 	if m1.Msg.Type != "revoked" || !m1.Msg.Revoked || m1.Info.SenderJID != "351911111111@s.whatsapp.net" {
 		t.Fatalf("m1 %+v", m1.Msg)
+	}
+}
+
+func TestRedact(t *testing.T) {
+	in := `Updating push name of 5531999998810@s.whatsapp.net from "Fulano" to 'Ciclano'`
+	out := Redact(in)
+	if strings.Contains(out, "Fulano") || strings.Contains(out, "Ciclano") || strings.Contains(out, "553199999") {
+		t.Fatalf("não mascarou: %s", out)
+	}
+	if !strings.Contains(out, "…8810@s.whatsapp.net") {
+		t.Fatalf("esperava os 4 últimos dígitos: %s", out)
 	}
 }

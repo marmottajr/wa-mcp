@@ -171,6 +171,11 @@ func cmdReprocess(ctx context.Context, cfg *config.Config, args []string) {
 	if pn == "" {
 		die("own_pn desconhecido (o serviço ainda não registou o número)")
 	}
+	fmt.Fprintln(os.Stderr, "dump natural antes do reprocessamento…")
+	before, beforeLines, err := process.NaturalDump(ctx, db)
+	if err != nil {
+		die("dump antes: %v", err)
+	}
 	if err := process.ResetDerived(ctx, db); err != nil {
 		die("%v", err)
 	}
@@ -194,6 +199,22 @@ func cmdReprocess(ctx context.Context, cfg *config.Config, args []string) {
 	for k, v := range p.Metrics.Snapshot() {
 		fmt.Printf("  %s=%d\n", k, v)
 	}
+	after, afterLines, err := process.NaturalDump(ctx, db)
+	if err != nil {
+		die("dump depois: %v", err)
+	}
+	fmt.Printf("\n%-20s %10s %10s %8s %8s %s\n", "tabela", "antes", "depois", "só_antes", "só_depois", "igual")
+	diffs := 0
+	for i := range before {
+		a, b := before[i], after[i]
+		oa, ob := process.DiffCounts(beforeLines[a.Table], afterLines[b.Table])
+		eq := a.SHA == b.SHA
+		if !eq {
+			diffs++
+		}
+		fmt.Printf("%-20s %10d %10d %8d %8d %v\n", a.Table, a.Rows, b.Rows, oa, ob, eq)
+	}
+	fmt.Printf("tabelas diferentes: %d\n", diffs)
 }
 
 // cmdDump: dump lógico (contagem + sha256 por tabela) para comparar arquivo vivo vs reprocess.

@@ -241,7 +241,7 @@ func waLogger() waLog.Logger {
 	if lvl == "" {
 		lvl = "WARN"
 	}
-	return waLog.Stdout("wa", lvl, false)
+	return wm.RedactingLogger(waLog.Stdout("wa", lvl, false)) // mascara números e texto entre aspas
 }
 
 func controlDir(cfg *config.Config) string {
