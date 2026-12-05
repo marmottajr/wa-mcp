@@ -135,6 +135,6 @@
     como bruto `other:GroupMeta` (reprocessável sem rede).
 30. **Notificações "a sincronizar" no telemóvel (05/12, 14:15 BRT):** o serviço não repete pedidos de
     history sync (RequireFullSync só vai no pareamento; nenhum código pede histórico/app state por ligação).
-    As notificações vieram da sincronização completa inicial (12:48→13:40 BRT, 123 lotes) interrompida e
+    As notificações vieram da sincronização completa inicial (12:48→13:40 BRT, 119 lotes) interrompida e
     retomada a cada reinício/teste meu (13:06–13:26) e das reconexões dos deploys. Para reduzir pedidos ao
     telemóvel, o *media retry* passou a 7 dias / 1 pedido por 2 min. Ver `SYNC_NOTIF.txt` no relatório.
