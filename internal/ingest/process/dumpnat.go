@@ -17,7 +17,12 @@ const ik = `(SELECT min(jx.jid) FROM jids jx WHERE jx.identity_id=%s)`
 
 func k(tpl, col string) string { return fmt.Sprintf(tpl, col) }
 
-var NaturalDumpSpec = []struct{ table, query string }{
+type natSpec struct{ table, query string }
+
+func (n natSpec) Table() string { return n.table }
+func (n natSpec) Query() string { return n.query }
+
+var NaturalDumpSpec = []natSpec{
 	{"identities", `SELECT ` + k(ik, "i.id") + ` AS k, display_name, is_business, is_me FROM identities i ORDER BY 1,2`},
 	{"jids", `SELECT jid, ` + k(ik, "j.identity_id") + `, kind, phone_e164 FROM jids j ORDER BY 1`},
 	{"lid_pn_map", `SELECT lid_jid, pn_jid FROM lid_pn_map ORDER BY 1,2`},

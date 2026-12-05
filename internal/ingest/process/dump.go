@@ -81,16 +81,28 @@ var derivedTables = []string{
 // ResetDerived apaga as tabelas derivadas e marca o bruto como por processar (SÓ para cópias:
 // `reprocess` usa-o sobre um VACUUM INTO, nunca sobre o arquivo vivo).
 func ResetDerived(ctx context.Context, db *sql.DB) error {
-	tx, err := db.BeginTx(ctx, nil)
+	// Numa cópia, as verificações de chaves estrangeiras não servem de nada e são quadráticas aqui
+	// (messages.quoted_message_id não tem índice: cada linha apagada varria a tabela inteira).
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys=OFF`); err != nil {
+		return err
+	}
+	defer conn.ExecContext(context.Background(), `PRAGMA foreign_keys=ON`)
+	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`PRAGMA defer_foreign_keys=ON`); err != nil {
-		return err
-	}
 	for _, t := range derivedTables {
-		if _, err := tx.Exec(`DELETE FROM ` + t); err != nil {
+		q := `DELETE FROM ` + t
+		if t == "messages_fts" {
+			q = `INSERT INTO messages_fts(messages_fts) VALUES('delete-all')`
+		}
+		if _, err := tx.Exec(q); err != nil {
 			return fmt.Errorf("limpar %s: %w", t, err)
 		}
 	}
