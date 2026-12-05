@@ -1,0 +1,77 @@
+# docker compose up -d   (a partir da raiz do repositório; ver README)
+# Portável: só depende do Docker. Dados do utilizador em ${DATA_DIR} (bind mounts);
+# bancos SQLite vivos SÓ no volume nomeado wa_db (nunca em bind mount do macOS — §1.7).
+name: wa-mcp
+services:
+  wa-mcp:
+    build:
+      context: .
+      args:
+        VERSION: ${TAG:-dev}
+    image: wa-mcp:${TAG:-dev}
+    command: run ${WA_MCP_RUN_FLAGS:-}
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=256m,mode=1777"]
+    volumes:
+      - wa_db:/data/db
+      - ${DATA_DIR:-./data}/media:/data/media
+      - ${DATA_DIR:-./data}/raw:/data/raw
+      - ${DATA_DIR:-./data}/snapshots:/data/snapshots
+      - ${DATA_DIR:-./data}/uploads:/data/uploads
+      - ${DATA_DIR:-./data}/pair:/data/pair
+      - ${DATA_DIR:-./data}/control:/data/control
+      - ./config.toml:/etc/wa-mcp/config.toml:ro
+    secrets: [api_key_pepper, url_signing_key]
+    environment:
+      TZ: Europe/Lisbon
+      # Acréscimos de âmbito (ativos a partir das Etapas 2b/2c/4a; aqui só configuração):
+      WA_MCP_WEBHOOK_URL: ${WA_MCP_WEBHOOK_URL:-}
+      WA_MCP_WEBHOOK_SECRET_FILE: /run/secrets/webhook_secret
+      WA_MCP_WEBHOOK_TYPES: ${WA_MCP_WEBHOOK_TYPES:-text,audio,ptt,image,video,document,sticker,location,contact}
+      WA_MCP_SEND_EXEMPT_CHATS: ${WA_MCP_SEND_EXEMPT_CHATS:-}
+    ports: ["127.0.0.1:8081:8081"]   # admin só no localhost; /mcp NÃO é publicado
+    networks: [edge, transcribe]
+    mem_limit: 1g
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+
+  cloudflared:
+    image: cloudflare/cloudflared:${CLOUDFLARED_TAG:-2026.12.0}
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token-file /run/secrets/cf_tunnel_token
+    secrets: [cf_tunnel_token]
+    networks: [edge]
+    depends_on: [wa-mcp]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+
+  # Etapa 2b (transcrição) — serviço reservado; ativar com: docker compose --profile transcribe up -d
+  whisper:
+    profiles: ["transcribe"]
+    build: { context: deploy/whisper }
+    image: wa-mcp-whisper:${WHISPER_TAG:-dev}
+    restart: unless-stopped
+    networks: [transcribe]           # rede interna: sem Internet
+    volumes: [whisper_models:/models]
+    read_only: true
+    tmpfs: ["/tmp:size=512m"]
+    mem_limit: 2g
+
+networks:
+  edge: {}
+  transcribe: { internal: true }
+
+volumes:
+  wa_db: {}
+  whisper_models: {}
+
+secrets:
+  api_key_pepper:  { file: ./secrets/api_key_pepper }
+  url_signing_key: { file: ./secrets/url_signing_key }
+  cf_tunnel_token: { file: ./secrets/cf_tunnel_token }

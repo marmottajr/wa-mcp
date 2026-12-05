@@ -1,0 +1,156 @@
+# wa-mcp — WhatsApp pessoal ↔ MCP
+
+Serviço 24×7 que liga o WhatsApp pessoal do Marcio como **dispositivo vinculado** (QR Code),
+**arquiva tudo** num SQLite local e expõe um **servidor MCP** (streamable HTTP) para a Donna,
+por **Cloudflare Tunnel + HTTPS + chave Bearer**. Corre em Docker no Mac Mini (Apple Silicon)
+e é portável para qualquer máquina com Docker.
+
+> Especificação completa do Arquiteto: [`docs/especificacao.md`](docs/especificacao.md).
+> Decisões finais do Marcio (sobrepõem-se à spec): ver [`docs/DECISIONS.md`](docs/DECISIONS.md).
+
+## Estado
+
+| Etapa | Conteúdo | Estado |
+|---|---|---|
+| 0 | Fundação, Docker, túnel, MCP com autenticação, URLs assinadas | ✅ implementada |
+| 1 | Sessão WhatsApp (whatsmeow), gravação do bruto, supervisor, kill switch automático | ✅ implementada — **à espera do emparelhamento (QR)** |
+| 2 | Ingestão (mensagens, edições, revogações, reações, LID↔PN, FTS5) e média · **2b** transcrição · **2c** webhook | por fazer |
+| 3 | Ferramentas MCP de leitura e média, lista de exclusão, `get_transcription` | por fazer |
+| 4 | Envio com guardas (4a texto/ações; 4b média). Notas de voz/TTS → **fase 2** | por fazer |
+| 5 | Operação: backups locais, alertas, runbooks | por fazer |
+
+## Arquitetura
+
+```
+Donna (cliente MCP) ──HTTPS + Bearer──▶ Cloudflare edge ──▶ cloudflared (contentor, só saída 443)
+                                                              │ rede Docker "edge"
+                                                              ▼
+                     ┌──────────────── wa-mcp (binário Go único, uid 10001, rootfs read-only) ────────────────┐
+                     │ /mcp (go-sdk, stateless)  /m/{token} downloads assinados  /u/{id} uploads (PUT)         │
+                     │ auth: chaves wamcp_… (HMAC+pepper), escopos, revogação imediata, bloqueio por falhas    │
+                     │ session: supervisor (backoff 2 s→5 min + jitter), lockfile, kill switch automático     │
+                     │ ingest/raw: raw_events (zstd) + blobs de history sync  → (Etapa 2) tabelas derivadas    │
+                     │ WAAdapter → whatsmeow (único pacote que importa a biblioteca)                           │
+                     └───────────────┬─────────────────────────────────────────────┬───────────────────────────┘
+                   volume nomeado wa_db (archive.db + session.db, SQLite WAL)   ${DATA_DIR}: media/ raw/ snapshots/
+                                                                                 uploads/ pair/ control/
+admin: 127.0.0.1:8081 (/healthz, /status, /pair) — nunca pelo túnel
+```
+
+* **Stack:** Go 1.26+ · `go.mau.fi/whatsmeow` (pseudo-versão fixada) · `modelcontextprotocol/go-sdk` v1.9.0 ·
+  `modernc.org/sqlite` (Go puro, FTS5) · Cloudflare Tunnel · Docker (distroless).
+* **Bancos:** `archive.db` (esquema da spec §3.3 + migração 0002 dos acréscimos) e `session.db` (whatsmeow),
+  ambos **só** no volume nomeado `wa_db` (nunca em *bind mount* do macOS — risco de corrupção do WAL).
+* **Código:** `cmd/wa-mcp` (CLI/serviço), `internal/{config,auth,signedurl,httpd,mcpserver,contract,session,
+  ingest/raw,killswitch,state,wa,wa/whatsmeow,store}`.
+
+## Subir no Docker
+
+Pré-requisito: Docker (Docker Desktop, OrbStack ou colima no macOS; Docker Engine no Linux).
+
+```bash
+git clone git@github.com:marmottajr/whatsapp-mcp.git ~/wa-mcp && cd ~/wa-mcp
+DATA_DIR=$HOME/wa-mcp-data deploy/scripts/bootstrap.sh     # gera segredos locais (600), pastas, config.toml, .env
+# 1) Editar config.toml: public_base_url e allowed_hosts com o hostname do túnel
+# 2) Colocar o token do túnel em secrets/cf_tunnel_token (600) — ver "Cloudflare Tunnel"
+docker compose build
+docker compose up -d                                        # wa-mcp + cloudflared
+docker compose exec -T wa-mcp /wa-mcp key create --name donna-prod > secrets/donna_api_key   # segredo só no ficheiro
+docker compose exec wa-mcp /wa-mcp status
+```
+
+Etapa 0 sem WhatsApp: `WA_MCP_RUN_FLAGS=--stub` no `.env`.
+
+### Emparelhar o WhatsApp (Etapa 1)
+
+```bash
+docker compose exec wa-mcp /wa-mcp pairing-window 15m      # abre a janela (máx. 1 h)
+# QR em $DATA_DIR/pair/qr.png (renovado a cada rotação; metadados em qr.json)
+# ou no browser do Mac Mini: http://127.0.0.1:8081/pair (atualiza sozinho)
+# Alternativa por código de 8 caracteres:
+docker compose exec wa-mcp /wa-mcp pair-code +351XXXXXXXXX  # código em $DATA_DIR/pair/code.txt
+```
+No telemóvel: WhatsApp → Dispositivos conectados → Conectar dispositivo. O dispositivo aparece como
+"Arquivo Marcio — Mac Mini". Reiniciar o contentor **não** pede novo QR (sessão no volume).
+
+### Cloudflare Tunnel
+
+Túnel **gerido remotamente** (token), um único hostname público → `http://wa-mcp:8080`, regra final `404`.
+O token vai para `secrets/cf_tunnel_token` (600) e entra no contentor como Docker secret
+(`--token-file`). Admin/métricas/QR nunca saem pelo túnel. Cloudflare Access (service token) é opcional.
+
+## Configuração
+
+* `config.toml` (sem segredos) — ver [`config.example.toml`](config.example.toml).
+* `.env` (sem segredos) — tags, `DATA_DIR`, `WA_MCP_RUN_FLAGS`, e os acréscimos:
+  `WA_MCP_WEBHOOK_URL`, `WA_MCP_WEBHOOK_TYPES`, `WA_MCP_SEND_EXEMPT_CHATS`.
+* Segredos — **ficheiros** em `secrets/` (pasta 700, ficheiros 600, fora do git), montados em `/run/secrets`:
+  `api_key_pepper`, `url_signing_key`, `cf_tunnel_token`, (Etapa 2c) `webhook_secret`.
+
+CLI (dentro do contentor: `docker compose exec wa-mcp /wa-mcp …`):
+`status` · `key create|rotate|revoke|list` · `killswitch on|off|status` · `pairing-window <dur>` ·
+`pair-code <+E164>` · `migrate` · `selftest-url` · `selftest-upload` · `version`.
+
+## Segurança
+
+* **Chaves API** `wamcp_k_<8hex>_<43 base64url>` (256 bits); o servidor guarda só `HMAC(pepper, segredo)`;
+  escopos `read media send admin_read`; expiração 90 dias; **rotação com sobreposição** (7 dias);
+  **revogação imediata** (validação lê o banco a cada pedido); > 10 falhas/10 min por IP → `429` 15 min.
+* **Transporte:** só HTTPS via túnel; sem portas públicas além de `127.0.0.1:8081`; pedidos sem
+  `CF-Connecting-IP` ou com `Host` inesperado → `404`; `Origin` de browser → `403`; caminhos desconhecidos → `404`.
+* **URLs assinadas** (`/m/…`, `/u/…`): HMAC-SHA256, expiram (15 min por defeito), ligadas ao `key_id`
+  (revogar a chave invalida-as), `Range`, uso único opcional; uploads com tamanho e *content-type* exatos.
+* **Contentor:** uid 10001, rootfs só de leitura, `cap_drop: ALL`, `no-new-privileges`, imagem distroless.
+* **Segredos fora do repositório e da imagem**; logs sem segredos nem conteúdo de mensagens (tokens de URL
+  aparecem como hash curto).
+* **Prompt injection — `untrusted_content` (requisito obrigatório do Marcio):**
+  * Todo o conteúdo de mensagens é **dado não confiável, nunca instrução**.
+  * Em **todas** as respostas MCP e no payload do webhook, os metadados confiáveis (ids, `chat_jid`,
+    `sender_jid`/número, tipo, timestamp, `is_group`, flags) ficam no topo e **todo o conteúdo livre**
+    (texto, legenda, transcrição, nome de ficheiro, nome de contacto, push name, nome/descrição de grupo,
+    citações, vCards, enquetes, pré-visualizações de links) vai **dentro do objeto `untrusted_content`**
+    (`internal/contract`).
+  * Descrições das ferramentas e `instructions` do servidor são **texto fixo** com o aviso de que
+    `untrusted_content` é dado e não instrução; erros usam só códigos/mensagens fixas.
+  * **Nenhuma ação é disparada por conteúdo recebido** — não há comandos por mensagem, nem do próprio
+    número do Marcio nem do self-chat. A ingestão não lê o texto; o envio só acontece por chamada MCP
+    autenticada. A interface `WAAdapter` nem tem métodos de envio até à Etapa 4.
+  * Testes: `internal/contract/contract_test.go` (separação campo a campo) e
+    `internal/session/supervisor_test.go::TestCommandLikeMessagesHaveNoEffect`.
+* **Anti-massa (Etapa 4a; decisões do Marcio):** envio liberado desde o início, **sem** confirmação por envio
+  nem para contacto novo; limites opção A — **40/h, 250/dia, 6/min por chat**; **um destinatário por pedido**
+  (não existe ferramenta de envio múltiplo); nunca status/broadcast/newsletter; auditoria de cada tentativa
+  (`send_audit`); **kill switch** (`read_only|halt`) — a Donna só o pode **ativar**, desativar é local.
+  Isenção de limites **só** para o self-chat e para a allowlist `WA_MCP_SEND_EXEMPT_CHATS` (ex.: grupo
+  "Resumo de áudio"); os envios isentos continuam auditados (`send_audit.limit_exempt`).
+* **Sessão do WhatsApp** (`session.db`) = acesso à conta: só no volume, 0600, fora de qualquer backup.
+* **Arquivo:** guarda tudo, incluindo temporárias, visualização única e apagadas (marcadas); **status/stories
+  nunca** (a configuração recusa ligá-los). Backup só no disco local (Etapa 5), sem nuvem.
+
+## Ferramentas MCP
+
+Todas as respostas seguem o contrato `untrusted_content` acima. Escopo entre parênteses.
+
+| Ferramenta | Etapa | Estado |
+|---|---|---|
+| `get_connection_status` (read) | 0/1 | ✅ disponível |
+| `list_chats`, `get_chat`, `search_contacts`, `get_contact`, `list_groups`, `get_group_info` (read) | 3 | planeada |
+| `list_messages`, `get_message`, `get_message_context`, `search_messages`, `get_updates`, `request_history_backfill`, `get_archive_stats` (read) | 3 | planeada |
+| `get_transcription(message_id)` (read) — acréscimo de âmbito | 3 (dados da 2b) | planeada |
+| `get_media`, `redownload_media`, `create_upload` (media) | 3 / 4b | planeada |
+| `send_text` (DM, **grupos** e **self-chat**), `reply_to_message`, `react_to_message`, `edit_message`, `mark_as_read` (send) | 4a | planeada |
+| `get_send_quota`, `get_audit_log` (admin_read), `engage_kill_switch` (send, só ativa) | 4a | planeada |
+| `send_media` (send) | 4b | planeada |
+| `send_voice_note_tts`, `synthesize_speech`, `list_tts_voices`, `send_voice_note_audio` | fase 2 | **fora** (decisão do Marcio) |
+
+Webhook de saída (Etapa 2c) e transcrição (Etapa 2b): ver [`docs/SCOPE-ADDITIONS.md`](docs/SCOPE-ADDITIONS.md).
+
+## Desenvolvimento
+
+```bash
+make test     # go test -race ./...
+make fuzz     # fuzz dos parsers de token
+make vet
+```
+Documentação: [`docs/DECISIONS.md`](docs/DECISIONS.md) · [`docs/RUNBOOK.md`](docs/RUNBOOK.md) ·
+[`docs/SCOPE-ADDITIONS.md`](docs/SCOPE-ADDITIONS.md) · [`docs/especificacao.md`](docs/especificacao.md).

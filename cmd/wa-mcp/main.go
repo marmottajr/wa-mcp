@@ -1,0 +1,395 @@
+// wa-mcp — serviço WhatsApp ↔ MCP. Subcomandos: run | migrate | status | healthcheck |
+// key {create,rotate,revoke,list} | killswitch {on,off,status} | pairing-window <dur> |
+// pair-code <+E164> | selftest-url | selftest-upload | version
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/marmottajr/whatsapp-mcp/internal/auth"
+	"github.com/marmottajr/whatsapp-mcp/internal/config"
+	"github.com/marmottajr/whatsapp-mcp/internal/httpd"
+	"github.com/marmottajr/whatsapp-mcp/internal/ingest/raw"
+	"github.com/marmottajr/whatsapp-mcp/internal/killswitch"
+	"github.com/marmottajr/whatsapp-mcp/internal/mcpserver"
+	"github.com/marmottajr/whatsapp-mcp/internal/session"
+	"github.com/marmottajr/whatsapp-mcp/internal/signedurl"
+	"github.com/marmottajr/whatsapp-mcp/internal/state"
+	"github.com/marmottajr/whatsapp-mcp/internal/store/sqlite"
+	wm "github.com/marmottajr/whatsapp-mcp/internal/wa/whatsmeow"
+)
+
+var version = "dev"
+
+func die(format string, a ...any) {
+	fmt.Fprintf(os.Stderr, "erro: "+format+"\n", a...)
+	os.Exit(1)
+}
+
+func main() {
+	cfgPath := os.Getenv("WA_MCP_CONFIG")
+	if cfgPath == "" {
+		cfgPath = "/etc/wa-mcp/config.toml"
+	}
+	if len(os.Args) < 2 {
+		die("uso: wa-mcp <run|migrate|status|healthcheck|key|killswitch|pairing-window|pair-code|selftest-url|selftest-upload|version>")
+	}
+	cmd, args := os.Args[1], os.Args[2:]
+	if cmd == "version" {
+		fmt.Println(version)
+		return
+	}
+	if cmd == "healthcheck" {
+		healthcheck()
+		return
+	}
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		die("%v", err)
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer cancel()
+	switch cmd {
+	case "run":
+		run(ctx, cfg, args)
+	case "migrate":
+		db := openArchive(ctx, cfg)
+		v, _ := sqlite.Migrate(ctx, db)
+		fmt.Println("schema_version", v)
+	case "status":
+		cmdStatus(ctx, cfg)
+	case "key":
+		cmdKey(ctx, cfg, args)
+	case "killswitch":
+		cmdKill(ctx, cfg, args)
+	case "pairing-window":
+		cmdPairWindow(cfg, args)
+	case "pair-code":
+		if len(args) != 1 || !strings.HasPrefix(args[0], "+") {
+			die("uso: wa-mcp pair-code +351XXXXXXXXX (exige pairing-window aberta)")
+		}
+		writeControl(cfg, "PAIR_PHONE", args[0])
+		fmt.Println("pedido registado; o código aparece em", filepath.Join(cfg.Paths.PairDir, "code.txt"))
+	case "selftest-url":
+		cmdSelftestURL(ctx, cfg, args)
+	case "selftest-upload":
+		cmdSelftestUpload(ctx, cfg, args)
+	default:
+		die("subcomando desconhecido %q", cmd)
+	}
+}
+
+func openArchive(ctx context.Context, cfg *config.Config) *sql.DB {
+	if err := os.MkdirAll(cfg.Paths.DBDir, 0o700); err != nil {
+		die("%v", err)
+	}
+	db, err := sqlite.OpenArchive(filepath.Join(cfg.Paths.DBDir, "archive.db"))
+	if err != nil {
+		die("%v", err)
+	}
+	if _, err := sqlite.Migrate(ctx, db); err != nil {
+		die("migração: %v", err)
+	}
+	return db
+}
+
+func keyStore(cfg *config.Config, db *sql.DB) *auth.Store {
+	pepper, err := cfg.ReadSecret("api_key_pepper")
+	if err != nil {
+		die("%v", err)
+	}
+	return &auth.Store{DB: db, Pepper: pepper}
+}
+
+func signer(cfg *config.Config) *signedurl.Signer {
+	k, err := cfg.ReadSecret("url_signing_key")
+	if err != nil {
+		die("%v", err)
+	}
+	return &signedurl.Signer{Key: k}
+}
+
+func run(ctx context.Context, cfg *config.Config, args []string) {
+	fs := flag.NewFlagSet("run", flag.ExitOnError)
+	stub := fs.Bool("stub", false, "Etapa 0: sem WhatsApp (estado fictício)")
+	fs.Parse(args)
+	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	loc, err := time.LoadLocation(cfg.Server.Timezone)
+	if err != nil {
+		loc = time.UTC
+	}
+	db := openArchive(ctx, cfg)
+	defer db.Close()
+	lock, err := session.AcquireLock(filepath.Join(cfg.Paths.DBDir, "wa-mcp.lock"))
+	if err != nil {
+		die("%v", err)
+	}
+	defer lock.Release()
+	for _, d := range []string{cfg.Paths.MediaDir, cfg.Paths.RawDir, cfg.Paths.UploadsDir, cfg.Paths.PairDir, controlDir(cfg)} {
+		_ = os.MkdirAll(d, 0o750)
+	}
+	ks := &killswitch.KS{DB: db, SentinelPath: filepath.Join(controlDir(cfg), "KILL")}
+	st := state.New(cfg.WA.DeviceName)
+	deps := &mcpserver.Deps{DB: db, State: st, KS: ks, Log: log, SendEnabled: cfg.Send.Enabled, Loc: loc, WarnExpiryDays: cfg.Auth.WarnBeforeExpiryDays}
+
+	var sup *session.Supervisor
+	if *stub {
+		st.SetState("stub")
+		deps.WAVersion = "n/a (stub)"
+	} else {
+		sdb, err := sqlite.OpenSession(filepath.Join(cfg.Paths.DBDir, "session.db"))
+		if err != nil {
+			die("%v", err)
+		}
+		_ = os.Chmod(filepath.Join(cfg.Paths.DBDir, "session.db"), 0o600)
+		ad, err := wm.New(ctx, sdb, wm.Options{DeviceName: cfg.WA.DeviceName, PlatformType: cfg.WA.PlatformType, RequireFullSync: cfg.WA.RequireFullSync})
+		if err != nil {
+			die("whatsmeow: %v", err)
+		}
+		defer ad.Close()
+		deps.WAVersion = ad.Version()
+		rs, err := raw.New(db, cfg.Paths.RawDir, cfg.Archive.Newsletters)
+		if err != nil {
+			die("%v", err)
+		}
+		sup = &session.Supervisor{Adapter: ad, DB: db, Raw: rs, KS: ks, State: st, Log: log, ControlDir: controlDir(cfg), PairDir: cfg.Paths.PairDir}
+	}
+	mcpserver.AppVersion = version
+	pub := &httpd.Public{DB: db, Keys: keyStore(cfg, db), Fails: auth.NewFailLimiter(cfg.Auth.MaxFailedPerIP10Min), Signer: signer(cfg),
+		MCP: mcpserver.New(deps), Log: log, MediaDir: cfg.Paths.MediaDir, UploadsDir: cfg.Paths.UploadsDir,
+		ProxyHdr: cfg.Server.TrustedProxyHdr, RequireProxy: cfg.Server.RequireProxy, AllowedHosts: cfg.Server.AllowedHosts, MaxMCPBody: 4 << 20}
+	srv := &http.Server{Addr: cfg.Server.Listen, Handler: pub.Handler(), ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 16 << 10, IdleTimeout: 120 * time.Second}
+	adm := &http.Server{Addr: cfg.Server.AdminListen, Handler: (&httpd.Admin{PairDir: cfg.Paths.PairDir, Status: func(r *http.Request) any { return mcpserver.BuildStatus(r.Context(), deps) }}).Handler(), ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			die("listen: %v", err)
+		}
+	}()
+	go func() {
+		if err := adm.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			die("admin: %v", err)
+		}
+	}()
+	log.Info("wa-mcp a correr", "version", version, "listen", cfg.Server.Listen, "admin", cfg.Server.AdminListen, "stub", *stub)
+	if sup != nil {
+		go func() {
+			if err := sup.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+				log.Error("supervisor", "err", err)
+			}
+		}()
+	}
+	<-ctx.Done()
+	sctx, c := context.WithTimeout(context.Background(), 10*time.Second)
+	defer c()
+	_ = srv.Shutdown(sctx)
+	_ = adm.Shutdown(sctx)
+}
+
+func controlDir(cfg *config.Config) string {
+	return filepath.Join(filepath.Dir(cfg.Paths.PairDir), "control")
+}
+
+func writeControl(cfg *config.Config, name, val string) {
+	d := controlDir(cfg)
+	_ = os.MkdirAll(d, 0o750)
+	if err := os.WriteFile(filepath.Join(d, name), []byte(val+"\n"), 0o640); err != nil {
+		die("%v", err)
+	}
+}
+
+func cmdPairWindow(cfg *config.Config, args []string) {
+	d := 15 * time.Minute
+	if len(args) > 0 {
+		var err error
+		if d, err = time.ParseDuration(args[0]); err != nil || d <= 0 || d > time.Hour {
+			die("duração inválida (máx. 1h)")
+		}
+	}
+	until := time.Now().Add(d)
+	writeControl(cfg, "PAIR_UNTIL", strconv.FormatInt(until.Unix(), 10))
+	fmt.Println("janela de emparelhamento aberta até", until.Format(time.RFC3339), "— QR em", filepath.Join(cfg.Paths.PairDir, "qr.png"))
+}
+
+func healthcheck() {
+	c := &http.Client{Timeout: 3 * time.Second}
+	r, err := c.Get("http://127.0.0.1:8081/healthz")
+	if err != nil || r.StatusCode != 200 {
+		os.Exit(1)
+	}
+}
+
+func cmdStatus(ctx context.Context, cfg *config.Config) {
+	c := &http.Client{Timeout: 3 * time.Second}
+	r, err := c.Get("http://127.0.0.1" + cfg.Server.AdminListen + "/status")
+	if err != nil {
+		die("serviço não responde: %v", err)
+	}
+	defer r.Body.Close()
+	var v any
+	json.NewDecoder(r.Body).Decode(&v)
+	b, _ := json.MarshalIndent(v, "", "  ")
+	fmt.Println(string(b))
+}
+
+func cmdKey(ctx context.Context, cfg *config.Config, args []string) {
+	if len(args) < 1 {
+		die("uso: key create|rotate|revoke|list")
+	}
+	db := openArchive(ctx, cfg)
+	ks := keyStore(cfg, db)
+	switch args[0] {
+	case "create":
+		fs := flag.NewFlagSet("create", flag.ExitOnError)
+		name := fs.String("name", "", "nome (ex.: donna-prod)")
+		scopes := fs.String("scopes", "read media send admin_read", "escopos")
+		exp := fs.Int("expiry-days", cfg.Auth.KeyDefaultExpiryDays, "dias até expirar (0 = sem)")
+		fs.Parse(args[1:])
+		if *name == "" {
+			die("--name obrigatório")
+		}
+		tok, k, err := ks.Create(ctx, *name, []string{*scopes}, *exp)
+		if err != nil {
+			die("%v", err)
+		}
+		fmt.Fprintf(os.Stderr, "chave criada: key_id=%s name=%s scopes=%q (o segredo vai só para stdout, uma única vez)\n", k.KeyID, k.Name, strings.Join(k.Scopes, " "))
+		fmt.Println(tok)
+	case "rotate":
+		if len(args) < 2 {
+			die("uso: key rotate <key_id>")
+		}
+		tok, k, err := ks.Rotate(ctx, args[1], time.Duration(cfg.Auth.RotateOverlapDays)*24*time.Hour, cfg.Auth.KeyDefaultExpiryDays)
+		if err != nil {
+			die("%v", err)
+		}
+		fmt.Fprintf(os.Stderr, "nova chave %s; a antiga %s expira em %d dias\n", k.KeyID, args[1], cfg.Auth.RotateOverlapDays)
+		fmt.Println(tok)
+	case "revoke":
+		if len(args) < 2 {
+			die("uso: key revoke <key_id> [motivo]")
+		}
+		reason := "cli"
+		if len(args) > 2 {
+			reason = strings.Join(args[2:], " ")
+		}
+		if err := ks.Revoke(ctx, args[1], reason); err != nil {
+			die("%v", err)
+		}
+		fmt.Println("revogada", args[1])
+	case "list":
+		keys, err := ks.List(ctx)
+		if err != nil {
+			die("%v", err)
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 2, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "KEY_ID\tNAME\tSCOPES\tEXPIRES\tREVOKED\tLAST_USED\tREPLACED_BY")
+		f := func(n sql.NullInt64) string {
+			if !n.Valid {
+				return "-"
+			}
+			return time.UnixMilli(n.Int64).Format("2006-01-02 15:04")
+		}
+		for _, k := range keys {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", k.KeyID, k.Name, strings.Join(k.Scopes, ","), f(k.ExpiresTS), f(k.RevokedTS), f(k.LastUsedTS), k.ReplacedBy.String)
+		}
+		tw.Flush()
+	default:
+		die("subcomando key desconhecido")
+	}
+}
+
+func cmdKill(ctx context.Context, cfg *config.Config, args []string) {
+	db := openArchive(ctx, cfg)
+	ks := &killswitch.KS{DB: db, SentinelPath: filepath.Join(controlDir(cfg), "KILL")}
+	if len(args) == 0 {
+		args = []string{"status"}
+	}
+	switch args[0] {
+	case "on":
+		mode := "read_only"
+		if len(args) > 1 {
+			mode = args[1]
+		}
+		s, err := ks.Engage(ctx, mode, "cli", "cli")
+		if err != nil {
+			die("%v", err)
+		}
+		fmt.Println(s.State)
+	case "off":
+		if err := ks.Off(ctx); err != nil {
+			die("%v", err)
+		}
+		fmt.Println("off")
+	default:
+		s, _ := ks.Get(ctx)
+		b, _ := json.Marshal(s)
+		fmt.Println(string(b))
+	}
+}
+
+// selftest-url: cria um ficheiro de teste no CAS e imprime uma URL assinada (Etapa 0, critério 4).
+func cmdSelftestURL(ctx context.Context, cfg *config.Config, args []string) {
+	fs := flag.NewFlagSet("selftest-url", flag.ExitOnError)
+	keyID := fs.String("key-id", "", "key_id (público) a que a URL fica ligada")
+	ttl := fs.Duration("ttl", 60*time.Second, "validade")
+	single := fs.Bool("single-use", false, "uso único")
+	fs.Parse(args)
+	if *keyID == "" {
+		die("--key-id obrigatório")
+	}
+	content := []byte(strings.Repeat("wa-mcp selftest 0123456789\n", 4096)) // ~110 KiB
+	sum := sha256.Sum256(content)
+	sha := hex.EncodeToString(sum[:])
+	p := filepath.Join(cfg.Paths.MediaDir, sha[:2], sha[2:4], sha+".txt")
+	_ = os.MkdirAll(filepath.Dir(p), 0o750)
+	if _, err := os.Stat(p); err != nil {
+		if err := os.WriteFile(p, content, 0o440); err != nil {
+			die("%v", err)
+		}
+	}
+	tok, exp, err := signer(cfg).Sign(signedurl.Claims{Kind: "m", KeyID: *keyID, Ref: sha, SingleUse: *single}, *ttl)
+	if err != nil {
+		die("%v", err)
+	}
+	fmt.Printf("%s/m/%s\nsha256=%s size=%d expires=%s\n", strings.TrimRight(cfg.Server.PublicBaseURL, "/"), tok, sha, len(content), exp.Format(time.RFC3339))
+}
+
+func cmdSelftestUpload(ctx context.Context, cfg *config.Config, args []string) {
+	fs := flag.NewFlagSet("selftest-upload", flag.ExitOnError)
+	keyID := fs.String("key-id", "", "key_id")
+	size := fs.Int64("size", 1024, "bytes esperados")
+	mimeT := fs.String("mime", "application/pdf", "content-type esperado")
+	fs.Parse(args)
+	if *keyID == "" {
+		die("--key-id obrigatório")
+	}
+	db := openArchive(ctx, cfg)
+	b := make([]byte, 8)
+	rand.Read(b)
+	id := "up_" + hex.EncodeToString(b)
+	now := time.Now()
+	_, err := db.ExecContext(ctx, `INSERT INTO uploads(upload_id,key_id,file_name,mime,expected_size,state,created_ts,expires_ts) VALUES(?,?,?,?,?,'reserved',?,?)`,
+		id, *keyID, "selftest.bin", *mimeT, *size, now.UnixMilli(), now.Add(15*time.Minute).UnixMilli())
+	if err != nil {
+		die("%v", err)
+	}
+	tok, exp, _ := signer(cfg).Sign(signedurl.Claims{Kind: "u", KeyID: *keyID, Ref: id, MaxBytes: *size, MIME: *mimeT}, 15*time.Minute)
+	fmt.Printf("%s/u/%s?t=%s\nexpires=%s\n", strings.TrimRight(cfg.Server.PublicBaseURL, "/"), id, tok, exp.Format(time.RFC3339))
+}

@@ -1,0 +1,104 @@
+package mcpserver
+
+import (
+	"context"
+	"database/sql"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/marmottajr/whatsapp-mcp/internal/contract"
+	"github.com/marmottajr/whatsapp-mcp/internal/killswitch"
+)
+
+type StatusIn struct{}
+
+type HistoryStatus struct {
+	State            string              `json:"state"`
+	LastBatchTS      *contract.Timestamp `json:"last_batch_ts,omitempty"`
+	Batches          int64               `json:"batches"`
+	MessagesReceived int64               `json:"messages_received"`
+}
+type ArchiveStatus struct {
+	LastEventTS           *contract.Timestamp `json:"last_event_ts,omitempty"`
+	RawEvents             int64               `json:"raw_events"`
+	UnprocessedEvents     int64               `json:"unprocessed_events"`
+	PendingMediaDownloads int64               `json:"pending_media_downloads"`
+}
+type LastDisconnect struct {
+	TS     contract.Timestamp `json:"ts"`
+	Reason string             `json:"reason"`
+}
+type Version struct {
+	App       string `json:"app"`
+	Whatsmeow string `json:"whatsmeow"`
+}
+type StatusOut struct {
+	State          string              `json:"state"`
+	OwnJID         string              `json:"own_jid,omitempty"`
+	DeviceName     string              `json:"device_name"`
+	ConnectedSince *contract.Timestamp `json:"connected_since,omitempty"`
+	LastDisconnect *LastDisconnect     `json:"last_disconnect,omitempty"`
+	HistorySync    HistoryStatus       `json:"history_sync"`
+	Archive        ArchiveStatus       `json:"archive"`
+	KillSwitch     killswitch.Status   `json:"kill_switch"`
+	SendEnabled    bool                `json:"send_enabled"`
+	PairingOpen    bool                `json:"pairing_window_open"`
+	Version        Version             `json:"version"`
+	Warnings       []string            `json:"warnings"`
+}
+
+func registerStatus(s *mcp.Server, d *Deps) {
+	addTool(s, d, "get_connection_status",
+		"Estado da ligação ao WhatsApp, do arquivo e das proteções (kill switch, envio). Primeira chamada de qualquer sessão. Sem parâmetros. Devolve só metadados.",
+		"read", func(ctx context.Context, _ StatusIn) (StatusOut, string) {
+			return BuildStatus(ctx, d), ""
+		})
+}
+
+func BuildStatus(ctx context.Context, d *Deps) StatusOut {
+	snap := d.State.Get()
+	out := StatusOut{State: snap.State, OwnJID: snap.OwnJID, DeviceName: snap.DeviceName, SendEnabled: d.SendEnabled,
+		PairingOpen: snap.PairingOpen, Version: Version{App: AppVersion, Whatsmeow: d.WAVersion}, Warnings: []string{}}
+	if snap.ConnectedSince > 0 {
+		t := contract.TS(snap.ConnectedSince, d.Loc)
+		out.ConnectedSince = &t
+	}
+	if snap.LastDisconnect != nil {
+		out.LastDisconnect = &LastDisconnect{TS: contract.TS(snap.LastDisconnect.TS, d.Loc), Reason: snap.LastDisconnect.Reason}
+	}
+	out.HistorySync = HistoryStatus{State: snap.HistoryState, Batches: snap.HistoryBatches, MessagesReceived: snap.HistoryMsgs}
+	if snap.LastBatchTS > 0 {
+		t := contract.TS(snap.LastBatchTS, d.Loc)
+		out.HistorySync.LastBatchTS = &t
+	}
+	if d.DB != nil {
+		var last sql.NullInt64
+		_ = d.DB.QueryRowContext(ctx, `SELECT count(*), COALESCE(SUM(processed_ts IS NULL),0), MAX(received_ts) FROM raw_events`).Scan(&out.Archive.RawEvents, &out.Archive.UnprocessedEvents, &last)
+		if last.Valid {
+			t := contract.TS(last.Int64, d.Loc)
+			out.Archive.LastEventTS = &t
+		}
+		_ = d.DB.QueryRowContext(ctx, `SELECT count(*) FROM download_jobs WHERE state IN ('queued','running','retry_wait')`).Scan(&out.Archive.PendingMediaDownloads)
+		if d.WarnExpiryDays > 0 {
+			var n int
+			lim := time.Now().Add(time.Duration(d.WarnExpiryDays) * 24 * time.Hour).UnixMilli()
+			_ = d.DB.QueryRowContext(ctx, `SELECT count(*) FROM api_keys WHERE revoked_ts IS NULL AND expires_ts IS NOT NULL AND expires_ts < ? AND replaced_by IS NULL`, lim).Scan(&n)
+			if n > 0 {
+				out.Warnings = append(out.Warnings, "api_key_expiring_soon")
+			}
+		}
+	}
+	if d.KS != nil {
+		out.KillSwitch, _ = d.KS.Get(ctx)
+	}
+	switch snap.State {
+	case "pairing_required":
+		out.Warnings = append(out.Warnings, "pairing_required")
+	case "client_outdated":
+		out.Warnings = append(out.Warnings, "client_outdated_update_whatsmeow")
+	case "stub":
+		out.Warnings = append(out.Warnings, "stage0_stub_no_whatsapp")
+	}
+	return out
+}

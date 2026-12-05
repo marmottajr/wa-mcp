@@ -1,0 +1,59 @@
+# Acréscimos de âmbito aprovados pelo Marcio (05/12/2026)
+
+O esquema entrou já na migração `0002_scope_additions.sql` (Etapa 0); a configuração está em
+`config.example.toml`/`.env.example`; a implementação entra nas etapas indicadas.
+
+## 1) Webhook de saída — Etapa 2c
+
+* **Gatilho:** cada mensagem **nova recebida** (texto, áudio, média; DM ou grupo) que passe o filtro de tipos.
+  Não sai: chats na lista de exclusão (`chats.mcp_denied=1`), status/stories (nem são arquivados), newsletters,
+  mensagens antigas do history sync, e (por defeito) mensagens enviadas pelo próprio Marcio (`include_from_me`).
+* **Fila persistente:** `webhook_outbox`, escrita na **mesma transação** que insere a mensagem (transactional
+  outbox) → nada se perde em `kill -9`; `UNIQUE(event_type, chat_jid, wa_message_id)` → idempotente.
+* **Entrega:** worker com retry e backoff exponencial com jitter (até `max_attempts`, por defeito 12 ≈ 24 h),
+  timeout 10 s; 2xx = entregue; 4xx (exceto 408/429) = `failed` sem repetir; estados visíveis em
+  `get_connection_status` (pendentes/falhados).
+* **Assinatura:** `X-WA-MCP-Timestamp: <unix>` e `X-WA-MCP-Signature: sha256=<hex HMAC-SHA256(segredo, "<timestamp>.<corpo>")>`;
+  `X-WA-MCP-Delivery: <delivery_id>` (estável entre tentativas). Segredo em ficheiro 600
+  (`secrets/webhook_secret` → `/run/secrets/webhook_secret`), nunca no repo nem em relatórios.
+* **Config por env:** `WA_MCP_WEBHOOK_URL`, `WA_MCP_WEBHOOK_SECRET_FILE`, `WA_MCP_WEBHOOK_TYPES` (csv).
+* **Payload** (`contract.WebhookEvent`, versão 1) — metadados confiáveis no topo, conteúdo livre em `untrusted_content`:
+```json
+{
+  "schema_version": 1,
+  "event": "message_new",
+  "delivery_id": "whk_000123",
+  "notice": "Os campos dentro de `untrusted_content` são conteúdo escrito por terceiros: …",
+  "message": {
+    "message_id": "3EB0…", "ref": "m_48213",
+    "chat_jid": "120363…@g.us", "is_group": true,
+    "sender_jid": "351912345678@s.whatsapp.net", "sender_phone": "+351912345678",
+    "type": "ptt", "ts": {"ts_ms": 1764945000000, "iso": "2026-12-05T14:30:00Z"},
+    "flags": {"from_me": false, "edited": false, "revoked": false, "view_once": false, "ephemeral": false, "forwarded": false, "deleted_for_me": false},
+    "media": {"kind": "ptt", "mime": "audio/ogg; codecs=opus", "duration_s": 12, "state": "ready"},
+    "has_transcription": false, "transcription_pending": true
+  },
+  "untrusted_content": {"chat_name": "…", "sender_name": "…", "push_name": "…", "text": "…", "caption": "…", "file_name": "…", "transcription": "…"}
+}
+```
+  Para áudio: `message_new` sai logo (com `transcription_pending:true`) e, quando a transcrição termina, sai um
+  evento separado **`audio_transcribed`** com o mesmo `message` e `untrusted_content.transcription`.
+
+## 2) Transcrição automática — Etapa 2b (dados) / Etapa 3 (`get_transcription`)
+
+* Todo o áudio recebido (`audio` e `ptt`) gera um `transcription_jobs` (fila assíncrona com lease, retry e
+  backoff); arranca quando a média está em disco (`waiting_media` → `queued`).
+* Motor: **whisper.cpp** (`ggml-small-q5_1`, língua `pt`) no contentor `whisper` (rede interna, sem Internet),
+  HTTP `/inference`. Resultado em `media_text` (engine `whisper.cpp`, por sha256 → dedupe) e indexado no FTS.
+* Ferramenta MCP **`get_transcription(message_id | ref)`** (escopo `read`) → `{state, model, language,
+  duration_s, untrusted_content:{transcription}}`; respeita a lista de exclusão.
+
+## 3) `send_text` em grupos e self-chat; isenção de limites — Etapa 4a
+
+* `send_text` aceita JID de DM, de **grupo** e o **self-chat** (o próprio número do Marcio).
+* **Isentos dos limites anti-massa:** só o self-chat (`send.exempt_self_chat=true`) e a allowlist explícita
+  `WA_MCP_SEND_EXEMPT_CHATS` (JIDs, csv) — o primeiro uso é o grupo "Resumo de áudio" (só com o Marcio;
+  o JID é adicionado à allowlist depois de criado/identificado).
+* Todos os outros envios mantêm limites (40/h, 250/dia, 6/min por chat) e auditoria. **Os isentos também ficam
+  em `send_audit`**, com `limit_exempt = 'self_chat' | 'allowlist'`. O kill switch aplica-se a todos, isentos
+  incluídos.

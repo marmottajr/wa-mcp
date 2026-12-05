@@ -1,0 +1,66 @@
+# config.toml — SEM segredos (os segredos são ficheiros em ./secrets → /run/secrets).
+[server]
+listen            = ":8080"          # só alcançável pela rede Docker 'edge' (cloudflared)
+admin_listen      = ":8081"          # publicado só em 127.0.0.1 do host
+public_base_url   = "https://wa-XXXXXXXX.example.com"
+allowed_hosts     = ["wa-XXXXXXXX.example.com"]
+timezone          = "Europe/Lisbon"
+trusted_proxy_hdr = "CF-Connecting-IP"
+require_proxy     = true             # pedidos sem CF-Connecting-IP → 404
+
+[mcp]
+inline_max_bytes        = 524288
+inline_max_upload_bytes = 2097152
+allow_remote_pairing    = false
+signed_url_ttl_default  = 900
+signed_url_ttl_max      = 3600
+
+[auth]
+key_default_expiry_days  = 90
+warn_before_expiry_days  = 14
+max_failed_per_ip_10min  = 10
+rotate_overlap_days      = 7
+
+[archive]                            # decisões do Marcio (05/12/2026)
+status       = false                 # status/stories NUNCA (validação recusa true)
+newsletters  = false
+ephemeral    = true                  # temporárias guardadas e marcadas
+view_once    = true                  # visualização única guardada e marcada
+revoked      = true                  # apagadas: original preservado + revoked_ts
+history_depth = "max"
+
+[wa]
+device_name       = "Arquivo Marcio — Mac Mini"
+platform_type     = "DESKTOP"        # validar na Etapa 1 se entrega mais histórico
+require_full_sync = true
+
+[send]                               # Etapa 4a. Marcio: envio liberado desde o início, sem confirmação
+enabled                       = false   # liga-se quando a Etapa 4a estiver implementada e testada
+require_new_recipient_confirm = false   # decisão do Marcio: sem confirmação, nem para contacto novo
+min_gap_ms        = 3000
+jitter_ms         = 2000
+per_chat_per_min  = 6                # opção A
+per_chat_per_hour = 60
+global_per_hour   = 40               # opção A
+global_per_day    = 250              # opção A
+max_text_chars    = 4096
+allowed_chat_types = ["dm", "group"] # nunca status/broadcast/newsletter
+exempt_self_chat  = true             # self-chat isento dos limites (continua auditado)
+exempt_chats      = []               # ou env WA_MCP_SEND_EXEMPT_CHATS (JIDs, csv) — ex.: grupo "Resumo de áudio"
+
+[webhook]                            # Etapa 2c. URL/segredo/tipos também por env
+enabled         = false
+url             = ""
+secret_file     = "/run/secrets/webhook_secret"
+types           = ["text","audio","ptt","image","video","document","sticker","location","contact"]
+include_from_me = false
+max_attempts    = 12
+timeout_s       = 10
+
+[transcribe]                         # Etapa 2b
+enabled   = false
+engine    = "whisper.cpp"
+url       = "http://whisper:8080/inference"
+model     = "ggml-small-q5_1"
+language  = "pt"
+max_attempts = 5
