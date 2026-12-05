@@ -28,6 +28,7 @@ import (
 
 	"github.com/marmottajr/whatsapp-mcp/internal/auth"
 	"github.com/marmottajr/whatsapp-mcp/internal/config"
+	"github.com/marmottajr/whatsapp-mcp/internal/guard"
 	"github.com/marmottajr/whatsapp-mcp/internal/httpd"
 	"github.com/marmottajr/whatsapp-mcp/internal/ingest/raw"
 	"github.com/marmottajr/whatsapp-mcp/internal/killswitch"
@@ -138,6 +139,21 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 	if err != nil {
 		loc = time.UTC
 	}
+	gd := guard.FromEnv()
+	if err := gd.Check(); err != nil {
+		fmt.Fprintln(os.Stderr, "wa-mcp: a recusar arrancar:", err)
+		os.Exit(78)
+	}
+	if gd.Enabled() {
+		go func() { // disco desmontado em funcionamento: falhar fechado (o Docker não rearranca sem o disco)
+			for range time.Tick(15 * time.Second) {
+				if err := gd.Check(); err != nil {
+					log.Error("disco de dados desapareceu; a terminar", "err", err)
+					os.Exit(78)
+				}
+			}
+		}()
+	}
 	db := openArchive(ctx, cfg)
 	defer db.Close()
 	lock, err := session.AcquireLock(filepath.Join(cfg.Paths.DBDir, "wa-mcp.lock"))
@@ -241,6 +257,9 @@ func cmdPairWindow(cfg *config.Config, args []string) {
 }
 
 func healthcheck() {
+	if err := guard.FromEnv().Check(); err != nil {
+		os.Exit(1)
+	}
 	c := &http.Client{Timeout: 3 * time.Second}
 	r, err := c.Get("http://127.0.0.1:8081/healthz")
 	if err != nil || r.StatusCode != 200 {

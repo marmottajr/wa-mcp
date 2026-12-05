@@ -50,11 +50,11 @@ Pré-requisito: Docker (Docker Desktop, OrbStack ou colima no macOS; Docker Engi
 
 ```bash
 git clone git@github.com:marmottajr/whatsapp-mcp.git ~/wa-mcp && cd ~/wa-mcp
-DATA_DIR=$HOME/wa-mcp-data deploy/scripts/bootstrap.sh     # gera segredos locais (600), pastas, config.toml, .env
+DATA_DIR=/Volumes/Dock/wa-mcp-data deploy/scripts/bootstrap.sh     # gera segredos locais (600), pastas, config.toml, .env
 # 1) Editar config.toml: public_base_url e allowed_hosts com o hostname do túnel
 # 2) Colocar o token do túnel em secrets/cf_tunnel_token (600) — ver "Cloudflare Tunnel"
 docker compose build
-docker compose up -d                                        # wa-mcp + cloudflared
+deploy/scripts/up.sh                                        # wa-mcp + cloudflared (recusa sem o disco de dados)
 docker compose exec -T wa-mcp /wa-mcp key create --name donna-prod > secrets/donna_api_key   # segredo só no ficheiro
 docker compose exec wa-mcp /wa-mcp status
 ```

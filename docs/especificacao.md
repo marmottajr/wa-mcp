@@ -1,11 +1,44 @@
 # WhatsApp ↔ MCP — Especificação Técnica
 
 **Projeto:** `wa-mcp` — serviço 24×7 que se liga ao WhatsApp pessoal do Marcio como dispositivo vinculado (QR Code), arquiva tudo e expõe um servidor MCP (streamable HTTP) para a Donna
-**Para:** Marcio Motta (cliente) · DevForge (implementação, só depois de aprovação)
+**Para:** Marcio Motta (cliente) · DevForge (já a implementar)
 **Autor:** Arquiteto
-**Data:** 05/12/2026 (hora de Lisboa)
-**Estado:** proposta v1.0 — **apenas desenho**. Não há repositório criado, nada foi enviado ao DevForge, ninguém foi contactado.
+**Data:** 05/12/2026 (hora de Lisboa) · **Atualizado:** 05/12/2026 (decisões finais do Marcio)
+**Estado:** v1.1 — o Marcio aprovou a especificação e o DevForge já está a implementá-la. As **decisões finais** abaixo prevalecem sobre o resto do documento.
 **Reaproveita:** `/workspace/arquitetura-whatsapp-archiver.md` (v1.0, 26/10/2026) — esquema de dados, pipeline de ingestão, política de mídia e backup. As diferenças estão no Anexo B.
+
+---
+
+## Decisões finais do Marcio (2026-12-05) — prevalecem sobre o resto do documento
+
+O Marcio aprovou a especificação e o DevForge já está a implementá-la. Tudo o que está nesta secção **prevalece** sobre qualquer texto anterior ou residual. As secções seguintes foram ajustadas para ficarem coerentes com isto.
+
+### Respostas às perguntas da secção 6.1
+
+| # | Decisão |
+|---|---|
+| 1 | **Opção A.** Subdomínio dedicado com parte aleatória (ex. `wa-k7q2x9.<zona>`). O DevForge escolhe a zona DNS disponível na conta Cloudflare do Marcio. |
+| 2 | **Adiada.** TTS e notas de voz sintéticas passam para uma **2.ª etapa**, posterior, com voz **local pt-BR** (não pt-PT). Ferramentas: `list_tts_voices`, `synthesize_speech`, `send_voice_note_tts`. |
+| 3 | **Limites da opção A** (40 mensagens/hora, 250/dia, 6/min por chat, 3 contactos novos/dia e 10/semana). **Sem confirmação por envio**, nem para contacto novo: a Donna envia direto quando o Marcio mandar. Auditoria e kill switch **mantêm-se**. A quota de contactos novos continua a aplicar-se (o 4.º novo no dia é bloqueado). |
+| 4 | **Opção A.** Guardar tudo e marcar como tal (temporárias, visualização única, apagadas). |
+| 5 | Backup **só local**, sem nuvem. Snapshot local e restic num disco local ou externo. **Sem** Cloudflare R2 nem Backblaze B2. |
+| 6 | **Opção A.** Não arquivar status/stories. A ferramenta `list_status_updates` **sai**. |
+| 7 | **Opção A.** Acesso total, com a lista de exclusão (`chats.mcp_denied`) pronta a ativar quando o Marcio quiser. |
+| 8 | **Opção C.** FileVault ligado, **sem UPS** e **sem mudanças no Mac Mini** (nem auto-login, nem desligar o FileVault). A Donna avisa se o serviço travar. |
+
+### Decisões adicionais de envio e entrega
+
+- O **envio fica ligado desde o início** (`send.enabled=true`). **Não** há período de 7 dias só a ler. A ordem de implementação (ler antes de enviar) mantém-se por dependência técnica, mas assim que as ferramentas de envio existirem ficam ativas.
+- `send_voice_note_tts`, `synthesize_speech` e `list_tts_voices` ficam na **2.ª etapa** (TTS, voz local pt-BR).
+- **`send_voice_note_audio` fica na 1.ª etapa.** Motivo: não depende do Piper nem de voz sintética; só precisa do ffmpeg, já presente no contentor principal para converter imagem/vídeo e gerar a forma de onda. Assim a Donna pode enviar uma nota de voz a partir de um áudio existente (ficheiro enviado por URL assinada ou multipart, ou mensagem já arquivada) sem esperar pela etapa de TTS. Na 1.ª etapa a origem `{audio_id}` (saída de `synthesize_speech`) **não existe**; entra na 2.ª etapa.
+
+### Cliente MCP da Donna (confirmado)
+
+- O MCP remoto é chamado a partir dos servidores do Grok Bot por HTTPS.
+- A revisão do protocolo é **desconhecida**: usar *streamable HTTP* atual, com **fallback compatível** para revisões anteriores (o SDK oficial negocia para baixo; validar na Etapa 0 contra o cliente real da Donna).
+- O cliente **aceita cabeçalhos estáticos**, por isso o **Cloudflare Access com service token fica recomendado** como camada extra (não é opcional).
+- O **IP de saída não é fixo**: **nada de allowlist por IP**.
+- A Donna tem uma máquina Linux com `curl`, capaz de GET/PUT em URL assinada, com mais de 100 GB livres. **Preferir URL assinada a base64** para ficheiros grandes. Para upload, aceitar **URL assinada e multipart**.
 
 ---
 
@@ -15,17 +48,17 @@
 |---|---|---|
 | Ligação ao WhatsApp | **whatsmeow** (Go, `go.mau.fi/whatsmeow`), fixado por pseudo-versão | Biblioteca mais completa para o nosso caso (history sync, media retry, edições, reações, ogg/opus), commits quase diários (último visto: 02/12/2026), sem navegador |
 | Serviço | **Um único binário Go** (`wa-mcp`) que faz ligação, ingestão, média, envio com guardas e servidor MCP | Um só processo escreve no banco; menos peças a falhar; fácil de empacotar em Docker |
-| SDK MCP | **SDK oficial Go** `modelcontextprotocol/go-sdk` v1.9.0 (30/11/2026), transporte *streamable HTTP* em modo *stateless* | Mesma linguagem do resto; oficial; funciona atrás de Cloudflare Tunnel sem afinidade de sessão |
+| SDK MCP | **SDK oficial Go** `modelcontextprotocol/go-sdk` v1.9.0 (30/11/2026), *streamable HTTP* *stateless*, com fallback para revisões anteriores | A revisão do protocolo da Donna é desconhecida; o SDK negocia para baixo. Validar na Etapa 0 |
 | Banco | **SQLite (WAL + FTS5)**: `archive.db` e `session.db`, **dentro de um volume nomeado do Docker** (não em *bind mount* do macOS) | Utilizador único, um escritor, backup trivial, pesquisa full-text embutida; evita o risco de corrupção de SQLite em *bind mounts* no macOS |
 | Média | **Ficheiros no disco do host** (*bind mount*), endereçados por SHA-256 (`media/ab/cd/<sha>.<ext>`) | Dedupe, integridade verificável, backup incremental simples |
-| TTS | **Piper local** (contentor próprio, vozes pt-PT) como padrão; fornecedor configurável (API opcional) | Texto não sai do Mac Mini; custo zero; M4 sobra; troca por API com uma linha de config |
+| TTS | **2.ª etapa**, posterior: Piper local com voz **pt-BR**; fornecedor configurável | Adiado pelo Marcio; o texto não sai do Mac Mini |
 | Áudio | **ffmpeg** no contentor principal → `ogg/opus` mono 48 kHz, 32 kbps, com forma de onda | Formato exato da nota de voz do WhatsApp |
-| Exposição | **Cloudflare Tunnel** (`cloudflared` em contentor) → HTTPS; **chave API forte** (`Authorization: Bearer`) com escopos e rotação; *Cloudflare Access service token* como camada extra opcional | Nenhuma porta aberta no router; só quem tem a chave entra |
-| Envio | Direto para a Donna, mas com **limites (por chat, global, destinatários novos), idempotência, humanização, kill switch e auditoria** | Protege a conta de comportamento tipo spam e de erros do agente |
-| Entrega | 6 etapas; **só leitura primeiro (≥ 7 dias)**, envio só depois | Reduz risco de ban e deteta problemas cedo |
+| Exposição | **Cloudflare Tunnel** → HTTPS; **chave API forte** (`Authorization: Bearer`) com escopos e rotação; **Cloudflare Access com service token** como camada extra recomendada | Nenhuma porta aberta no router; duas camadas (Access + chave). Sem allowlist por IP (o IP da Donna não é fixo) |
+| Envio | Ligado desde o início. A Donna envia direto quando o Marcio mandar, **sem confirmação por envio** (nem para contacto novo). Limites da opção A, idempotência, humanização, kill switch e auditoria | Protege a conta de comportamento tipo spam e de erros do agente |
+| Entrega | Etapas 0–5 na 1.ª entrega (envio incluído, sem quarentena de 7 dias). TTS na 2.ª etapa | A ordem técnica (ligar, ingerir, ler, enviar) mantém-se; o envio ativa-se assim que estiver implementado |
 
 **Princípios**
-1. **Nada do que foi arquivado é apagado.** Edições e revogações viram versões/marcas, nunca sobrescrevem o original.
+1. **Nada do que foi arquivado é apagado.** Edições, revogações, temporárias e visualização única ficam guardadas e **marcadas** como tal (decisão Q4).
 2. **A conta é do Marcio.** Todo o envio é auditado, limitado e com travão de emergência; a Donna pode **ativar** o kill switch mas só o Marcio o **desativa** (localmente).
 3. **O conteúdo das mensagens é dado não confiável.** Mensagens de terceiros podem conter instruções maliciosas (*prompt injection*). O servidor não obedece a nada que venha dentro de mensagens e as guardas de envio existem também por isso.
 4. **Segredos fora do repositório.** Nunca em git, nunca em logs, nunca em variáveis de ambiente quando houver alternativa (Docker secrets).
@@ -106,12 +139,12 @@
 | WhatsApp | `go.mau.fi/whatsmeow` (pseudo-versão fixada; hoje `v0.0.0-20261202155347-f9f3b1a41006`) | Atualização controlada |
 | SQLite | `mattn/go-sqlite3` com tag `sqlite_fts5` (CGO), usado via `sqlstore.NewWithDB` | Compilado **dentro** da imagem `arm64`/`amd64` (builder nativo). `modernc.org/sqlite` (Go puro) fica como alternativa a validar na Etapa 0 |
 | Migrações | SQL versionado embutido (`embed`) + `goose`, só para a frente | |
-| MCP | `github.com/modelcontextprotocol/go-sdk` **v1.9.0** | Negocia versões de protocolo até `2026-07-28` e recua para versões anteriores se o cliente for mais antigo; `StreamableHTTPOptions{Stateless: true, StreamKeepAlive: 30s}`. **Risco**: confirmar com a Donna a revisão do protocolo e o suporte a cabeçalhos custom (Etapa 0). Alternativa se houver incompatibilidade: `mark3labs/mcp-go` (a avaliar nessa altura) |
+| MCP | `github.com/modelcontextprotocol/go-sdk` **v1.9.0** | *Streamable HTTP* atual, *stateless*, `StreamKeepAlive: 30s`. A revisão do protocolo da Donna é desconhecida: o SDK negocia até `2026-07-28` e **recua** para revisões anteriores. Validar na Etapa 0 contra o cliente real. Cabeçalhos estáticos (Access) são suportados. Alternativa se houver incompatibilidade: `mark3labs/mcp-go` |
 | HTTP | `net/http` (Go 1.26) + middleware próprio (auth, rate limit, logs) | Sem framework |
 | Áudio/vídeo | **ffmpeg** + **ffprobe** na imagem | `libopus` obrigatório |
-| TTS | **Piper** (`OHF-Voice/piper1-gpl`, v1.9.0 de 03/12/2026) em contentor separado; interface `TTSProvider` | Piper é GPL-3.0: corre como processo/contentor separado (nada de *linking*) |
+| TTS | **2.ª etapa:** Piper (`OHF-Voice/piper1-gpl`) em contentor separado, voz **pt-BR**; interface `TTSProvider` | Fora da 1.ª entrega. Piper é GPL-3.0: corre como processo/contentor separado (nada de *linking*) |
 | Tunnel | `cloudflared` (imagem oficial) | Túnel gerido remotamente (token) |
-| Backup | `restic` (+ opcional Litestream numa fase 2) | |
+| Backup | `restic` **só local** (disco local ou externo). Sem destino na nuvem. Litestream fica como opção de fase posterior, também só para um disco local | |
 | Logs | `slog` (JSON) → stdout; rotação pelo Docker (`max-size`) | Sem conteúdo de mensagens |
 | Métricas | Prometheus em `127.0.0.1:8081/metrics` | Opcional |
 | Config | TOML + *Docker secrets* | |
@@ -124,7 +157,7 @@ flowchart LR
   subgraph Internet
     DONNA["Donna (Grok Bot)<br/>servidor Linux externo<br/>cliente MCP"]
     WA[(Servidores<br/>WhatsApp)]
-    CF["Cloudflare edge<br/>HTTPS · WAF · Access (opcional)"]
+    CF["Cloudflare edge<br/>HTTPS · WAF · Access (recomendado)"]
   end
 
   subgraph MAC["Mac Mini M4 (macOS) · Docker"]
@@ -139,10 +172,10 @@ flowchart LR
       MED["Média: fila · download · CAS · conversão"]
       ADP["WAAdapter → whatsmeow"]
     end
-    PIPER["piper (TTS)<br/>rede interna, sem internet"]
+    PIPER["piper (TTS, 2.ª etapa)<br/>rede interna, sem internet"]
     DB[("volume nomeado wa_db<br/>archive.db · session.db<br/>SQLite WAL")]
     FS[("pasta do host (bind mount)<br/>media/ · raw/ · snapshots/")]
-    BK["restic (launchd)<br/>disco externo + remoto cifrado"]
+    BK["restic (só local)<br/>disco local ou USB externo"]
   end
 
   DONNA -- "HTTPS + Bearer" --> CF --> CFD -- "http interno" --> MCP
@@ -161,8 +194,9 @@ flowchart LR
 
 Notas do desenho:
 - **Só `cloudflared` fala com a Internet pelo lado do tunnel**; o `wa-mcp` não publica portas no host (exceto o *admin* em `127.0.0.1`).
-- `piper` está numa rede Docker **interna** (sem acesso à Internet).
+- Quando existir (2.ª etapa), `piper` está numa rede Docker **interna** (sem acesso à Internet).
 - O volume `wa_db` está **no disco da VM Linux do Docker**, não no macOS (ver §1.7).
+- O contentor `piper` **só entra na 2.ª etapa** (TTS). Na 1.ª entrega o `compose` sobe `wa-mcp` e `cloudflared`.
 
 ### 1.7 Banco de dados: SQLite (WAL + FTS5) ou PostgreSQL?
 
@@ -187,19 +221,23 @@ O Marcio queria "dados numa pasta do host". Cumprimos isso para o que importa pa
 
 **Dois ficheiros:**
 - `session.db` — gerido pelo whatsmeow (chaves Signal, identidade, app-state, mapa LID, segredos de mensagens). **Equivale ao acesso à conta.** `_foreign_keys=on` obrigatório.
-- `archive.db` — o nosso esquema (§3). PRAGMAs: `journal_mode=WAL`, `synchronous=NORMAL` (`FULL` sem UPS), `foreign_keys=ON`, `busy_timeout=5000`, `temp_store=MEMORY`, `wal_autocheckpoint=1000`, `mmap_size=0` (evita surpresas em VM).
+- `archive.db` — o nosso esquema (§3). PRAGMAs: `journal_mode=WAL`, `synchronous=FULL` (não há UPS no Mac Mini, decisão Q8), `foreign_keys=ON`, `busy_timeout=5000`, `temp_store=MEMORY`, `wal_autocheckpoint=1000`, `mmap_size=0` (evita surpresas em VM).
 
-### 1.8 TTS (voz sintética)
+### 1.8 TTS (voz sintética) — **2.ª etapa, posterior**
+
+Fora da 1.ª entrega. Quando for implementada:
 
 | Opção | Prós | Contras |
 |---|---|---|
-| **Piper local** (pt-PT: `tugão`, `nathalie`, `paola`, `talesyntese`; marcadas em 13/11/2026 como utilizáveis comercialmente; retreinadas em nov/2026) | Privado (o texto não sai do Mac), grátis, rápido em CPU Apple Silicon, offline | Menos natural que as melhores vozes de API; vozes pt-BR existem mas confirmar a lista atual |
-| API (OpenAI TTS, ElevenLabs, Azure Neural pt-PT, Google) | Mais natural; mais vozes/estilos | Envia o texto (privado) a terceiros; custo; dependência de chave/rede |
+| **Piper local, voz pt-BR** (catálogo `rhasspy/piper-voices` em `pt/pt_BR/`; id exacto a fixar nesta etapa, com amostras para o Marcio ouvir) | Privado (o texto não sai do Mac), grátis, rápido em CPU Apple Silicon, offline | Menos natural que as melhores vozes de API |
+| API (OpenAI TTS, ElevenLabs, Azure Neural pt-BR, Google) | Mais natural; mais vozes/estilos | Envia o texto (privado) a terceiros; custo; dependência de chave/rede |
 | Voz clonada do Marcio | Realista | **Não recomendado**: consentimento, risco de abuso, confusão para quem recebe |
 
-**Recomendação: Piper local pt-PT como padrão** e interface `TTSProvider` com `piper` (padrão), `openai`, `elevenlabs`, `azure` (os três últimos desligados até haver chave). A voz e o fornecedor são **configuráveis** (config + parâmetro `voice` por chamada). Ver Pergunta 2 (o Marcio ouve amostras antes de escolher).
+**Escolha do Marcio: Piper local com voz pt-BR** (não pt-PT). Interface `TTSProvider` com `piper` (padrão); `openai`, `elevenlabs`, `azure` ficam disponíveis na config mas desligados. A voz e o fornecedor são configuráveis (config + parâmetro `voice` por chamada).
 
 Fluxo: `texto → (limpeza: URLs, emojis, números por extenso opcional) → Piper → WAV 22,05 kHz → ffmpeg → ogg/opus`. Texto longo é dividido por frases e concatenado (máx. por defeito: 1500 caracteres / 120 s por nota).
+
+Na 1.ª etapa, `send_voice_note_audio` usa o mesmo caminho ffmpeg (áudio existente → ogg/opus + forma de onda), **sem** Piper.
 
 ### 1.9 Conversão de áudio e média com ffmpeg
 
@@ -273,7 +311,7 @@ sequenceDiagram
   S-->>D: bytes (Cache-Control: no-store)
 ```
 
-**B) Donna envia nota de voz por TTS**
+**B) Donna envia nota de voz por TTS (2.ª etapa)**
 
 ```mermaid
 sequenceDiagram
@@ -365,9 +403,9 @@ quota:{hour_remaining, day_remaining, new_recipients_day_remaining}
 | `not_connected` | Sessão do WhatsApp offline (leituras continuam a funcionar com dados do arquivo) |
 | `kill_switch_active` | Envios bloqueados (devolve estado e motivo) |
 | `rate_limited` | Limite por chat/global/tipo excedido (devolve `retry_after_s`) |
-| `new_recipient_blocked` | Destinatário sem histórico e sem `confirm_new_recipient:true`, ou quota diária de novos esgotada |
+| `new_recipient_blocked` | Quota diária ou semanal de destinatários novos esgotada (não há confirmação por envio; a Donna envia direto até à quota) |
 | `recipient_not_allowed` | Tipo de chat proibido para envio (status, broadcast, newsletter) ou chat na lista de bloqueio |
-| `chat_denied` | Chat na *deny-list* de leitura (Pergunta 7) |
+| `chat_denied` | Chat na lista de exclusão de leitura (`chats.mcp_denied`; pronta, vazia por defeito — Q7) |
 | `duplicate_request` | Mesmo `client_request_id` com conteúdo diferente |
 | `media_unavailable` | Média expirada/não descarregável |
 | `media_too_large` | Acima do limite configurado |
@@ -498,16 +536,16 @@ Pede ao telemóvel mensagens mais antigas de um chat (history sync *on-demand*).
 
 ### 2.5 Média
 
-**Como a Donna recebe um ficheiro (decisão):** a Donna está num servidor remoto, logo a regra é:
+**Como a Donna recebe um ficheiro (decisão):** a Donna corre nos servidores do Grok Bot, tem `curl` e mais de 100 GB livres. **Preferir URL assinada a base64** para ficheiros grandes. O *fetch* envia também os cabeçalhos do Cloudflare Access (service token).
 
 | Modo | Quando | Como |
 |---|---|---|
-| **URL assinada temporária** (padrão) | Qualquer tamanho (até `media.max_download_mb`, padrão 100 MB) | `get_media` devolve `download_url` (`https://<host>/m/<token>`), válida **15 min** (máx. 60), token HMAC-SHA256 ligado ao `key_id`, ao ficheiro e à expiração; **suporta `Range`**; `Cache-Control: no-store`; opcional uso único. Se houver Cloudflare Access à frente, o *fetch* da Donna tem de enviar os cabeçalhos do service token (ou excluir `/m/*` do Access, confiando no HMAC) |
-| **Inline base64** (opcional) | Ficheiros pequenos (`≤ mcp.inline_max_bytes`, padrão **512 KiB**) e `delivery:"inline"` ou `"auto"` | Devolvido como conteúdo MCP `image`/`audio` (base64) ou campo `data_base64`. Acima do limite → erro `media_too_large` com sugestão de usar URL |
+| **URL assinada temporária** (padrão e preferido) | Qualquer tamanho (até `media.max_download_mb`, padrão 100 MB) | `get_media` devolve `download_url` (`https://<host>/m/<token>`), válida **15 min** (máx. 60), token HMAC-SHA256 ligado ao `key_id`, ao ficheiro e à expiração; **suporta `Range`**; `Cache-Control: no-store`; opcional uso único. O *fetch* da Donna envia `CF-Access-Client-Id` e `CF-Access-Client-Secret` (Access está recomendado; não excluir `/m/*` do Access) |
+| **Inline base64** (opcional, só ficheiros pequenos) | Ficheiros `≤ mcp.inline_max_bytes` (padrão **512 KiB**) e `delivery:"inline"` ou `"auto"` | Devolvido como conteúdo MCP `image`/`audio` (base64) ou campo `data_base64`. Acima do limite → erro `media_too_large` com sugestão de usar URL |
 | **`resource_link`** | Sempre que há URL | O resultado inclui também um item `resource_link` MCP com a URL e o mimetype |
 
 #### `get_media` · escopo `media`
-- **Parâmetros:** `MessageRef` (**obrig.**); `delivery` (`"url"|"inline"|"auto"`, padrão `auto` = inline se pequeno, senão URL); `ttl_seconds` (int, 60–3600, padrão 900); `wait_seconds` (int, 0–30, padrão 15; se a média ainda estiver a descarregar espera até este tempo); `single_use` (bool, padrão false).
+- **Parâmetros:** `MessageRef` (**obrig.**); `delivery` (`"url"|"inline"|"auto"`, padrão `url` — preferir URL assinada; `auto` = inline só se ≤ 512 KiB, senão URL); `ttl_seconds` (int, 60–3600, padrão 900); `wait_seconds` (int, 0–30, padrão 15; se a média ainda estiver a descarregar espera até este tempo); `single_use` (bool, padrão false).
 - **Retorno:** `{state:"ready|downloading|pending|expired|failed|not_available", kind, mime, size_bytes, file_name?, sha256, duration_s?, width?, height?, download_url?, expires_at?, data_base64?, thumbnail_base64? (≤ 20 KB, sempre que existir)}`
 - Mensagens *view-once*: só se o conteúdo tiver chegado ao dispositivo; senão `not_available`.
 
@@ -517,18 +555,13 @@ Força novo download ou *media retry* (pede ao telemóvel que refaça o upload) 
 - **Retorno:** `{state:"queued|retry_requested|already_ready", message:string}` (chamar `get_media` depois). Limitado: 30 por hora.
 
 #### `create_upload` · escopo `media`
-Reserva um *slot* para a Donna **enviar um ficheiro** a ser usado em `send_media`/`send_voice_note_audio` (evita base64 gigante no MCP).
-- **Parâmetros:** `file_name` (string, **obrig.**; saneado no servidor); `mime` (string, **obrig.**); `size_bytes` (int, **obrig.**; ≤ `media.max_upload_mb`, padrão 64); `sha256` (string hex, opc.; se dado, o servidor verifica).
-- **Retorno:** `{upload_id, upload_url, method:"PUT", headers:{"Content-Type":…}, expires_at (15 min)}`. A Donna faz `PUT upload_url` com o corpo binário e usa `upload_id` na ferramenta de envio. O `upload_url` já traz um token HMAC (ligado ao `upload_id`, tamanho e expiração), por isso o `PUT` **não** precisa do Bearer (se houver Cloudflare Access à frente, precisa dos cabeçalhos do service token). O ficheiro é apagado do disco 1 h depois de usado ou expirado.
+Reserva um *slot* para a Donna **enviar um ficheiro** a ser usado em `send_media`/`send_voice_note_audio` (evita base64 gigante no MCP). Aceita **URL assinada** (PUT) e **multipart** (POST).
+- **Parâmetros:** `file_name` (string, **obrig.**; saneado no servidor); `mime` (string, **obrig.**); `size_bytes` (int, **obrig.**; ≤ `media.max_upload_mb`, padrão 64); `sha256` (string hex, opc.; se dado, o servidor verifica); `method` (`"put"|"multipart"`, opc., padrão `"put"`).
+- **Retorno (PUT):** `{upload_id, upload_url, method:"PUT", headers:{"Content-Type":…}, expires_at (15 min)}`. A Donna faz `PUT upload_url` com o corpo binário e usa `upload_id` na ferramenta de envio.
+- **Retorno (multipart):** `{upload_id, upload_url, method:"POST", field:"file", headers:{"Content-Type":"multipart/form-data"}, expires_at}`. A Donna faz `POST upload_url` em `multipart/form-data` com o ficheiro no campo `file` (mais `sha256` se foi declarado). Mesmos limites de tamanho e *sniffing* de mimetype.
+- O `upload_url` já traz um token HMAC (ligado ao `upload_id`, tamanho, método e expiração), por isso o PUT/POST **não** precisa do Bearer; **precisa** dos cabeçalhos do Cloudflare Access. O ficheiro é apagado do disco 1 h depois de usado ou expirado.
 
-#### `list_tts_voices` · `read`
-- **Parâmetros:** `language` (string, opc., ex. `pt-PT`).
-- **Retorno:** `{provider, default_voice, voices:[{id, language, gender?, quality?, sample_url?}]}`
-
-#### `synthesize_speech` · `media`
-Gera áudio TTS **sem enviar** (para a Donna ou o Marcio ouvirem antes).
-- **Parâmetros:** `text` (string, **obrig.**, ≤ `tts.max_chars`); `voice` (string, opc.); `speed` (float 0.7–1.3, opc.); `format` (`"ogg_opus"|"mp3"`, padrão `ogg_opus`).
-- **Retorno:** `{audio_id, duration_s, size_bytes, download_url, expires_at}` — `audio_id` pode ser usado em `send_voice_note_audio` (`source:{audio_id}`).
+As ferramentas `list_tts_voices` e `synthesize_speech` estão na §2.8 (2.ª etapa).
 
 ### 2.6 Envio (escopo `send`, todas sujeitas às guardas de §4.6)
 
@@ -538,8 +571,9 @@ Parâmetros comuns a todas as ferramentas de envio:
 |---|---|---|---|
 | `to` | Recipient | sim | JID ou E.164. Nunca nome |
 | `client_request_id` | string ≤ 64 | recomendado | Idempotência |
-| `confirm_new_recipient` | bool | só para destinatários novos | Tem de ser `true` para escrever a quem nunca houve conversa (§4.6). Mesmo assim sujeito à quota diária de novos |
 | `dry_run` | bool | não | Valida e aplica limites **sem enviar** (devolve o que aconteceria) |
+
+Não há `confirm_new_recipient`. A Donna envia direto quando o Marcio mandar; a quota de destinatários novos (3/dia, 10/semana) aplica-se na mesma e devolve `new_recipient_blocked` quando esgotada.
 
 #### `send_text`
 - **Parâmetros:** (comuns) + `text` (string, **obrig.**, 1–4096); `mentions` (array de JID, opc.; só grupos; o texto deve conter `@número`); `link_preview` (bool, padrão true).
@@ -555,15 +589,13 @@ Envia imagem, vídeo, documento, áudio como ficheiro (não nota de voz) ou *sti
 - **Parâmetros:** (comuns) + `kind` (`"image"|"video"|"document"|"audio"|"sticker"`, **obrig.**); `source` (objeto, **obrig.**, **exatamente um** de: `{upload_id}` · `{url}` (https, o servidor descarrega com proteção SSRF; ≤ 25 MB) · `{base64, mime, file_name?}` (≤ `mcp.inline_max_upload_bytes`, padrão 2 MiB) · `{message_ref}` (reenviar média já arquivada)); `caption` (string, opc., ≤ 1024; não aplicável a áudio/sticker); `file_name` (string, opc.; documentos); `quoted` (MessageRef, opc.); `view_once` (bool, padrão false; imagem/vídeo); `strip_metadata` (bool, padrão true).
 - **Retorno:** `SendResult` + `{media:{mime,size_bytes,sha256}}`.
 
-#### `send_voice_note_tts`
-Sintetiza voz a partir de texto e envia como **nota de voz** (PTT, ogg/opus, forma de onda).
-- **Parâmetros:** (comuns) + `text` (string, **obrig.**, ≤ `tts.max_chars`); `voice` (string, opc.); `speed` (float, opc.); `quoted` (MessageRef, opc.).
-- **Retorno:** `SendResult` + `{duration_s, voice, tts_provider}`.
-
-#### `send_voice_note_audio`
-Envia como nota de voz um áudio existente (qualquer formato; é convertido para ogg/opus).
-- **Parâmetros:** (comuns) + `source` (objeto, **obrig.**, **exatamente um** de `{upload_id}` · `{audio_id}` (de `synthesize_speech`) · `{url}` · `{base64, mime}` · `{message_ref}`); `quoted` (opc.).
+#### `send_voice_note_audio` · **1.ª etapa**
+Envia como nota de voz um áudio existente (qualquer formato; é convertido para ogg/opus com forma de onda). **Não** depende de TTS. Fica na 1.ª entrega porque só precisa do ffmpeg já incluído no contentor principal (o mesmo usado para vídeo e miniaturas).
+- **Parâmetros:** (comuns) + `source` (objeto, **obrig.**, **exatamente um** de `{upload_id}` · `{url}` · `{base64, mime}` · `{message_ref}`); `quoted` (opc.).
 - **Retorno:** `SendResult` + `{duration_s}`.
+- A origem `{audio_id}` (saída de `synthesize_speech`) **só existe na 2.ª etapa**.
+
+`send_voice_note_tts` está na §2.8 (2.ª etapa).
 
 #### `react_to_message`
 - **Parâmetros:** `MessageRef` (**obrig.**); `emoji` (string, **obrig.**; um único emoji; `""` remove a reação); `client_request_id` (opc.).
@@ -583,7 +615,9 @@ Marca como lido (envia recibo de leitura; **o remetente vê os "vistos azuis"** 
 
 | Ferramenta | Decisão | Motivo |
 |---|---|---|
-| `list_status_updates` (ver *stories* de contactos) | **Incluída, desligada por defeito** (`archive.status=false`) | Dado muito sensível/pouco útil; depende da Pergunta 6 |
+| `list_status_updates` (ver *stories* de contactos) | **Excluída** (Q6) | Não se arquivam status/stories; a ferramenta sai |
+| `list_tts_voices`, `synthesize_speech`, `send_voice_note_tts` | **2.ª etapa** (voz local pt-BR) | Adiadas pelo Marcio; ver §2.8 |
+| `send_voice_note_audio` | **Incluída na 1.ª etapa** | Não depende de TTS; só ffmpeg |
 | `get_updates` (feed incremental) | **Incluída** | Essencial para a Donna acompanhar sem reler tudo |
 | `request_history_backfill` | **Incluída** (com teto) | Ajuda o backup a ir mais longe no passado |
 | `get_archive_stats` | **Incluída** | Dá confiança sobre o que o arquivo contém |
@@ -597,12 +631,25 @@ Marca como lido (envia recibo de leitura; **o remetente vê os "vistos azuis"** 
 | `transcribe_audio` (whisper.cpp local) | **Fase 2** (nome reservado) | A Donna pode descarregar o áudio e transcrever por si; reduz carga/complexidade |
 | `export_chat` (HTML/TXT/JSON) | **Fase 2**, via CLI local | Útil para restauro; não precisa de MCP |
 
-#### `list_status_updates` · `read` · **desligada por defeito**
-Só devolve dados se `archive.status=true` (Pergunta 6); caso contrário erro `disabled`.
-- **Parâmetros:** `sender_jid` (JID, opc.); `since` (Timestamp, opc.); `limit` (int, opc.).
-- **Retorno:** `{updates:[{sender_jid, sender_name, ts, expires_at, type, text?, media?}]}`
+**Lista da 1.ª etapa (28 ferramentas):** `get_connection_status`, `get_pairing_qr`, `get_archive_stats`, `list_chats`, `get_chat`, `search_contacts`, `get_contact`, `list_groups`, `get_group_info`, `list_messages`, `get_message`, `get_message_context`, `search_messages`, `get_updates`, `request_history_backfill`, `get_media`, `redownload_media`, `create_upload`, `send_text`, `reply_to_message`, `send_media`, `send_voice_note_audio`, `react_to_message`, `edit_message`, `mark_as_read`, `get_send_quota`, `get_audit_log`, `engage_kill_switch`.
 
-**Lista final (32 ferramentas):** `get_connection_status`, `get_pairing_qr`, `get_archive_stats`, `list_chats`, `get_chat`, `search_contacts`, `get_contact`, `list_groups`, `get_group_info`, `list_messages`, `get_message`, `get_message_context`, `search_messages`, `get_updates`, `request_history_backfill`, `get_media`, `redownload_media`, `create_upload`, `list_tts_voices`, `synthesize_speech`, `send_text`, `reply_to_message`, `send_media`, `send_voice_note_tts`, `send_voice_note_audio`, `react_to_message`, `edit_message`, `mark_as_read`, `get_send_quota`, `get_audit_log`, `engage_kill_switch`, `list_status_updates`.
+### 2.8 Ferramentas da 2.ª etapa (TTS, voz local pt-BR)
+
+Fora da 1.ª entrega. Quando esta etapa for implementada, o `compose` passa a incluir o contentor `piper`, com voz **pt-BR** (id a fixar com amostras). `send_voice_note_audio` ganha a origem `{audio_id}`.
+
+#### `list_tts_voices` · `read`
+- **Parâmetros:** `language` (string, opc., ex. `pt-BR`).
+- **Retorno:** `{provider, default_voice, voices:[{id, language, gender?, quality?, sample_url?}]}`
+
+#### `synthesize_speech` · `media`
+Gera áudio TTS **sem enviar** (para a Donna ou o Marcio ouvirem antes).
+- **Parâmetros:** `text` (string, **obrig.**, ≤ `tts.max_chars`); `voice` (string, opc.); `speed` (float 0.7–1.3, opc.); `format` (`"ogg_opus"|"mp3"`, padrão `ogg_opus`).
+- **Retorno:** `{audio_id, duration_s, size_bytes, download_url, expires_at}` — `audio_id` pode ser usado em `send_voice_note_audio` (`source:{audio_id}`).
+
+#### `send_voice_note_tts` · `send`
+Sintetiza voz a partir de texto e envia como **nota de voz** (PTT, ogg/opus, forma de onda).
+- **Parâmetros:** (comuns da §2.6) + `text` (string, **obrig.**, ≤ `tts.max_chars`); `voice` (string, opc.); `speed` (float, opc.); `quoted` (MessageRef, opc.).
+- **Retorno:** `SendResult` + `{duration_s, voice, tts_provider}`.
 
 ---
 
@@ -615,7 +662,7 @@ Só devolve dados se `archive.status=true` (Pergunta 6); caso contrário erro `d
 - **Pessoas ≠ JIDs.** O WhatsApp passou a usar `@lid` ao lado do número (`@s.whatsapp.net`); a mesma pessoa pode aparecer com os dois. `identities` agrupa-os; o JID nunca é chave de pessoa (evita o problema de chats duplicados visto no GOWA #956).
 - **Nada é apagado**: edições → `message_revisions`; revogação → `revoked_ts`; reação removida → `emoji` vazio.
 - **Uma só conta** por instância (tabela `account` com uma linha). Mudança de número = nova instância/banco; o arquivo antigo continua consultável.
-- Diferenças face ao arquivador anterior: sem `account_id` em todas as tabelas; **novas** tabelas `events_feed`, `api_keys`, `outbox`, `send_audit`, `new_recipients`, `kill_switch`, `tool_calls`, `uploads`, `url_tokens_used`, `status_updates`; colunas `chats.mcp_denied`, `chats.send_blocked`, `messages.sent_via`; FTS passou a uma coluna `body` + nomes.
+- Diferenças face ao arquivador anterior: sem `account_id` em todas as tabelas; **novas** tabelas `events_feed`, `api_keys`, `outbox`, `send_audit`, `new_recipients`, `kill_switch`, `tool_calls`, `uploads`, `url_tokens_used`; colunas `chats.mcp_denied` (lista de exclusão, vazia por defeito — Q7), `chats.send_blocked`, `messages.sent_via`; FTS passou a uma coluna `body` + nomes. A tabela `status_updates` do desenho inicial **não é criada** (Q6: não se arquivam status).
 
 ### 3.2 Diagrama ER (resumo)
 
@@ -651,7 +698,7 @@ erDiagram
 -- archive.db — esquema v1 (SQLite >= 3.43, FTS5)
 -- Conversões: tempos = INTEGER epoch em ms UTC; booleanos = INTEGER 0/1;
 -- SHA-256 = TEXT hex minúsculo (64); JIDs = TEXT canónico sem sufixo de dispositivo.
--- PRAGMAs na ligação: journal_mode=WAL; synchronous=NORMAL; foreign_keys=ON;
+-- PRAGMAs na ligação: journal_mode=WAL; synchronous=FULL; foreign_keys=ON;
 --                     busy_timeout=5000; temp_store=MEMORY; mmap_size=0
 -- ============================================================
 
@@ -980,18 +1027,7 @@ CREATE TABLE call_log (
   outcome         TEXT                          -- missed|rejected|answered|unknown
 );
 
--- Stories/estados (só preenchida se archive.status=true)
-CREATE TABLE status_updates (
-  id              INTEGER PRIMARY KEY,
-  sender_jid      TEXT NOT NULL,
-  wa_message_id   TEXT NOT NULL,
-  ts              INTEGER NOT NULL,
-  expires_ts      INTEGER,
-  type            TEXT NOT NULL,
-  text            TEXT,
-  message_media_ref INTEGER,
-  UNIQUE (sender_jid, wa_message_id)
-);
+-- status_updates: NÃO CRIAR (Q6 — não se arquivam status/stories).
 
 -- ---------- Pesquisa full-text ----------
 -- Sem 'content': o índice é mantido pela aplicação (rowid = messages.id).
@@ -1225,7 +1261,7 @@ wa-mcp/
 │   │   ├── humanize/              # atrasos, "a escrever/gravar"
 │   │   ├── killswitch/            # estados, gatilhos automáticos
 │   │   └── audit/                 # send_audit, tool_calls
-│   ├── tts/                       # interface TTSProvider; piper/, openai/, elevenlabs/, azure/
+│   ├── tts/                       # 2.ª etapa: interface TTSProvider; piper/, openai/, elevenlabs/, azure/
 │   ├── mcp/
 │   │   ├── server.go              # go-sdk, StreamableHTTPHandler (stateless)
 │   │   ├── auth/                  # chaves, escopos, rate limit de falhas
@@ -1233,7 +1269,7 @@ wa-mcp/
 │   │   └── errors/                # códigos tipados
 │   ├── httpd/
 │   │   ├── signedurl/             # /m/{token}  (HMAC, Range)
-│   │   ├── upload/                # /u/{id}     (PUT com limites)
+│   │   ├── upload/                # /u/{id}     (PUT assinado e POST multipart)
 │   │   └── admin/                 # 127.0.0.1:8081 (health, métricas, /pair)
 │   ├── store/
 │   │   ├── migrations/            # 0001_init.sql … (embed)
@@ -1246,7 +1282,7 @@ wa-mcp/
 │   ├── compose.yaml
 │   ├── Dockerfile                 # multi-stage, multi-arch (arm64, amd64)
 │   ├── cloudflared/README.md      # passos de criação do túnel (sem token)
-│   ├── piper/Dockerfile           # TTS (versão e vozes fixadas)
+│   ├── piper/Dockerfile           # 2.ª etapa: TTS (versão e vozes pt-BR fixadas)
 │   ├── launchd/pt.motta.wa-mcp-backup.plist
 │   └── scripts/                   # secrets-from-keychain.sh, backup.sh, restore.sh
 ├── docs/
@@ -1313,12 +1349,13 @@ services:
     healthcheck: { test: ["CMD", "/wa-mcp", "healthcheck"], interval: 30s, timeout: 5s, retries: 3 }
     logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
 
-  piper:
-    image: wa-mcp-piper:${PIPER_TAG}
-    restart: unless-stopped
-    networks: [tts]                  # rede interna: sem Internet
-    volumes: [piper_voices:/voices]
-    mem_limit: 1g
+  # piper: só na 2.ª etapa (TTS, voz pt-BR). Não sobe na 1.ª entrega.
+  # piper:
+  #   image: wa-mcp-piper:${PIPER_TAG}
+  #   restart: unless-stopped
+  #   networks: [tts]
+  #   volumes: [piper_voices:/voices]
+  #   mem_limit: 1g
 
   cloudflared:
     image: cloudflare/cloudflared:${CLOUDFLARED_TAG}
@@ -1349,7 +1386,7 @@ secrets:
 [server]
 listen            = ":8080"          # só alcançável pela rede Docker 'edge'
 admin_listen      = ":8081"
-public_base_url   = "https://wa-XXXXXX.example.com"   # usado nas URLs assinadas
+public_base_url   = "https://wa-XXXXXX.<zona>"        # subdomínio aleatório; o DevForge escolhe a zona Cloudflare do Marcio
 timezone          = "Europe/Lisbon"
 trusted_proxy_hdr = "CF-Connecting-IP"
 
@@ -1366,15 +1403,15 @@ warn_before_expiry_days = 14
 max_failed_per_ip_10min = 10         # depois: 429 + alerta
 
 [archive]
-status              = false          # stories/estados (Pergunta 6)
+status              = false          # Q6: não arquivar status/stories (e não expor ferramenta)
 newsletters         = false
-ephemeral           = true           # guardar mensagens temporárias (Pergunta 4)
-view_once           = true
+ephemeral           = true           # Q4: guardar temporárias e marcar
+view_once           = true           # Q4: guardar visualização única e marcar
 media_max_file_mb   = 512
 history_depth       = "max"          # pedido no emparelhamento
 
 [send]
-enabled                    = false   # ligar só na Etapa 4, depois de ≥ 7 dias só a ler
+enabled                    = true    # ligado desde o início (decisão do Marcio)
 min_gap_ms                 = 3000
 jitter_ms                  = 2000
 per_chat_per_min           = 6
@@ -1402,10 +1439,10 @@ url_fetch_max_mb  = 25               # send_media {url}
 ffmpeg_timeout_s  = 60
 strip_exif        = true
 
-[tts]
+[tts]                                  # só na 2.ª etapa; ignorado na 1.ª entrega
 provider     = "piper"               # piper | openai | elevenlabs | azure
-default_voice = "pt_PT-tugão-medium" # confirmar o id exato na Etapa 0
-language     = "pt-PT"
+default_voice = "pt_BR-<voz>-medium" # id exacto a fixar na 2.ª etapa (voz local pt-BR)
+language     = "pt-BR"
 max_chars    = 1500
 max_seconds  = 120
 piper_url    = "http://piper:5000"
@@ -1430,15 +1467,15 @@ healthchecks_ping_url_file = ""      # opcional (secret); dead-man's switch
 
 | # | Ameaça | Impacto | Controlo principal |
 |---|---|---|---|
-| T1 | Fuga da chave API da Donna | Ler e enviar como o Marcio | Chave com escopos, rotação, expiração, revogação imediata, limites de envio, kill switch, auditoria, camada Cloudflare opcional (IP/Access) |
+| T1 | Fuga da chave API da Donna | Ler e enviar como o Marcio | Chave com escopos, rotação, expiração, revogação imediata, limites de envio, kill switch, auditoria, **Cloudflare Access** (sem allowlist por IP) |
 | T2 | Força bruta / varredura do endpoint | Acesso indevido | Chave de 256 bits, *rate limit* de falhas (app + Cloudflare WAF), hostname não óbvio, 404 em qualquer caminho desconhecido |
 | T3 | *Prompt injection* por mensagem de terceiro ("envia isto a todos") | Ações indevidas em nome do Marcio | `instructions` do servidor, **sem ferramenta de envio múltiplo**, limites, destinatários novos bloqueados, auditoria, kill switch |
 | T4 | Roubo de `session.db` | Controlo total da conta | Volume dentro da VM, `0600`, utilizador não-root, **fora de qualquer backup**, FileVault, desvincular o dispositivo no telemóvel |
 | T5 | Roubo/perda do Mac Mini ou do disco de backup | Fuga de todo o arquivo | FileVault, backups cifrados no cliente (restic), segredos fora do repo |
-| T6 | Ban/restrição da conta pelo WhatsApp | Perda de acesso à conta | §4.8 (anti-ban), kill switch automático, backup oficial do WhatsApp ativo |
+| T6 | Ban/restrição da conta pelo WhatsApp | Perda de acesso à conta | §4.8 (anti-ban), limites, kill switch automático, backup oficial do WhatsApp ativo. Sem quarentena de 7 dias (decisão do Marcio); o risco residual é aceite |
 | T7 | Entradas maliciosas (upload, URL, nome de ficheiro, média recebida) | RCE, SSRF, *path traversal*, DoS | §4.7 |
 | T8 | Dependência vulnerável (whatsmeow, ffmpeg, SDK) | Execução remota/queda | `govulncheck`, imagens fixadas e reconstruídas, atualização mensal, ffmpeg isolado |
-| T9 | Corrupção do banco | Perda de dados | WAL em volume nomeado, UPS, `quick_check` diário, snapshots, `raw_events` permitem reconstruir |
+| T9 | Corrupção do banco | Perda de dados | WAL em volume nomeado, `synchronous=FULL`, `quick_check` diário, snapshots, `raw_events` permitem reconstruir |
 | T10 | Mac desligado/reiniciado | Indisponibilidade | `restart: unless-stopped`, arranque automático, alerta pela Donna (§4.11) |
 
 ### 4.2 Chave API: formato, validação e rotação
@@ -1467,13 +1504,14 @@ healthchecks_ping_url_file = ""      # opcional (secret); dead-man's switch
 - `cloudflared` ≥ 2025.4.0 (necessário para `--token-file`); atualizar a imagem mensalmente.
 - Ingress: só esse hostname; regra final `http_status:404`. O serviço responde `404` a qualquer caminho fora de `/mcp`, `/m/*`, `/u/*`.
 - **Admin, métricas e `/pair` nunca saem pelo túnel** (ligam só em `127.0.0.1`).
-- **WAF / regras (Cloudflare):** (1) *Rate limiting* — p. ex. 300 pedidos/min por IP em `/mcp` e 60/min em `/m/*`; (2) bloquear métodos fora de `GET, POST, PUT, DELETE, OPTIONS`; (3) **se o servidor da Donna tiver IP fixo**, regra `ip.src ne <IP da Donna>` → *block* (muito eficaz e barata); (4) tamanho máximo de corpo: o plano gratuito limita pedidos a **100 MB** e há *timeout* de ~100 s por pedido — por isso `max_upload_mb=64` e operações longas são assíncronas.
+- **WAF / regras (Cloudflare):** (1) *Rate limiting* — p. ex. 300 pedidos/min por IP em `/mcp` e 60/min em `/m/*` e `/u/*`; (2) bloquear métodos fora de `GET, POST, PUT, DELETE, OPTIONS` (o POST é necessário para MCP e para upload multipart); (3) **nada de allowlist por IP** — o IP de saída da Donna não é fixo; (4) tamanho máximo de corpo: o plano gratuito limita pedidos a **100 MB** e há *timeout* de ~100 s por pedido — por isso `max_upload_mb=64` e operações longas são assíncronas.
 - **Limites de transporte no serviço:** `ReadHeaderTimeout 10 s`, `MaxHeaderBytes 16 KiB`, corpo JSON do MCP ≤ 4 MiB, `StreamKeepAlive 30 s` para não cortar respostas lentas, validação do cabeçalho `Origin` (recusar origens de navegador) e do `Host`.
 
-**Cloudflare Access com *service token* (opcional, recomendado se o cliente da Donna suportar cabeçalhos custom)**
-- Cria-se uma aplicação Access para o hostname, uma política **Service Auth** que inclui o *service token*, e o cliente envia `CF-Access-Client-Id` e `CF-Access-Client-Secret` em **todos** os pedidos (além do `Authorization: Bearer`). A Cloudflare rejeita antes de chegar ao Mac Mini. Duas camadas independentes (Access + chave) e, se uma vazar, a outra segura.
-- **Custos/atritos:** o cliente MCP da Donna tem de conseguir enviar dois conjuntos de cabeçalhos; as URLs assinadas `/m/*` e `/u/*` precisam dos mesmos cabeçalhos (ou uma exceção *bypass* de Access só para esses caminhos, confiando no HMAC). Segredo do service token também precisa de rotação (anual por defeito na Cloudflare).
-- **Decisão:** o desenho funciona sem Access (chave forte + WAF + IP fixo). Ativar na Etapa 0 **se** a Donna suportar cabeçalhos custom (ver perguntas técnicas à Donna, §6.2).
+**Cloudflare Access com *service token* (recomendado — o cliente da Donna aceita cabeçalhos estáticos)**
+- Cria-se uma aplicação Access para o hostname, uma política **Service Auth** que inclui o *service token*, e o cliente envia `CF-Access-Client-Id` e `CF-Access-Client-Secret` em **todos** os pedidos (além do `Authorization: Bearer`), incluindo `/mcp`, `/m/*` e `/u/*`. A Cloudflare rejeita antes de chegar ao Mac Mini. Duas camadas independentes (Access + chave) e, se uma vazar, a outra segura.
+- **Não** se faz *bypass* de Access em `/m/*` ou `/u/*`: a Donna consegue enviar os cabeçalhos estáticos também no GET/PUT/POST do `curl`.
+- O segredo do service token precisa de rotação (anual por defeito na Cloudflare) e vive no cofre da Donna + Keychain do Marcio.
+- Ativar na Etapa 0, no mesmo hostname escolhido pelo DevForge (subdomínio aleatório na zona Cloudflare do Marcio).
 
 ### 4.4 Segredos fora do repositório
 
@@ -1484,9 +1522,9 @@ healthchecks_ping_url_file = ""      # opcional (secret); dead-man's switch
 | `url_signing_key` | HMAC das URLs assinadas | Docker secret | 6 meses ou ao suspeitar |
 | `tts_api_key` | API TTS (se usada) | Docker secret | Conforme o fornecedor |
 | Chave da Donna (`wamcp_…`) | Autenticar no MCP | **Só** no cofre da Donna (o servidor guarda apenas o HMAC) | 90 dias |
-| Service token Access (se usado) | Camada extra | Cofre da Donna + Keychain do Marcio | Anual |
+| Service token Access | Camada extra recomendada | Cofre da Donna + Keychain do Marcio | Anual |
 | `restic_password` | Cifrar backups | **Keychain** + cópia em papel (cofre físico) | Raramente (re-encriptar repositório) |
-| Credenciais S3/R2/B2 do backup | Enviar backups | Keychain → ficheiro temporário só durante a execução do backup | 12 meses |
+| *(nenhuma)* credencial de armazenamento na nuvem | Backup só local (Q5) | — | — |
 
 Regras:
 - **Nada disto no git.** `.gitignore` cobre `secrets/`, `data/`, `*.db`, `.env`. `gitleaks` em *pre-commit* e na CI. Imagens Docker **não** contêm segredos (nem `ARG`/`ENV`).
@@ -1502,7 +1540,7 @@ Regras:
 - Nome do dispositivo reconhecível em *Dispositivos conectados*: "Arquivo Marcio — Mac Mini". O Marcio deve olhar essa lista de vez em quando e remover dispositivos que não reconheça.
 - **Suspeita de comprometimento**: no telemóvel, *Dispositivos conectados → terminar sessão* → `LoggedOut` → o serviço para e alerta; em paralelo ativar o kill switch e revogar chaves.
 - Hardening do contentor: `cap_drop: ALL`, `no-new-privileges`, utilizador `10001`, `read_only`, limites de memória, rede `tts` interna para o Piper, ffmpeg sem rede.
-- macOS: **FileVault ligado**, firewall ligada, "Remote Login" desligado se não for necessário, Docker Desktop sem exposição do daemon por TCP, partilha de ficheiros do Docker limitada a `~/wa-mcp` e `~/wa-mcp-data`. (Ver compromisso FileVault × reinício automático na Pergunta 8.)
+- macOS: **FileVault permanece ligado**. **Sem mudanças no Mac Mini** (Q8): não se instala UPS, não se desliga o FileVault, não se configura auto-login. Depois de um corte de luz o Mac pede a palavra-passe no arranque e o serviço só volta quando alguém o desbloquear; a Donna avisa se travar. Docker Desktop sem exposição do daemon por TCP; partilha de ficheiros do Docker limitada a `~/wa-mcp` e `~/wa-mcp-data`.
 
 ### 4.6 Anti-spam e proteção contra envio em massa
 
@@ -1519,14 +1557,14 @@ Regras:
 | 5 | Tipo de destino | Só `dm` e `group` (config `allowed_chat_types`); **nunca** `status@broadcast`, listas de difusão, newsletters; `chats.send_blocked=1` bloqueia |
 | 6 | Idempotência | `(key_id, client_request_id)` já visto → devolve o resultado anterior; mesmo ID com `request_sha256` diferente → `duplicate_request` |
 | 7 | Destinatário conhecido? | **Conhecido** = JID com ≥ 1 mensagem no arquivo (entrada ou saída), ou presente na agenda (`contact_names.source='address_book'`), ou grupo onde o Marcio participa. Caso contrário **novo** |
-| 8 | Destinatário novo | Exige `confirm_new_recipient=true` **e** quota (`new_recipients_per_day`, `_per_week`); resolve telefone com `IsOnWhatsApp` (conta para a quota); regista em `new_recipients` |
+| 8 | Destinatário novo | **Sem confirmação por envio.** Aplica só a quota (`new_recipients_per_day=3`, `_per_week=10`). Resolve telefone com `IsOnWhatsApp` (conta para a quota); regista em `new_recipients`. Quota esgotada → `new_recipient_blocked` |
 | 9 | Limites | Janelas deslizantes calculadas sobre `send_audit` (`outcome='sent'`): por chat/min e /hora, global/hora e /dia, voz/hora, média/hora, reações/hora, edições/hora, leituras/hora |
 | 10 | Anti-repetição | O mesmo texto (hash normalizado) para > `same_text_max_recipients_24h` destinatários distintos → bloqueado |
 | 11 | Auditoria `pending` | Grava antes de enviar (se o processo morrer a meio, fica rasto) |
 | 12 | Fila serializada + humanização | Um único *worker* de envio; intervalo mínimo `min_gap_ms + jitter`; indicador "a escrever…/a gravar áudio…" proporcional (texto: ~6 car./s, 1–8 s; voz: até 5 s) **se** o teste da Etapa 1 mostrar que não altera as notificações do telemóvel |
 | 13 | Envio + auditoria final | `sent` (com `message_id`) ou `failed` (com `error_code`) |
 
-**Valores por defeito** (Pergunta 3): intervalo mínimo entre envios 3 s (+0–2 s); 6/min e 60/h por chat; 40/h e 250/dia globais; 10 notas de voz/h; 20 médias/h; 3 destinatários novos/dia e 10/semana; texto ≤ 4096; mesmo texto a no máx. 2 destinatários distintos/24 h.
+**Valores por defeito** (Q3, opção A): intervalo mínimo entre envios 3 s (+0–2 s); 6/min e 60/h por chat; 40/h e 250/dia globais; 10 notas de voz/h; 20 médias/h; 3 destinatários novos/dia e 10/semana; texto ≤ 4096; mesmo texto a no máx. 2 destinatários distintos/24 h. **Sem confirmação por envio.**
 
 **Kill switch**
 - Estados: `off` → `read_only` (bloqueia todos os envios; leituras e receção continuam) → `halt` (fecha também o socket do WhatsApp; zero tráfego).
@@ -1565,8 +1603,8 @@ Regras:
 6. **Leitura moderada**: pedidos on-demand de histórico limitados (1/min, 20/dia); `mark_as_read` com limite; nada de varreduras em massa de perfis/contactos (`IsOnWhatsApp` em lote é sinal clássico).
 7. **Cliente atualizado**: atualizar o whatsmeow mensalmente e **imediatamente** em `ClientOutdated`; o `ClientVersion` anunciado deve estar alinhado com a versão da biblioteca.
 8. **Reconexão calma**: *backoff* exponencial com *jitter*; nunca ciclos apertados.
-9. **Sinais e reação automática**: `TemporaryBan`, `LoggedOut`, código 463, aviso "A sua conta pode estar em risco… ferramentas não autorizadas", "conta restrita" → **kill switch automático** (`halt` se for ban/logout), alerta CRÍTICO e **runbook**: (i) não tentar reconectar em ciclo; (ii) abrir o WhatsApp no telemóvel e ler o aviso; (iii) esperar o fim da restrição; (iv) rever `send_audit` do período; (v) só reativar envio depois de reduzir limites (ex.: apenas responder a chats ativos nas últimas 24 h) e esperar 7 dias.
-10. **Período de observação**: Etapa 1–3 só leitura (≥ 7 dias) antes de qualquer envio, para detetar logo se a simples ligação causa avisos.
+9. **Sinais e reação automática**: `TemporaryBan`, `LoggedOut`, código 463, aviso "A sua conta pode estar em risco… ferramentas não autorizadas", "conta restrita" → **kill switch automático** (`halt` se for ban/logout), alerta CRÍTICO e **runbook**: (i) não tentar reconectar em ciclo; (ii) abrir o WhatsApp no telemóvel e ler o aviso; (iii) esperar o fim da restrição; (iv) rever `send_audit` do período; (v) só reativar o envio depois de o Marcio o autorizar, de preferência com limites temporariamente mais apertados (ex.: apenas responder a chats ativos nas últimas 24 h).
+10. **Sem quarentena inicial de 7 dias.** O envio fica ligado desde que as ferramentas existam (decisão do Marcio). O risco residual de aviso/ban na ligação e no envio precoce é aceite; as guardas, a auditoria e o kill switch automático são a mitigação. Vale a pena o Marcio olhar ao telemóvel nos primeiros dias por se aparece o aviso "conta em risco".
 11. **Nota ética/legal**: mensagens e notas de voz TTS enviadas "como o Marcio" levam terceiros a assumirem que foi ele. Isso é decisão dele; recomenda-se que a Donna só envie a pedido, que o campo `sent_via='wa-mcp'` fique sempre registado (permite distinguir depois) e que a voz sintética seja usada com contactos que já aceitam isso. Dados de terceiros: uso pessoal/doméstico está fora do âmbito do RGPD (art. 2.º, n.º 2, al. c), mas deixa de estar se os dados forem partilhados ou usados para fins profissionais.
 
 ### 4.9 Backups, restauro e retenção
@@ -1577,11 +1615,11 @@ Regras:
 |---|---|
 | `archive.db` (snapshot consistente), `media/`, `raw/history/`, `config.toml` (sem segredos), documentação de operação | **`session.db`** (equivale à conta), segredos, `uploads/`, `tts-cache/`, `quarantine/` |
 
-**Estratégia 3-2-1**
-- **Cópia 1 (viva):** dados no Mac Mini (volume `wa_db` + `~/wa-mcp-data`).
-- **Cópia 2 (local, outro suporte):** repositório **restic** num SSD USB externo, diário.
-- **Cópia 3 (fora de casa):** repositório restic remoto **cifrado no cliente** (Cloudflare R2 ou Backblaze B2 — Pergunta 5); diário. Opcional: segundo disco guardado noutro local.
-- Time Machine não é fiável para isto (a imagem do Docker é enorme e inconsistente): **excluir** o Docker do Time Machine; não é uma das 3 cópias.
+**Estratégia (só local, Q5 — já não é 3-2-1)**
+- **Cópia 1 (viva):** dados no Mac Mini (volume `wa_db` + `~/wa-mcp-data`), com snapshot diário (`VACUUM INTO` em `~/wa-mcp-data/snapshots/`).
+- **Cópia 2 (outro suporte local):** repositório **restic** cifrado num disco local ou SSD USB externo, diário. Sem destino na nuvem (sem R2, sem B2, sem qualquer offsite).
+- **Risco aceite:** se a casa for afectada (roubo, incêndio, os dois discos no mesmo sítio), as duas cópias podem perder-se. O backup oficial do WhatsApp (iCloud/Google Drive) continua a ser a rede de segurança da conta, não do arquivo.
+- Time Machine não é fiável para isto (a imagem do Docker é enorme e inconsistente): **excluir** o Docker do Time Machine; não conta como cópia.
 
 **Consistência do SQLite:** nunca copiar `archive.db` aberto com `cp`. Às 04:00 (Lisboa) o `wa-mcp snapshot` faz `VACUUM INTO 'snapshots/archive-AAAAMMDD.db'` (ou API de backup online), valida (`PRAGMA integrity_check`), comprime (zstd) e só depois o `restic` o copia. A média é imutável → incremental trivial; `restic` corre de hora a hora para `media/` e `raw/`.
 
@@ -1589,14 +1627,14 @@ Regras:
 
 **Retenção:** `--keep-hourly 24` (apenas para `media/`/`raw/`), `--keep-daily 7 --keep-weekly 8 --keep-monthly 24 --keep-yearly 5`; `restic check` mensal (com `--read-data-subset=5%`); **teste de restauro trimestral**.
 
-**Objetivos:** RPO ≤ 24 h para o banco (≤ 1 h para média); RTO ≈ 2 h num Mac novo. Se um RPO de minutos for desejado, fase 2: **Litestream** para replicar o WAL de `archive.db` para o mesmo destino remoto.
+**Objetivos:** RPO ≤ 24 h para o banco (≤ 1 h para média, se o disco externo estiver ligado); RTO ≈ 2 h no mesmo Mac (ou noutro, com o disco de restic à mão). Um RPO de minutos (Litestream para um disco local) fica como opção posterior, também sem nuvem.
 
 **Restauro (runbook resumido)**
 1. Instalar Docker no destino; clonar o repo; criar `secrets/` a partir do Keychain/cofre.
 2. `restic restore latest --target ~/wa-mcp-data` (média + `raw/` + `snapshots/`).
 3. `wa-mcp restore --from snapshots/archive-AAAAMMDD.db.zst` → cria o volume `wa_db`, valida `integrity_check`, reconstrói o FTS se necessário.
 4. `wa-mcp verify-restore`: contagens por tabela, amostra aleatória de 200 ficheiros de média com SHA-256, 20 pesquisas FTS, `events_feed` coerente.
-5. Subir os serviços **com `send.enabled=false`**; emparelhar novo QR (o `archive.db` continua; o history sync repetido é idempotente); ligar o envio só depois de validar.
+5. Subir os serviços (`send.enabled=true`, como no resto da operação); emparelhar novo QR (o `archive.db` continua; o history sync repetido é idempotente); validar a ligação e uma amostra do arquivo. O kill switch está à mão se algo correr mal.
 6. Atualizar o túnel (token) e a chave da Donna se mudou de máquina.
 
 **Limite honesto do "restaurável":** isto repõe o **arquivo** (consultar, pesquisar, exportar). **Não** repõe conversas dentro da conta do WhatsApp — isso só o backup oficial do WhatsApp (e o telemóvel) faz. Para ler fora do WhatsApp: `wa-mcp export` (fase 2) gera HTML/TXT por chat no formato parecido com o "Exportar conversa" + pasta de média.
@@ -1607,15 +1645,15 @@ Regras:
 
 - Trânsito: TLS 1.2+ até à Cloudflare (e Cloudflare→`cloudflared` cifrado); dentro da rede Docker é HTTP em rede privada.
 - Repouso: FileVault (macOS) + volume Docker na VM (herda a cifragem do disco); `media/` imutável `0400`; backups cifrados no cliente. `media_key` e `session.db` são os itens mais sensíveis.
-- Sem telemetria, sem *crash reporting* externo; únicos destinos de rede: WhatsApp, Cloudflare, destino do backup, (opcional) API TTS e ping de *healthcheck*.
+- Sem telemetria, sem *crash reporting* externo; únicos destinos de rede: WhatsApp, Cloudflare (túnel/Access) e, opcional, API TTS (2.ª etapa) e ping de *healthcheck*. O backup **não** sai para a rede.
 
 ### 4.11 Observabilidade e alertas
 
 - `/healthz` (liveness) e `/readyz` (liga ao WhatsApp, banco acessível, espaço em disco) em `127.0.0.1:8081`; `/metrics` Prometheus (mensagens/dia, atraso de ingestão, jobs de média, envios, bloqueios, estado do kill switch, bytes/dia, idade do último snapshot).
 - **Alertas** — o problema clássico é "o alerta depende do que está avariado". Por isso, em camadas:
-  1. **A Donna como *watchdog***: chama `get_connection_status` a cada 5–10 min; se falhar (túnel/Mac em baixo) ou `state != online`, `warnings` não vazio, kill switch ativo, `unprocessed_events` a crescer, `client_outdated`, disco ou chave perto do fim → avisa o Marcio.
-  2. **Local**: notificação do macOS (`osascript`) para eventos críticos.
-  3. **Opcional**: *dead-man's switch* externo (ex.: ping a um serviço tipo Healthchecks a cada 5 min — só envia "estou vivo", sem dados) para avisar se o **Mac inteiro** cair.
+  1. **A Donna como *watchdog* (mecanismo escolhido na Q8):** chama `get_connection_status` a cada 5–10 min; se falhar (túnel/Mac em baixo, inclusive após corte de luz com FileVault a pedir a palavra-passe) ou `state != online`, `warnings` não vazio, kill switch ativo, `unprocessed_events` a crescer, `client_outdated`, disco ou chave perto do fim → avisa o Marcio.
+  2. **Local**: notificação do macOS (`osascript`) para eventos críticos (só funciona com a sessão já desbloqueada).
+  3. **Opcional**: *dead-man's switch* externo (ex.: ping a um serviço tipo Healthchecks a cada 5 min — só envia "estou vivo", sem dados) para reforçar o aviso se o **Mac inteiro** cair. Não substitui a Donna.
 - Logs JSON no stdout (rotação pelo Docker), sem conteúdo.
 
 ---
@@ -1623,33 +1661,33 @@ Regras:
 ## 5. Plano de entrega por etapas (para o DevForge)
 
 **Regras gerais**
-- Só começa **depois de o Marcio aprovar esta especificação** (e de ele ou a Donna darem o sinal ao DevForge). Este documento **não** foi enviado ao DevForge.
+- O Marcio **já aprovou** esta especificação (v1.1) e o DevForge **já está a implementá-la**. As decisões finais no topo prevalecem.
 - Tamanhos relativos: S (poucos dias), M (~1 semana), L (1–2 semanas). Ritmo real depende do DevForge.
 - **Definition of Done (todas as etapas):** testes verdes na CI; `go vet`/`staticcheck`/`govulncheck` limpos; `gitleaks` limpo; documentação e *runbook* da etapa atualizados; imagem Docker `arm64` reconstruível do zero; demonstração ao Marcio/Donna com a lista de aceitação.
-- **Ordem desenhada para reduzir risco de ban:** ligar e **só ler** (Etapas 1–3, mínimo 7 dias de observação) antes de existir qualquer envio (Etapa 4).
-- Testes com a conta real: sempre acompanhados pelo Marcio; começar pelo chat "Mensagem para si próprio"; nada de números desconhecidos.
+- **Ordem técnica da 1.ª entrega (etapas 0–5):** fundação → sessão → ingestão → leitura MCP → envio (ligado assim que existir, **sem** quarentena de 7 dias) → operação. A **2.ª etapa** (posterior) é o TTS com voz local pt-BR.
+- Testes com a conta real: sempre acompanhados pelo Marcio; começar pelo chat "Mensagem para si próprio". Evitar números desconhecidos nos testes (a quota de novos também se aplica).
 
 ### Etapa 0 — Fundação, Docker, túnel e MCP "vazio" (sem WhatsApp) · M
 
 **Entrega**
-- Repositório (a criar pelo DevForge **só após aprovação**), CI, `Dockerfile` multi-arch, `compose.yaml` (`wa-mcp`, `piper`, `cloudflared`), Docker secrets, `config.toml`, migração `0001_init.sql` (DDL §3.3), CLI (`key create|rotate|revoke|list`, `status`, `migrate`).
-- Servidor MCP (go-sdk, *stateless*) com autenticação por chave + escopos, `get_connection_status` (estado "fictício") e um endpoint de teste de `/m/{token}` e `/u/{id}`.
-- Túnel Cloudflare a funcionar com o hostname escolhido.
-- **Spikes (relatório curto de decisão):** (a) go-sdk v1.9.0 com o **cliente MCP real da Donna** (revisão de protocolo, cabeçalhos custom, *timeouts*); (b) `mattn/go-sqlite3` vs `modernc.org/sqlite` com FTS5 e `sqlstore.NewWithDB`; (c) Piper (voz pt-PT escolhida) → ffmpeg → `ogg/opus` validado com `ffprobe`; (d) SQLite WAL em **volume nomeado** vs *bind mount* no Docker do Mac (teste de carga documentado, para justificar a regra).
+- Repositório, CI, `Dockerfile` multi-arch, `compose.yaml` da 1.ª entrega (`wa-mcp`, `cloudflared`; **sem** `piper`), Docker secrets, `config.toml`, migração `0001_init.sql` (DDL §3.3), CLI (`key create|rotate|revoke|list`, `status`, `migrate`).
+- Servidor MCP (go-sdk, *stateless*, *streamable HTTP* atual com **fallback** para revisões anteriores) com autenticação por chave + escopos, `get_connection_status` (estado "fictício") e endpoints de teste de `/m/{token}` (GET, `Range`) e `/u/{id}` (PUT assinado **e** POST multipart).
+- Túnel Cloudflare + **Access com service token** no hostname: subdomínio aleatório na zona que o DevForge escolher na conta Cloudflare do Marcio.
+- **Spikes (relatório curto de decisão):** (a) go-sdk v1.9.0 com o **cliente MCP real da Donna** (negociação/fallback de protocolo, cabeçalhos estáticos do Access, *timeouts*); (b) `mattn/go-sqlite3` vs `modernc.org/sqlite` com FTS5 e `sqlstore.NewWithDB`; (c) ffmpeg → `ogg/opus` (nota de voz a partir de áudio existente) validado com `ffprobe` — **sem** Piper nesta etapa; (d) SQLite WAL em **volume nomeado** vs *bind mount* no Docker do Mac (teste de carga documentado, para justificar a regra).
 
 **Critérios de aceitação**
-1. A Donna chama `get_connection_status` por HTTPS no hostname real com a chave; chave errada/expirada/revogada → `401` (revogação efetiva em < 5 s).
-2. `docker compose up` a partir do zero funciona em **duas máquinas** (Mac Mini e uma Linux de teste); contentor corre como `uid 10001`, *rootfs* só de leitura, sem portas públicas além de `127.0.0.1:8081`.
+1. A Donna chama `get_connection_status` por HTTPS no hostname real (subdomínio aleatório) com a chave **e** os cabeçalhos do Cloudflare Access; pedido sem Access → bloqueado na Cloudflare; chave errada/expirada/revogada → `401` (revogação efetiva em < 5 s).
+2. `docker compose up` a partir do zero funciona em **duas máquinas** (Mac Mini e uma Linux de teste); contentor corre como `uid 10001`, *rootfs* só de leitura, sem portas públicas além de `127.0.0.1:8081`. Sem `piper` nesta entrega.
 3. Nenhum segredo no repositório nem na imagem (`gitleaks` + `docker history` limpos).
-4. URL assinada expira (403 depois do TTL), suporta `Range`, token adulterado → 403; `PUT /u/{id}` recusa excesso de tamanho e *content-type* inesperado.
+4. URL assinada expira (403 depois do TTL), suporta `Range`, token adulterado → 403; `PUT /u/{id}` e `POST` multipart recusam excesso de tamanho e *content-type* inesperado. Pedidos `/m/*` e `/u/*` exigem os cabeçalhos Access.
 5. Rotação de chave com sobreposição executada de ponta a ponta.
-6. Escolha de driver SQLite e de SDK MCP documentada com evidência.
+6. Escolha de driver SQLite e evidência de que o SDK MCP falou com o cliente real da Donna (incluindo fallback de revisão, se aplicável). Sem allowlist por IP.
 
 **Testes:** unitários (HMAC/tokens, escopos, limites de tamanho, saneamento de nomes); *contract test* MCP com cliente go-sdk sobre `httptest`; *fuzz* do *parser* de token; teste de reinício do contentor (estado mantido no volume).
 
-### Etapa 1 — Sessão WhatsApp (só leitura, gravação do bruto) · M
+### Etapa 1 — Sessão WhatsApp (ligação e gravação do bruto) · M
 
-**Entrega:** `WAAdapter` + `internal/wa/whatsmeow`; `wa-mcp pair` (QR no terminal + `/pair` em localhost + código por telefone); `DeviceProps` (`RequireFullSync`, `HistorySyncConfig`, nome do dispositivo); supervisor de ligação com *backoff*/*jitter*; tratamento de todos os eventos da tabela §1.10; `raw_events`, `history_sync_batches` (blobs em `raw/history/`), `connection_log`; `get_connection_status` real; tabela `kill_switch` e gatilhos automáticos (sem envio ainda: `send.enabled=false`); lockfile.
+**Entrega:** `WAAdapter` + `internal/wa/whatsmeow`; `wa-mcp pair` (QR no terminal + `/pair` em localhost + código por telefone); `DeviceProps` (`RequireFullSync`, `HistorySyncConfig`, nome do dispositivo); supervisor de ligação com *backoff*/*jitter*; tratamento de todos os eventos da tabela §1.10; `raw_events`, `history_sync_batches` (blobs em `raw/history/`), `connection_log`; `get_connection_status` real; tabela `kill_switch` e gatilhos automáticos; lockfile. As ferramentas de envio ainda não existem nesta etapa (vêm na Etapa 4, já com `send.enabled=true`).
 
 **Critérios de aceitação**
 1. Emparelhar com o telemóvel do Marcio (acompanhado); **5 reinícios** do contentor sem novo QR.
@@ -1657,7 +1695,7 @@ Regras:
 3. `docker kill -9` durante história → ao subir, retoma sem perdas nem duplicados no `raw_events`.
 4. Duas instâncias com a mesma sessão → `StreamReplaced` → a segunda para e alerta.
 5. History sync inicial gravado em blobs; relatório de **quanto histórico o WhatsApp entregou** (nº de chats/mensagens, mais antiga) — e decisão registada sobre `PlatformType=DESKTOP` vs padrão.
-6. **Zero mensagens enviadas** pelo serviço (verificado por registo de tráfego/métricas); teste da humanização "a escrever…" documentado (efeito nas notificações do telemóvel) para a Etapa 4.
+6. Esta etapa **ainda não envia** (as ferramentas de envio não estão ligadas ao adapter); verificado por registo de tráfego/métricas. Teste da humanização "a escrever…" documentado (efeito nas notificações do telemóvel) para a Etapa 4.
 7. Simulação de `ClientOutdated`/`LoggedOut`/`TemporaryBan` (adapter falso) → kill switch automático + alerta.
 
 **Testes:** adapter falso com eventos gravados/anonimizados; testes de *chaos* (rede, kill -9, disco cheio); checklist manual com a conta real.
@@ -1670,7 +1708,7 @@ Regras:
 1. Importar o histórico real: **contagem por chat** coerente com o telemóvel numa amostra de 10 chats (diferenças explicadas e documentadas — o history sync pode ser incompleto).
 2. 100 % das mensagens com média têm `message_media` e `download_jobs`; **≥ 95 % das mídias dos últimos 90 dias** em `done`; as expiradas passam por *media retry* e terminam `done` ou `expired` com razão.
 3. `reprocess` a partir de `raw_events` reproduz **exatamente** as tabelas derivadas (comparação de dump lógico).
-4. Edição → `message_revisions`; apagada para todos → `revoked_ts` + original preservado; reação trocada/removida correta; recibos refletidos em `status`; mensagens enviadas do telemóvel/outros dispositivos com `from_me=1`.
+4. Edição → `message_revisions`; apagada para todos → `revoked_ts` + original preservado; temporárias e visualização única **guardadas e marcadas** (Q4); reação trocada/removida correta; recibos refletidos em `status`; mensagens enviadas do telemóvel/outros dispositivos com `from_me=1`. Status/stories **não** entram no arquivo (Q6).
 5. Sem duplicação de chats `@lid` × número após 24 h (job de fusão); mapeamento LID↔PN coerente.
 6. FTS: "acao" encontra "ação"; prefixos; frases; **p95 < 150 ms** em 500 mil mensagens sintéticas.
 7. `kill -9` durante ingestão não cria duplicados; aplicar os mesmos eventos duas vezes e fora de ordem produz o mesmo estado.
@@ -1680,7 +1718,7 @@ Regras:
 
 ### Etapa 3 — MCP de leitura e média para a Donna · M
 
-**Entrega:** ferramentas `list_chats`, `get_chat`, `search_contacts`, `get_contact`, `list_groups`, `get_group_info`, `list_messages`, `get_message`, `get_message_context`, `search_messages`, `get_updates`, `request_history_backfill`, `get_archive_stats`, `get_media`, `redownload_media`, `list_tts_voices` (sem síntese ainda se preferir), `list_status_updates` (desligada); **deny-list** (`chats.mcp_denied`) aplicada em todas as consultas; `tool_calls`; `docs/MCP-TOOLS.md` gerado dos *schemas*.
+**Entrega:** ferramentas `list_chats`, `get_chat`, `search_contacts`, `get_contact`, `list_groups`, `get_group_info`, `list_messages`, `get_message`, `get_message_context`, `search_messages`, `get_updates`, `request_history_backfill`, `get_archive_stats`, `get_media`, `redownload_media`; lista de exclusão (`chats.mcp_denied`, vazia por defeito, Q7) aplicada em todas as consultas; `tool_calls`; `docs/MCP-TOOLS.md` gerado dos *schemas*. Sem `list_status_updates` e sem ferramentas TTS.
 
 **Critérios de aceitação**
 1. E2E com a Donna: listar chats, ler 200 mensagens com paginação, filtrar por tipo/data/remetente, pesquisar texto, abrir contexto, descarregar **uma imagem, um PDF e um áudio** via URL assinada; ficheiro < 512 KiB inline.
@@ -1689,24 +1727,26 @@ Regras:
 4. *Schemas* JSON estáveis (golden tests); erros tipados conforme §2.1; cursores válidos e estáveis com novas mensagens a chegar.
 5. `get_updates` durante 24 h de *polling* **sem lacunas** (comparado com o banco).
 6. Todas as respostas de leitura marcam `untrusted_content:true`; nenhum texto de mensagem em logs.
-7. **Observação de ≥ 7 dias só leitura** sem avisos do WhatsApp antes de avançar para a Etapa 4 em produção.
+7. Chat com temporária, visualização única ou apagada aparece **marcado** como tal; a lista de exclusão pode ser ativada sem redeploy.
 
 **Testes:** *contract tests* por ferramenta; testes de paginação (inserção concorrente); testes de segurança (token adulterado, `chat_denied`, parâmetros fora de limites); desempenho (`list_messages` p95 < 100 ms em chat com 200 k mensagens).
 
 ### Etapa 4 — Envio com guardas · L (4a: M, 4b: M)
 
-**4a — texto e ações:** `outbox` + idempotência, limites (janelas deslizantes), destinatários novos, anti-repetição, fila serializada e humanização, auditoria (`send_audit`), kill switch completo (manual, ficheiro-sentinela, tool, automático), `send_text`, `reply_to_message`, `react_to_message`, `edit_message`, `mark_as_read`, `get_send_quota`, `get_audit_log`, `engage_kill_switch`, `dry_run`.
+O envio fica **ligado** (`send.enabled=true`) nesta etapa, sem espera de 7 dias.
 
-**4b — média e voz:** `create_upload`, `send_media` (upload/url/base64/message_ref; conversões; miniaturas), `synthesize_speech`, `send_voice_note_tts`, `send_voice_note_audio` (ogg/opus + forma de onda).
+**4a — texto e ações:** `outbox` + idempotência, limites (janelas deslizantes da opção A), quota de destinatários novos **sem confirmação por envio**, anti-repetição, fila serializada e humanização, auditoria (`send_audit`), kill switch completo (manual, ficheiro-sentinela, tool, automático), `send_text`, `reply_to_message`, `react_to_message`, `edit_message`, `mark_as_read`, `get_send_quota`, `get_audit_log`, `engage_kill_switch`, `dry_run`.
+
+**4b — média e nota de voz a partir de áudio:** `create_upload` (URL assinada e multipart), `send_media` (upload/url/base64/message_ref; conversões; miniaturas), `send_voice_note_audio` (ogg/opus + forma de onda). **Sem** `synthesize_speech` nem `send_voice_note_tts` (2.ª etapa).
 
 **Critérios de aceitação**
 1. Primeiro no chat "Mensagem para si próprio", depois num contacto de teste combinado com o Marcio.
 2. Mesmo `client_request_id` duas vezes → **1** mensagem (`duplicate:true`); mesmo ID com texto diferente → `duplicate_request`.
 3. 7 mensagens num minuto ao mesmo chat → a 7.ª `rate_limited` com `retry_after_s`; 50 pedidos paralelos são **serializados** e os limites respeitados.
-4. Destinatário sem histórico: sem `confirm_new_recipient` → `new_recipient_blocked`; com confirmação funciona até à quota; **4.º novo no dia bloqueado**.
+4. Destinatário sem histórico: os três primeiros no dia passam **sem confirmação**; o **4.º novo no dia** (e o 11.º na semana) devolve `new_recipient_blocked`.
 5. `to` com nome em vez de JID/telefone → `invalid_argument`; envio para `status@broadcast`, lista de difusão ou newsletter → `recipient_not_allowed`.
 6. `engage_kill_switch` bloqueia em < 1 s; a Donna **não** consegue desativar; estado sobrevive a reinício; ficheiro-sentinela `KILL` ativa em < 5 s; gatilhos automáticos testados com adapter falso.
-7. Nota de voz: `ffprobe` confirma `opus`, mono, 48 kHz, ≤ limite; **aparece como nota de voz com onda** e reproduz no iPhone e no Android do Marcio (ou do contacto de teste).
+7. Nota de voz via `send_voice_note_audio` (ficheiro enviado por PUT ou multipart): `ffprobe` confirma `opus`, mono, 48 kHz, ≤ limite; **aparece como nota de voz com onda** e reproduz no iPhone e no Android do Marcio (ou do contacto de teste).
 8. Texto de 4096 car. passa; 4097 → `invalid_argument`; ficheiro acima do limite → `media_too_large`.
 9. SSRF: `http://127.0.0.1`, `http://169.254.169.254`, `https://` que redireciona para IP privado, DNS *rebinding* → recusados. Nome `../../x` saneado. Falsificação de mimetype recusada.
 10. `send_audit` tem **uma linha por tentativa** (enviadas, bloqueadas e falhadas) e `get_audit_log` filtra por chave/chat/resultado.
@@ -1716,81 +1756,87 @@ Regras:
 
 ### Etapa 5 — Operação e endurecimento · M
 
-**Entrega:** backups restic (disco externo + remoto), `snapshot`/`restore`/`verify-restore`; alertas (watchdog da Donna, notificações macOS, *dead-man's switch* opcional); `launchd` e arranque automático; procedimento de **atualização do whatsmeow** (bump → CI com fixtures → canário → produção, imagem anterior guardada); `govulncheck` agendado; métricas; **runbooks** (logout, ban/restrição, `ClientOutdated`, disco cheio, rotação de chave, restauro, troca de máquina); `SECURITY.md`.
+**Entrega:** backups restic **só locais** (snapshot no disco do Mac + restic num disco local ou USB externo; sem nuvem), `snapshot`/`restore`/`verify-restore`; alertas (watchdog da Donna como mecanismo da Q8, notificações macOS, *dead-man's switch* opcional); procedimento de **atualização do whatsmeow** (bump → CI com fixtures → canário → produção, imagem anterior guardada); `govulncheck` agendado; métricas; **runbooks** (logout, ban/restrição, `ClientOutdated`, disco cheio, rotação de chave, restauro, troca de máquina, Mac parado após corte de luz); `SECURITY.md`. **Sem mudanças no Mac Mini** (FileVault permanece, sem UPS, sem auto-login).
 
 **Critérios de aceitação**
 1. **Restore drill** num contentor limpo: `integrity_check` ok, contagens iguais, 200 hashes de média ok, FTS ok, em ≤ 2 h.
-2. Reiniciar o Mac Mini → serviços voltam sozinhos em < 5 min (**ver Pergunta 8 sobre FileVault**); a Donna recebe alerta se ficar em baixo > 10 min.
+2. Reinício **com a sessão já desbloqueada** → os contentores Docker voltam sozinhos. Após **corte de luz / arranque frio**, o FileVault pede a palavra-passe e o serviço **não** volta sozinho; a Donna avisa o Marcio se ficar em baixo > 10 min (Q8). Não se instala UPS nem se altera o FileVault.
 3. Rotação de chave sem indisponibilidade; revogação de emergência testada.
 4. Simulação de `ClientOutdated` → kill switch `read_only` + alerta; procedimento de *bump* do whatsmeow ensaiado.
 5. Verificação de segurança interna (lista ASVS simplificada): sem achados críticos/altos em aberto.
 6. Documentação completa, executada por alguém que não escreveu o código.
 
-### Etapa 6 (opcional, fase 2) · conforme prioridade
-`transcribe_audio` (whisper.cpp local, `media_text` + FTS), OCR/`pdftotext`, `export_chat` (HTML/TXT/JSON), importador do backup oficial do WhatsApp (Android `msgstore.db.crypt15` / iOS), Litestream (RPO de minutos), *push* para a Donna (webhook) em vez de *polling*, visualizador web local (só leitura).
+### 2.ª etapa — TTS com voz local pt-BR · M (posterior à 1.ª entrega)
+
+**Entrega:** contentor `piper` (rede interna, voz **pt-BR**, id fixado com amostras para o Marcio), `list_tts_voices`, `synthesize_speech`, `send_voice_note_tts`; `send_voice_note_audio` passa a aceitar `{audio_id}`.
+
+**Critérios de aceitação:** a Donna lista as vozes; sintetiza um texto de teste e ouve-o por URL assinada; envia uma nota de voz TTS que aparece com onda e reproduz no iPhone/Android; o texto **não** sai do Mac Mini; o `compose` da 1.ª entrega continua a funcionar se o `piper` estiver parado (ferramentas TTS devolvem `disabled`).
+
+### Backlog posterior (depois da 2.ª etapa, conforme prioridade)
+`transcribe_audio` (whisper.cpp local, `media_text` + FTS), OCR/`pdftotext`, `export_chat` (HTML/TXT/JSON), importador do backup oficial do WhatsApp (Android `msgstore.db.crypt15` / iOS), Litestream para um disco local (RPO de minutos, sem nuvem), *push* para a Donna (webhook) em vez de *polling*, visualizador web local (só leitura).
 
 ---
 
-## 6. Perguntas
+## 6. Perguntas — **respondidas em 2026-12-05**
 
-### 6.1 Perguntas que só o Marcio pode responder
+As decisões estão no topo do documento e **prevalecem**. Abaixo fica o histórico das opções, com a escolha marcada.
 
-> Cada pergunta tem 2–3 opções e a minha recomendação. Pode responder só com "1A, 2A, …".
+### 6.1 Perguntas ao Marcio (histórico)
+
 
 **1. Subdomínio (e domínio) para o MCP**
 Qual o domínio que tem na Cloudflare e como quer o endereço?
-- **A (recomendada)** — subdomínio dedicado com parte aleatória, ex. `wa-k7q2x9.<seu-dominio>`: não é adivinhável e não anuncia o que é.
-- B — subdomínio óbvio (`mcp.<seu-dominio>` / `whatsapp.<seu-dominio>`): mais fácil de lembrar, mais fácil de ser varrido por *bots*.
-- C — domínio novo só para isto: isola do resto, mas custa um domínio.
-*Preciso de saber qual é o domínio.*
+- **A — escolhida.** Subdomínio dedicado com parte aleatória, ex. `wa-k7q2x9.<zona>`. O DevForge escolhe a zona disponível na Cloudflare do Marcio.
+- B — subdomínio óbvio (`mcp.<zona>` / `whatsapp.<zona>`).
+- C — domínio novo só para isto.
 
 **2. Motor de TTS e voz das notas de voz**
-- **A (recomendada)** — Piper local com voz **pt-PT** (candidatas: `tugão`, `nathalie`, `paola`, `talesyntese`). Privado, grátis, funciona offline. Antes de decidir geramos 2–3 amostras para ouvir.
-- B — Piper local com voz pt-BR (se prefere sotaque brasileiro).
-- C — API na nuvem (Azure/OpenAI/ElevenLabs): mais natural, mas envia o texto a terceiros e tem custo.
-Em qualquer opção a voz fica configurável. *Não clonamos a voz do Marcio.*
+- A — Piper local com voz pt-PT.
+- **Adiada, com voz pt-BR (próxima da opção B).** TTS e notas de voz sintéticas passam para a 2.ª etapa, com Piper local pt-BR (não pt-PT). `send_voice_note_audio` fica na 1.ª etapa.
+- C — API na nuvem.
+*Não se clona a voz do Marcio.*
 
 **3. Limites de envio (proteção da conta)**
-- **A (recomendada)** — conservador: 40 mensagens/hora e 250/dia no total; 6/min por chat; **3 contactos novos/dia** (10/semana) e sempre com confirmação explícita. Reavaliar após 30 dias sem avisos.
+- **A — escolhida, com um ajuste:** limites 40/hora, 250/dia, 6/min por chat, 3 contactos novos/dia e 10/semana, **sem confirmação por envio** (nem para contacto novo). A Donna envia direto quando o Marcio mandar. Auditoria e kill switch mantêm-se. O envio fica ligado desde o início (sem 7 dias só a ler).
 - B — moderado: 100/hora, 600/dia, 10/min por chat, 10 novos/dia.
-- C — mínimo: a Donna só responde em conversas onde recebeu mensagem nas últimas 24 h; **nunca inicia** conversa com ninguém novo.
+- C — mínimo: só responder em conversas com mensagem recebida nas últimas 24 h.
 
 **4. Retenção e mensagens "efémeras"**
 O banco é um backup completo. E mensagens temporárias, *view-once* e "apagadas para todos"?
-- **A (recomendada)** — guardar tudo para sempre (incluindo temporárias, *view-once* e apagadas, **marcadas** como tal); a Donna vê a marca.
-- B — guardar tudo, mas **não** mostrar à Donna as apagadas/view-once (ficam só no arquivo).
-- C — respeitar a intenção do remetente: não guardar temporárias/view-once e apagar o conteúdo das apagadas.
+- **A — escolhida.** Guardar tudo para sempre (incluindo temporárias, visualização única e apagadas, **marcadas** como tal); a Donna vê a marca.
+- B — guardar tudo, mas não mostrar à Donna as apagadas/view-once.
+- C — não guardar temporárias/view-once e apagar o conteúdo das apagadas.
 
 **5. Destino do backup externo (cópia fora de casa)**
-- **A (recomendada)** — SSD USB local **+** Cloudflare R2 (S3, já tem conta; cifrado no cliente com restic; custo baixo e sem taxa de saída).
+- A — SSD USB local + Cloudflare R2.
 - B — SSD USB local + Backblaze B2.
-- C — SSD USB local + segundo disco guardado em casa de um familiar (sem nuvem; restauro mais lento, RPO pior).
+- **Escolhida: só local, sem nuvem.** Snapshot local e restic num disco local ou externo. Sem R2/B2 e sem cópia fora de casa. (Mais restrita do que a opção C, que ainda previa um segundo disco noutro local.)
 
 **6. Estados/stories e canais**
-- **A (recomendada)** — não arquivar nenhum (menos dados de terceiros, menos risco, pouca utilidade).
-- B — arquivar estados mas **não** os expor à Donna.
-- C — arquivar e expor (`list_status_updates` ligada).
-Canais (newsletters): ignorar em qualquer opção, salvo indicação contrária.
+- **A — escolhida.** Não arquivar status/stories; a ferramenta `list_status_updates` sai.
+- B — arquivar estados mas não os expor à Donna.
+- C — arquivar e expor.
+Canais (newsletters): ignorar, salvo indicação contrária.
 
 **7. A Donna vê todas as conversas?**
 Pediu acesso completo. Quer reservar alguma conversa?
-- **A (recomendada)** — acesso total agora; a **lista de exclusão** (chats invisíveis à Donna) fica pronta para ativar quando quiser.
-- B — definir já uma lista de exclusão (ex.: banco, saúde, familiares próximos); diga-me quais.
-- C — lista de permissão (a Donna só vê os chats que autorizar).
+- **A — escolhida.** Acesso total; a lista de exclusão (`chats.mcp_denied`) fica pronta para ativar quando o Marcio quiser.
+- B — definir já uma lista de exclusão.
+- C — lista de permissão.
 
 **8. Disponibilidade do Mac Mini após falha de energia**
 Com **FileVault ligado**, depois de um corte de luz o Mac pede a palavra-passe antes de arrancar e o Docker só sobe depois do login — o serviço fica parado até alguém desbloquear.
-- **A (recomendada)** — FileVault **ligado** + **UPS** (nobreak) para aguentar cortes curtos e desligar com calma; aceita ficar parado se houver corte longo (o WhatsApp guarda mensagens pendentes e o telemóvel mantém tudo).
-- B — FileVault **desligado** com arranque automático: volta sozinho após qualquer corte, mas quem roubar o Mac lê o arquivo inteiro (inclui a sessão do WhatsApp).
-- C — FileVault ligado e **sem** UPS, com alerta da Donna para desbloquear à distância (via outro dispositivo): mais barato, mais manual.
+- A — FileVault ligado + UPS.
+- B — FileVault desligado com arranque automático.
+- **C — escolhida.** FileVault ligado, **sem UPS** e **sem mudanças no Mac Mini**. A Donna avisa se o serviço travar (corte de luz / FileVault a pedir a palavra-passe).
 
-### 6.2 Perguntas técnicas para a Donna (não para o Marcio)
+### 6.2 Cliente MCP da Donna — **respondido**
 
-1. Que **revisão do protocolo MCP** e transporte o teu cliente suporta (ex.: `2025-06-18`, `2026-07-28`)? O go-sdk negocia para baixo, mas preciso de confirmar.
-2. Consegues enviar **cabeçalhos custom** (`CF-Access-Client-Id`/`CF-Access-Client-Secret`) além do `Authorization: Bearer`? (decide se ativamos Cloudflare Access.)
-3. Consegues fazer **HTTP GET/PUT arbitrário** (descarregar URLs assinadas e enviar ficheiros por `PUT`) a partir do ambiente onde corres? Qual o tamanho máximo de resposta/ficheiro que consegues manipular?
-4. O servidor onde corres tem **IP de saída fixo**? (permite uma regra de WAF "só este IP".)
-5. Que intervalo de *polling* usarás em `get_updates` e se preferes, mais tarde, um *push* (webhook) para um endpoint teu.
+1. O MCP remoto é chamado a partir dos servidores do Grok Bot por HTTPS. A revisão do protocolo é **desconhecida** → *streamable HTTP* atual com **fallback compatível** (validar na Etapa 0).
+2. Aceita **cabeçalhos estáticos** → Cloudflare Access com service token **recomendado** e a ativar na Etapa 0.
+3. Há uma máquina Linux com `curl`, capaz de GET/PUT em URL assinada, com mais de 100 GB livres. **Preferir URL assinada a base64** para ficheiros grandes. Upload: **URL assinada e multipart**.
+4. O IP de saída **não é fixo** → **nada de allowlist por IP**.
+5. Intervalo de *polling* de `get_updates` e um eventual *push* (webhook) ficam para afinar em operação; o mecanismo `get_updates` já existe na 1.ª entrega.
 
 ---
 
@@ -1804,32 +1850,33 @@ Com **FileVault ligado**, depois de um corte de luz o Mac pede a palavra-passe a
 - lharries/whatsapp-mcp: https://github.com/lharries/whatsapp-mcp/issues/164
 - Risco de ban e panorama MCP: https://www.dragapp.com/blog/whatsapp-mcp-server/ (atualizado em 20/10/2026)
 - SDK MCP Go: https://github.com/modelcontextprotocol/go-sdk/releases (v1.7.0 em 28/07/2026; v1.9.0 em 30/11/2026)
-- Piper: https://github.com/OHF-Voice/piper1-gpl/releases (v1.9.0, 03/12/2026) · https://github.com/OHF-Voice/piper1-gpl/pull/361 · https://huggingface.co/rhasspy/piper-voices/tree/main/pt/pt_PT
+- Piper: https://github.com/OHF-Voice/piper1-gpl/releases (v1.9.0, 03/12/2026) · https://huggingface.co/rhasspy/piper-voices/tree/main/pt/pt_BR (voz da 2.ª etapa)
 - Cloudflare: https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/run-parameters/ (`--token-file`) · https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/
 - SQLite em Docker/macOS: https://zeroexp.dev/library/sqlite-docker-desktop-locking · https://docs.orbstack.dev/docker/file-sharing · https://www.sqlite.org/howtocorrupt.html
 - FAQ WhatsApp (dispositivos vinculados, 14 dias, apps não oficiais): https://faq.whatsapp.com/378279804439436 · https://faq.whatsapp.com/1046791737425017 (consultados no arquivador anterior, 26/10/2026)
 - Cloud API oficial: https://developers.facebook.com/docs/whatsapp/cloud-api/phone-numbers/
 
-*Itens marcados "a confirmar/validar" no texto (driver SQLite, protocolo MCP da Donna, `PlatformType`, humanização "a escrever…", id exato das vozes Piper) são decididos nos spikes da Etapa 0/1.*
+*Itens ainda a confirmar/validar: driver SQLite, fallback do protocolo MCP com o cliente real da Donna, `PlatformType`, humanização "a escrever…". O id exacto da voz Piper pt-BR fica para a 2.ª etapa.*
 
 ## Anexo B — O que foi reaproveitado do arquivador anterior (`arquitetura-whatsapp-archiver.md`)
 
 | Reaproveitado | Alterado |
 |---|---|
-| whatsmeow + Go; SQLite WAL + FTS5; dois ficheiros (`archive.db`, `session.db`); `raw_events` como fonte da verdade; CAS de média por SHA-256; fila de downloads em tabela; *media retry*; *history sync* com blobs brutos; `identities/jids/lid_pn_map`; edições/revogações não destrutivas; backup 3-2-1 com restic; `VACUUM INTO`; eventos de sessão e *backoff* | **Deixou de ser só leitura**: envio com guardas, auditoria e kill switch. **Banco no volume nomeado do Docker** (antes: pasta do host/systemd) por causa do macOS. **Serviço MCP** + Cloudflare Tunnel + chaves API. **TTS/ffmpeg**. **Docker no Mac Mini** (antes: Linux/systemd). **`events_feed`** para `get_updates`. Esquema simplificado para uma conta. FTS com `body` único + nomes. Política de segredos com Docker secrets/Keychain |
+| whatsmeow + Go; SQLite WAL + FTS5; dois ficheiros (`archive.db`, `session.db`); `raw_events` como fonte da verdade; CAS de média por SHA-256; fila de downloads em tabela; *media retry*; *history sync* com blobs brutos; `identities/jids/lid_pn_map`; edições/revogações não destrutivas; `VACUUM INTO`; eventos de sessão e *backoff* | **Deixou de ser só leitura**: envio com guardas, auditoria e kill switch. **Banco no volume nomeado do Docker** (antes: pasta do host) por causa do macOS. **Serviço MCP** + Cloudflare Tunnel + Access + chaves API. **ffmpeg** na 1.ª etapa; **TTS (Piper pt-BR)** na 2.ª. **Docker no Mac Mini**. Backup **só local** (já não é 3-2-1). **`events_feed`** para `get_updates`. Esquema para uma conta. FTS com `body` único + nomes. Política de segredos com Docker secrets/Keychain |
 
 ## Anexo C — Riscos principais e resposta
 
 | # | Risco | Prob. | Impacto | Resposta |
 |---|---|---|---|---|
-| 1 | Aviso/ban/restrição da conta | Média | Muito alto | §4.6/§4.8; só leitura ≥ 7 dias; kill switch automático; backup oficial mantido |
+| 1 | Aviso/ban/restrição da conta | Média | Muito alto | §4.6/§4.8; limites; kill switch automático; backup oficial mantido. Sem quarentena de 7 dias (risco residual aceite) |
 | 2 | Mudança de protocolo (`ClientOutdated`) | Alta (periódica) | Alto | Atualização mensal + imediata; `WAAdapter`; imagem anterior; alerta (lição do lharries: 5 meses parado) |
-| 3 | *Prompt injection* a induzir envios | Média | Alto | Sem multi-destinatário; novos destinatários bloqueados; limites; auditoria; kill switch; `instructions` |
-| 4 | Fuga da chave da Donna | Baixa | Alto | Escopos, rotação, revogação instantânea, WAF/IP, Access opcional |
+| 3 | *Prompt injection* a induzir envios | Média | Alto | Sem multi-destinatário; quota de novos (sem confirmação); limites; auditoria; kill switch; `instructions` |
+| 4 | Fuga da chave da Donna | Baixa | Alto | Escopos, rotação, revogação instantânea, WAF, Access recomendado (sem allowlist por IP) |
 | 5 | Corrupção do SQLite no macOS | Média se *bind mount* | Muito alto | Volume nomeado; snapshots diários; `raw_events` |
 | 6 | History sync incompleto / média expirada | Alta | Médio | Documentar; on-demand limitado; *media retry*; importador do backup oficial (fase 2) |
-| 7 | Incompatibilidade MCP (revisão/cabeçalhos) | Média | Médio | Spike na Etapa 0; SDK alternativo |
+| 7 | Incompatibilidade MCP (revisão desconhecida) | Média | Médio | *Streamable HTTP* com fallback; spike na Etapa 0 contra o cliente real; SDK alternativo se preciso |
 | 8 | LID/JID duplicados | Alta | Médio | `identities`, job de fusão, critérios de aceitação da Etapa 2 |
-| 9 | Mac parado após corte de energia | Média | Médio | Pergunta 8; UPS; alerta pela Donna |
+| 9 | Mac parado após corte de energia | Média | Médio | Q8: FileVault ligado, sem UPS, sem mudanças no Mac Mini; a Donna avisa se travar |
 | 10 | Telemóvel > 14 dias sem uso → vinculados deslogados | Média | Alto | Alerta preventivo (~10 dias sem atividade do telemóvel); runbook de re-emparelhar |
 | 11 | Dependências vulneráveis (whatsmeow/ffmpeg/SDK) | Média | Médio | `govulncheck`, imagens reconstruídas, ffmpeg isolado |
+| 12 | Perda das duas cópias locais (roubo/incêndio) | Baixa | Muito alto | Risco aceite (Q5, sem nuvem); manter o backup oficial do WhatsApp ligado |

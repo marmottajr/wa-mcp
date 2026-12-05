@@ -69,3 +69,26 @@
     direto ao túnel. Se o hostname mudar, repetir a exclusão.
 13. **Horas nos ficheiros de emparelhamento** (`qr.json`) em UTC (RFC 3339 com `Z`): a imagem distroless não
     traz tzdata; o fuso de apresentação (Europe/Lisbon) entra nas respostas MCP a partir da Etapa 3.
+
+## Registo de 05/12/2026 (tarde) — ligação e disco externo
+
+14. **Bug de ligação após o pareamento (corrigido):** o whatsmeow liga a vida do socket (handler queue,
+    keepalive) ao `context` passado a `ConnectContext`. O adaptador passava um contexto com *timeout* e
+    cancelava-o logo que `Connect()` devolvia → a fila fechava de imediato, "Disconnected" e o supervisor
+    entrava em ciclo de backoff, sem nunca chegar a `connected` (o pareamento em si tinha ficado gravado).
+    Agora `Adapter.Connect` usa o contexto do processo; o `ctx` do chamador só limita o tempo de ligar.
+15. **Dados no disco externo `/Volumes/Dock`** (APFS, USB, SSD, sem FileVault, `noowners`):
+    `DATA_DIR=/Volumes/Dock/wa-mcp-data` (media, raw, snapshots, uploads, pair, control) e repositório de
+    backup em `/Volumes/Dock/wa-mcp-backup`. **Os bancos vivos (`archive.db`, `session.db`) continuam no
+    volume nomeado `wa_db`** (§1.7: SQLite WAL em *bind mount* macOS/VirtioFS é risco de corrupção); o que
+    protege o arquivo é o snapshot consistente diário (`VACUUM INTO`) em `snapshots/` (no Dock) + backup.
+16. **Proteção contra disco desmontado (falha fechada):** (a) os binds do compose usam
+    `create_host_path: false` → sem disco o Docker não arranca o contentor nem cria pastas no disco interno;
+    (b) ficheiro-sentinela `$DATA_DIR/.wa-mcp-volume` (ID aleatório = `WA_MCP_VOLUME_ID` do `.env`):
+    `wa-mcp run` recusa arrancar (exit 78) sem ele, verifica de 15 em 15 s e termina se desaparecer, e o
+    `healthcheck` falha; (c) `deploy/scripts/up.sh` valida antes de `docker compose up`.
+17. **Segredos** ficam em `~/wa-mcp/secrets` (disco interno, FileVault, 700/600): o Dock está sem cifra e
+    `noowners` (não aplica permissões de dono), por isso não é sítio para segredos.
+18. **Spec v1.1:** `status_updates` removida (migração `0003`), `list_status_updates` não existe;
+    Cloudflare Access continua **opcional e desligado** (decisão do Marcio; a v1.1 do documento fala em
+    "recomendado" — ver relatório).

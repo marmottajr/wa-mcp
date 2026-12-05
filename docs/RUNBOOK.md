@@ -18,3 +18,4 @@ Todos os comandos a partir de `~/wa-mcp` no Mac Mini.
 | Logs | `docker compose logs -f wa-mcp` (sem conteúdo de mensagens nem segredos) |
 | Atualizar | `git pull && docker compose build && docker compose up -d` |
 | Túnel responde "Host não configurado" | É o Worker catch-all `mz-router` da zona: confirmar que existe a rota sem script `<hostname>/*` (Cloudflare → Workers Routes) |
+| Disco de dados (`/Volumes/Dock`) | Arranque: `deploy/scripts/up.sh` (recusa se o disco/sentinela faltar). Se o disco desmontar, o contentor termina (exit 78) e não volta até o disco estar montado: montar o Dock e `deploy/scripts/up.sh`. Nunca criar `/Volumes/Dock/...` à mão com o disco ausente. |
