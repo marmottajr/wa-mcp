@@ -1,5 +1,5 @@
 # --- Segredos (NUNCA no git) ---
-secrets/
+/secrets/
 *.key
 *.pem
 *token*
@@ -15,14 +15,14 @@ secrets/
 session*
 !internal/session/
 !internal/session/**
-data/
-wa-mcp-data/
-media/
-raw/
-snapshots/
-uploads/
-pair/
-control/
+/data/
+/wa-mcp-data/
+/media/
+/raw/
+/snapshots/
+/uploads/
+/pair/
+/control/
 *.png
 *.zst
 # --- Config local (pode ter hostnames; sem segredos, mas fica local) ---
