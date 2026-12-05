@@ -7,13 +7,16 @@ O esquema entrou já na migração `0002_scope_additions.sql` (Etapa 0); a confi
 
 * **Gatilho:** cada mensagem **nova recebida** (texto, áudio, média; DM ou grupo) que passe o filtro de tipos.
   Não sai: chats na lista de exclusão (`chats.mcp_denied=1`), status/stories (nem são arquivados), newsletters,
-  mensagens antigas do history sync, e (por defeito) mensagens enviadas pelo próprio Marcio (`include_from_me`).
+  mensagens antigas do history sync, e mensagens enviadas pelo próprio Marcio de qualquer dispositivo (incluindo
+  envios via MCP). `include_from_me` permanece `false` em produção.
 * **Fila persistente:** `webhook_outbox`, escrita na **mesma transação** que insere a mensagem (transactional
   outbox) → nada se perde em `kill -9`; `UNIQUE(event_type, chat_jid, wa_message_id)` → idempotente.
 * **Entrega:** worker com retry e backoff exponencial com jitter (até `max_attempts`, por defeito 12 ≈ 24 h),
   timeout 10 s; 2xx = entregue; 4xx (exceto 408/429) = `failed` sem repetir; estados visíveis em
   `get_connection_status` (pendentes/falhados).
-* **Assinatura:** `X-WA-MCP-Timestamp: <unix>` e `X-WA-MCP-Signature: sha256=<hex HMAC-SHA256(segredo, "<timestamp>.<corpo>")>`;
+* **Assinatura** (todas em cada POST, `Content-Type: application/json`):
+  `X-WA-MCP-Timestamp: <unix>`; `X-WA-MCP-Signature: sha256=<hex HMAC-SHA256(segredo, "<timestamp>.<corpo>")>`;
+  `X-Hub-Signature-256: sha256=<hex HMAC-SHA256(segredo, corpo cru)>` (padrão GitHub, sem timestamp, o que o recetor da Donna verifica);
   `X-WA-MCP-Delivery: <delivery_id>` (estável entre tentativas). Segredo em ficheiro 600
   (`secrets/webhook_secret` → `/run/secrets/webhook_secret`), nunca no repo nem em relatórios.
 * **Config por env:** `WA_MCP_WEBHOOK_URL`, `WA_MCP_WEBHOOK_SECRET_FILE`, `WA_MCP_WEBHOOK_TYPES` (csv).
@@ -31,13 +34,20 @@ O esquema entrou já na migração `0002_scope_additions.sql` (Etapa 0); a confi
     "type": "ptt", "ts": {"ts_ms": 1764945000000, "iso": "2026-12-05T14:30:00Z"},
     "flags": {"from_me": false, "edited": false, "revoked": false, "view_once": false, "ephemeral": false, "forwarded": false, "deleted_for_me": false},
     "media": {"kind": "ptt", "mime": "audio/ogg; codecs=opus", "duration_s": 12, "state": "ready"},
-    "has_transcription": false, "transcription_pending": true
+    "has_transcription": false, "transcription_pending": true,
+    "muted": false,
+    "archived": false
   },
   "untrusted_content": {"chat_name": "…", "sender_name": "…", "push_name": "…", "text": "…", "caption": "…", "file_name": "…", "transcription": "…"}
 }
 ```
+  `muted` e `archived` são metadados confiáveis do chat (nunca dentro de `untrusted_content`):
+  * `archived` — sempre bool (`chats.is_archived`; omissão = 0, não arquivada).
+  * `muted` — `true` se `muted_until_ts` está no futuro ou é um sentinela permanente (`< 0`); `false` se o silêncio expirou;
+    `null` se `muted_until_ts` é NULL (o esquema atual não distingue "nunca sincronizado" de "silêncio desativado").
   Para áudio: `message_new` sai logo (com `transcription_pending:true`) e, quando a transcrição termina, sai um
   evento separado **`audio_transcribed`** com o mesmo `message` e `untrusted_content.transcription`.
+  Evento de teste (sintético, sem dados reais): `docker compose exec -T wa-mcp /wa-mcp webhook test`.
 
 ## 2) Transcrição automática — Etapa 2b (dados) / Etapa 3 (`get_transcription`)
 

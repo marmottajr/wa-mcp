@@ -53,7 +53,7 @@ services:
       WA_MCP_WA_LOG: ${WA_MCP_WA_LOG:-WARN}   # INFO/DEBUG: logs da biblioteca whatsmeow (diagnóstico)
       WA_MCP_SENTINEL_FILE: /data/control/.wa-mcp-volume
       WA_MCP_SENTINEL_ID: ${WA_MCP_VOLUME_ID:?definir WA_MCP_VOLUME_ID no .env (bootstrap.sh)}
-      # Etapa 2b: transcrição; 2c: webhook (desligado enquanto WA_MCP_WEBHOOK_URL estiver vazio); 4a: isenções
+      # Etapa 2b: transcrição; 2c: webhook (URL em WA_MCP_WEBHOOK_URL); 4a: isenções
       WA_MCP_TRANSCRIBE_ENABLED: ${WA_MCP_TRANSCRIBE_ENABLED:-true}
       WA_MCP_TRANSCRIBE_URL: http://whisper:8080/inference
       WA_MCP_MEDIA_PAUSE_PCT: ${WA_MCP_MEDIA_PAUSE_PCT:-95}

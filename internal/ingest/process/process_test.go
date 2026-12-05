@@ -1,6 +1,7 @@
 package process
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -384,8 +385,87 @@ func TestWebhookFilters(t *testing.T) {
 	}
 }
 
+func TestWebhookSkipsFromMeIncludingMCP(t *testing.T) {
+	e := newEnv(t, Options{WebhookEnabled: true, WebhookTypes: []string{"text"}})
+	e.raw("message", msg(ana, ana, "IN1", "recebida", t0, false))
+	e.raw("message", msg(ana, me, "ME1", "do telemovel", t0, true))
+	sent := msg(me, me, "MCP1", "via mcp", t0, true)
+	sent.Info.SentVia = "wa-mcp"
+	e.raw("message", sent)
+	e.run()
+	if v := e.one(`SELECT IFNULL(group_concat(wa_message_id),'') FROM webhook_outbox`); v != "IN1" {
+		t.Fatalf("outbox=%s (from_me / envio MCP não podem ir à webhook)", v)
+	}
+	if v := e.one(`SELECT count(*) FROM messages WHERE wa_message_id IN ('ME1','MCP1') AND from_me=1`); v != "2" {
+		t.Fatal("mensagens from_me não arquivadas")
+	}
+}
+
+func TestWebhookPayloadMutedArchivedAndUntrusted(t *testing.T) {
+	e := newEnv(t, Options{WebhookEnabled: true, WebhookTypes: []string{"text"}})
+	e.raw("message", msg(ana, ana, "M1", "ola do chat", t0, false))
+	e.run()
+	body := e.one(`SELECT payload_json FROM webhook_outbox`)
+	var ev contract.WebhookEvent
+	if err := json.Unmarshal([]byte(body), &ev); err != nil {
+		t.Fatal(err)
+	}
+	if ev.Untrusted.Text != "ola do chat" {
+		t.Fatal("texto fora de untrusted_content")
+	}
+	var top map[string]json.RawMessage
+	_ = json.Unmarshal([]byte(body), &top)
+	for k, v := range top {
+		if k != "untrusted_content" && strings.Contains(string(v), "ola do chat") {
+			t.Fatalf("conteúdo livre vazou para %s", k)
+		}
+	}
+	if ev.Message.Muted != nil {
+		t.Fatalf("muted sem dado deve ser null, got %v", *ev.Message.Muted)
+	}
+	if ev.Message.Archived == nil || *ev.Message.Archived {
+		t.Fatal("archived omissão = false")
+	}
+	if _, ok := top["message"]; !ok {
+		t.Fatal("message")
+	}
+	if !bytes.Contains(top["message"], []byte(`"muted":null`)) || !bytes.Contains(top["message"], []byte(`"archived":false`)) {
+		t.Fatalf("message=%s", top["message"])
+	}
+
+	var msgID int64
+	_ = e.db.QueryRow(`SELECT id FROM messages WHERE wa_message_id='M1'`).Scan(&msgID)
+	future := time.Now().Add(time.Hour).UnixMilli()
+	_, _ = e.db.Exec(`UPDATE chats SET is_archived=1, muted_until_ts=?`, future)
+	body2, err := WebhookPayload(e.db, "message_new", msgID, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(body2), &ev); err != nil {
+		t.Fatal(err)
+	}
+	if ev.Message.Muted == nil || !*ev.Message.Muted || ev.Message.Archived == nil || !*ev.Message.Archived {
+		t.Fatalf("silenciada+arquivada: muted=%v archived=%v", ev.Message.Muted, ev.Message.Archived)
+	}
+
+	_, _ = e.db.Exec(`UPDATE chats SET muted_until_ts=?`, time.Now().Add(-time.Hour).UnixMilli())
+	body3, _ := WebhookPayload(e.db, "message_new", msgID, false, "")
+	_ = json.Unmarshal([]byte(body3), &ev)
+	if ev.Message.Muted == nil || *ev.Message.Muted {
+		t.Fatal("silêncio expirado deve ser muted=false")
+	}
+
+	_, _ = e.db.Exec(`UPDATE chats SET muted_until_ts=-1000`)
+	body4, _ := WebhookPayload(e.db, "message_new", msgID, false, "")
+	_ = json.Unmarshal([]byte(body4), &ev)
+	if ev.Message.Muted == nil || !*ev.Message.Muted {
+		t.Fatal("sentinela permanente deve ser muted=true")
+	}
+}
+
 // reprocess (apagar derivadas + reaplicar bruto) reproduz exatamente as tabelas.
 func TestReprocessDeterministic(t *testing.T) {
+
 	e := newEnv(t, Options{TranscribeEnabled: true})
 	g := "120363000000000002@g.us"
 	e.history(wa.HistoryBatch{SyncType: "INITIAL_BOOTSTRAP", LIDMappings: [][2]string{{anaLID, ana}}, PushNames: []wa.PushName{{JID: ana, Name: "Ana"}},

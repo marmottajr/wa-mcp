@@ -223,3 +223,12 @@
 60. **Backups só no Dock** — a pedido do Marcio; não se acrescentou segundo destino. Risco aceite (média viva e backup da média no mesmo disco físico).
 61. **Senha do restic:** o Marcio guarda-a ele. `secrets/restic_password` não foi alterado.
 62. **Alertas:** notificações macOS (já existentes) + Donna (a cargo dela). Healthchecks.io não foi montado.
+
+63. **Webhook de mensagens novas ligado para a Donna (Etapa 2c, 05/12/2026).** URL em `WA_MCP_WEBHOOK_URL` (env);
+    segredo em `secrets/webhook_secret` (600, 50 bytes, copiado pela Donna; o de bootstrap foi substituído).
+    Assinatura adicional `X-Hub-Signature-256` (HMAC do corpo cru, padrão GitHub) além dos cabeçalhos `X-WA-MCP-*`.
+    Payload inclui `message.muted` (*bool ou null) e `message.archived` (bool). Não se enfileira `from_me`
+    (qualquer dispositivo, incluindo envios via MCP). Filtro de tipos e lista de exclusão mantidos.
+    Comando `wa-mcp webhook test` entrega um evento sintético `event=test` pelo mesmo caminho do worker.
+    Canal: só a Donna + notificações macOS; sem healthchecks.
+

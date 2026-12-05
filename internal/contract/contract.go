@@ -181,8 +181,11 @@ type SourceName struct {
 
 // ---------------- Webhook (acréscimo de âmbito 1) ----------------
 
-// WebhookEvent é o corpo JSON do POST do webhook. Assinado com HMAC-SHA256 no cabeçalho
-// X-WA-MCP-Signature: "sha256=<hex>" sobre "<timestamp>.<corpo>" (X-WA-MCP-Timestamp).
+// WebhookEvent é o corpo JSON do POST do webhook. Assinaturas (ambas, em cada entrega):
+//
+//	X-WA-MCP-Timestamp + X-WA-MCP-Signature: sha256=<hex HMAC-SHA256(segredo, "<timestamp>.<corpo>")>
+//	X-Hub-Signature-256: sha256=<hex HMAC-SHA256(segredo, corpo cru)>  (padrão GitHub, sem timestamp)
+//	X-WA-MCP-Delivery: <delivery_id>
 type WebhookEvent struct {
 	SchemaVersion int              `json:"schema_version"` // 1
 	Event         string           `json:"event"`          // message_new | audio_transcribed
@@ -205,6 +208,11 @@ type WebhookMessage struct {
 	Media                *MediaMeta   `json:"media,omitempty"`
 	HasTranscription     bool         `json:"has_transcription"`
 	TranscriptionPending bool         `json:"transcription_pending"` // áudio: virá depois um evento audio_transcribed
+	// Estado do chat (metadados confiáveis). muted é null quando muted_until_ts é NULL
+	// (o esquema não distingue "nunca sincronizado" de "silêncio desativado").
+	// archived é sempre bool (is_archived, omissão = 0).
+	Muted    *bool `json:"muted"`
+	Archived *bool `json:"archived"`
 }
 
 type WebhookUntrusted struct {

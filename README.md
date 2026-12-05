@@ -14,7 +14,7 @@ e é portável para qualquer máquina com Docker.
 |---|---|---|
 | 0 | Fundação, Docker, túnel, MCP com autenticação, URLs assinadas | ✅ implementada |
 | 1 | Sessão WhatsApp (whatsmeow), gravação do bruto, supervisor, kill switch automático | ✅ em produção (emparelhada) |
-| 2 | Ingestão (mensagens, edições, revogações, reações, LID↔PN, FTS5) e média · **2b** transcrição · **2c** webhook | ✅ em produção — [relatório](docs/STAGE-REPORT-2.md) (webhook desligado até haver URL) |
+| 2 | Ingestão (mensagens, edições, revogações, reações, LID↔PN, FTS5) e média · **2b** transcrição · **2c** webhook | ✅ em produção — [relatório](docs/STAGE-REPORT-2.md); webhook ligado à Donna (05/12/2026) |
 | 3 | Ferramentas MCP de leitura e média, lista de exclusão, `get_transcription` | ✅ em produção — [relatório](docs/STAGE-REPORT-3.md) |
 | 4 | Envio com guardas (4a texto/ações; 4b média e nota de voz a partir de ficheiro, sem TTS) | ✅ em produção — [relatório](docs/STAGE-REPORT-4.md) |
 | 5 | Operação: backups restic locais + restauro testado, alertas, pausa de média por disco, rotação de chaves, runbooks | ✅ em produção — [relatório](docs/STAGE-REPORT-5.md) · [runbook](docs/RUNBOOK.md) |
@@ -90,7 +90,7 @@ O token vai para `secrets/cf_tunnel_token` (600) e entra no contentor como Docke
 CLI (dentro do contentor: `docker compose exec wa-mcp /wa-mcp …`):
 `status` · `key create|rotate|revoke|list` · `killswitch on|off|status` · `pairing-window <dur>` ·
 `pair-code <+E164>` · `migrate` · `selftest-url` · `selftest-upload` · `version` ·
-`audit` · `alerts [resolve <código>]` · `snapshot` · `restore` · `verify-restore` · `backup-report` (estes dois últimos usados pelos scripts).
+`audit` · `alerts [resolve <código>]` · `snapshot` · `restore` · `verify-restore` · `backup-report` (estes dois últimos usados pelos scripts) · `webhook test`.
 
 ## Runbook (resumo — completo em [docs/RUNBOOK.md](docs/RUNBOOK.md))
 

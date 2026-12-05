@@ -2,6 +2,7 @@
 //
 //	X-WA-MCP-Timestamp: <unix segundos>
 //	X-WA-MCP-Signature: sha256=<hex HMAC-SHA256(segredo, "<timestamp>.<corpo>")>
+//	X-Hub-Signature-256: sha256=<hex HMAC-SHA256(segredo, corpo cru)>  (padrão GitHub, sem timestamp)
 //	X-WA-MCP-Delivery:  <delivery_id> (estável entre tentativas → idempotência no recetor)
 //
 // Retry com backoff exponencial até MaxAttempts; depois 'failed' (fica na tabela para auditoria).
@@ -16,6 +17,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +25,8 @@ import (
 	"net/http"
 	"strconv"
 	"sync"
+
+	"github.com/marmottajr/whatsapp-mcp/internal/contract"
 	"time"
 )
 
@@ -78,11 +82,18 @@ func (w *Worker) Stats() map[string]any {
 	return map[string]any{"delivered": w.stats.delivered, "failed": w.stats.failed, "attempts": w.stats.attempts, "last_error": w.last}
 }
 
-// Sign devolve o valor do cabeçalho X-WA-MCP-Signature.
+// Sign devolve o valor do cabeçalho X-WA-MCP-Signature (HMAC sobre "<timestamp>.<corpo>").
 func Sign(secret []byte, ts string, body []byte) string {
 	m := hmac.New(sha256.New, secret)
 	m.Write([]byte(ts))
 	m.Write([]byte("."))
+	m.Write(body)
+	return "sha256=" + hex.EncodeToString(m.Sum(nil))
+}
+
+// SignHub devolve o valor de X-Hub-Signature-256 (HMAC sobre o corpo cru, padrão GitHub).
+func SignHub(secret, body []byte) string {
+	m := hmac.New(sha256.New, secret)
 	m.Write(body)
 	return "sha256=" + hex.EncodeToString(m.Sum(nil))
 }
@@ -201,6 +212,7 @@ func errClass(err error) string {
 }
 
 func (w *Worker) deliver(ctx context.Context, body []byte) (int, error) {
+	w.init()
 	ts := strconv.FormatInt(w.Now().Unix(), 10)
 	cctx, cancel := context.WithTimeout(ctx, w.Timeout)
 	defer cancel()
@@ -212,6 +224,7 @@ func (w *Worker) deliver(ctx context.Context, body []byte) (int, error) {
 	req.Header.Set("User-Agent", "wa-mcp-webhook/1")
 	req.Header.Set("X-WA-MCP-Timestamp", ts)
 	req.Header.Set("X-WA-MCP-Signature", Sign(w.Secret, ts, body))
+	req.Header.Set("X-Hub-Signature-256", SignHub(w.Secret, body))
 	req.Header.Set("X-WA-MCP-Delivery", deliveryID(body))
 	resp, err := w.HTTP.Do(req)
 	if err != nil {
@@ -235,4 +248,42 @@ func deliveryID(body []byte) string {
 		return ""
 	}
 	return string(rest[:j])
+}
+
+// TestPayload é um evento sintético (event=test), sem dados reais de conversa.
+func TestPayload(now time.Time) []byte {
+	arch := false
+	ev := contract.WebhookEvent{
+		SchemaVersion: 1,
+		Event:         "test",
+		DeliveryID:    "whk_test_" + strconv.FormatInt(now.Unix(), 10),
+		Notice:        contract.UntrustedNotice,
+		Message: contract.WebhookMessage{
+			MessageID: "test",
+			ChatJID:   "test@example.invalid",
+			SenderJID: "test@example.invalid",
+			Type:      "test",
+			TS:        contract.TS(now.UnixMilli(), nil),
+			Muted:     nil,
+			Archived:  &arch,
+		},
+		Untrusted: contract.WebhookUntrusted{
+			Text: "evento de teste wa-mcp; sem dados reais de conversa",
+		},
+	}
+	b, err := json.Marshal(ev)
+	if err != nil {
+		return []byte(`{"schema_version":1,"event":"test"}`)
+	}
+	return b
+}
+
+// SendTest entrega um evento de teste pelo mesmo caminho (cabeçalhos e HMAC) do worker.
+// Não escreve na outbox (o esquema só admite message_new e audio_transcribed).
+func (w *Worker) SendTest(ctx context.Context) (int, error) {
+	w.init()
+	if w.URL == "" || len(w.Secret) == 0 {
+		return 0, fmt.Errorf("webhook sem URL ou segredo")
+	}
+	return w.deliver(ctx, TestPayload(w.Now()))
 }

@@ -303,3 +303,32 @@ func cmdInspectHistory(ctx context.Context, cfg *config.Config, args []string) {
 		}
 	}
 }
+
+func cmdWebhook(ctx context.Context, cfg *config.Config, args []string) {
+	if len(args) != 1 || args[0] != "test" {
+		die("uso: wa-mcp webhook test")
+	}
+	if !cfg.Webhook.Enabled || cfg.Webhook.URL == "" {
+		die("webhook desligado (WA_MCP_WEBHOOK_URL vazio)")
+	}
+	if !strings.HasPrefix(cfg.Webhook.URL, "https://") && !strings.HasPrefix(cfg.Webhook.URL, "http://") {
+		die("URL do webhook inválido")
+	}
+	sec, err := cfg.ReadSecret(cfg.Webhook.SecretFile)
+	if err != nil {
+		die("%v", err)
+	}
+	timeout := time.Duration(cfg.Webhook.TimeoutSec) * time.Second
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	w := &webhook.Worker{URL: cfg.Webhook.URL, Secret: sec, Timeout: timeout, Log: slog.Default()}
+	status, err := w.SendTest(ctx)
+	if err != nil {
+		die("entrega: %v", err)
+	}
+	fmt.Printf("webhook test HTTP %d\n", status)
+	if status < 200 || status >= 300 {
+		os.Exit(2)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/marmottajr/whatsapp-mcp/internal/contract"
 	"github.com/marmottajr/whatsapp-mcp/internal/wa"
@@ -52,20 +53,20 @@ func typeAllowed(types []string, typ string) bool {
 func WebhookPayload(q Querier, event string, msgID int64, transcriptionPending bool, transcription string) (string, error) {
 	var (
 		chatJID, waID, sender, typ                  string
-		fromMe, viewOnce, fwd                       int
+		fromMe, viewOnce, fwd, archived             int
 		ts                                          int64
-		eph, editedTS, revokedTS                    *int64
+		eph, editedTS, revokedTS, mutedUntil        *int64
 		text, caption, chatName, senderName, pushNm *string
 		kind, mime, fileName, mediaSHA, state       *string
 		size, dur, w, h                             *int64
 		chatType                                    string
 	)
-	err := q.QueryRow(`SELECT c.jid, c.type, m.wa_message_id, m.sender_jid, m.type, m.from_me, m.is_view_once, m.is_forwarded, m.ts, m.ephemeral_seconds, m.edited_ts, m.revoked_ts,
+	err := q.QueryRow(`SELECT c.jid, c.type, c.is_archived, c.muted_until_ts, m.wa_message_id, m.sender_jid, m.type, m.from_me, m.is_view_once, m.is_forwarded, m.ts, m.ephemeral_seconds, m.edited_ts, m.revoked_ts,
 		m.current_text, m.caption, c.name,
 		(SELECT i.display_name FROM jids j JOIN identities i ON i.id=j.identity_id WHERE j.jid=m.sender_jid), m.push_name_at_time,
 		mm.kind, mm.mimetype, mm.file_name, mm.media_sha256, mm.download_state, mm.file_length, mm.duration_s, mm.width, mm.height
 		FROM messages m JOIN chats c ON c.id=m.chat_id LEFT JOIN message_media mm ON mm.message_id=m.id WHERE m.id=?`, msgID).Scan(
-		&chatJID, &chatType, &waID, &sender, &typ, &fromMe, &viewOnce, &fwd, &ts, &eph, &editedTS, &revokedTS,
+		&chatJID, &chatType, &archived, &mutedUntil, &waID, &sender, &typ, &fromMe, &viewOnce, &fwd, &ts, &eph, &editedTS, &revokedTS,
 		&text, &caption, &chatName, &senderName, &pushNm,
 		&kind, &mime, &fileName, &mediaSHA, &state, &size, &dur, &w, &h)
 	if err != nil {
@@ -94,6 +95,8 @@ func WebhookPayload(q Querier, event string, msgID int64, transcriptionPending b
 				Ephemeral: eph != nil && *eph > 0, Forwarded: fwd == 1},
 			HasTranscription:     transcription != "",
 			TranscriptionPending: transcriptionPending,
+			Muted:                mutedFlag(mutedUntil, time.Now().UnixMilli()),
+			Archived:             boolPtr(archived == 1),
 		},
 		Untrusted: contract.WebhookUntrusted{
 			ChatName: s(chatName), SenderName: s(senderName), PushName: s(pushNm),
@@ -156,3 +159,13 @@ func ReindexMedia(tx *sql.Tx, mediaSHA string) ([]int64, error) {
 	}
 	return ids, nil
 }
+
+func mutedFlag(until *int64, nowMS int64) *bool {
+	if until == nil {
+		return nil
+	}
+	v := *until < 0 || *until > nowMS
+	return &v
+}
+
+func boolPtr(v bool) *bool { return &v }

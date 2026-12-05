@@ -40,7 +40,7 @@ de todos os lotes (deduplicados pela chave natural), o arquivo tem:
   confirmo na primeira nota real.
 
 ### 2c webhook
-Implementado com outbox e HMAC; **desligado** (sem URL da Donna) — outbox vazia, nada enfileirado.
+Implementado com outbox e HMAC. Em 05/12/2026 o webhook foi **ligado** para a Donna (`WA_MCP_WEBHOOK_URL`, `X-Hub-Signature-256`, `muted`/`archived`; sem `from_me`). Ver decisão 63 e docs/SCOPE-ADDITIONS.md.
 
 ## Correções feitas no fecho
 - **Logs**: o registo do whatsmeow passou por um filtro que redige texto entre aspas (`"<redigido>"`) e números com 7+ dígitos (`…1234`), e o nível passou de INFO para WARN. Os logs HTTP só têm método, caminho (tokens `/m/` substituídos por hash), estado e latência.

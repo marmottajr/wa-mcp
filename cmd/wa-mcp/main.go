@@ -1,6 +1,6 @@
 // wa-mcp — serviço WhatsApp ↔ MCP. Subcomandos: run | migrate | status | healthcheck |
 // key {create,rotate,revoke,list} | killswitch {on,off,status} | pairing-window <dur> |
-// pair-code <+E164> | reprocess [--out] | dump [--db] | selftest-url | selftest-upload | version
+// pair-code <+E164> | reprocess [--out] | dump [--db] | selftest-url | selftest-upload | webhook test | version
 package main
 
 import (
@@ -54,7 +54,7 @@ func main() {
 		cfgPath = "/etc/wa-mcp/config.toml"
 	}
 	if len(os.Args) < 2 {
-		die("uso: wa-mcp <run|migrate|status|healthcheck|key|killswitch|pairing-window|pair-code|reprocess|dump|selftest-url|selftest-upload|version>")
+		die("uso: wa-mcp <run|migrate|status|healthcheck|key|killswitch|pairing-window|pair-code|reprocess|dump|selftest-url|selftest-upload|webhook|version>")
 	}
 	cmd, args := os.Args[1], os.Args[2:]
 	if cmd == "version" {
@@ -122,6 +122,8 @@ func main() {
 		cmdSelftestURL(ctx, cfg, args)
 	case "selftest-upload":
 		cmdSelftestUpload(ctx, cfg, args)
+	case "webhook":
+		cmdWebhook(ctx, cfg, args)
 	default:
 		die("subcomando desconhecido %q", cmd)
 	}

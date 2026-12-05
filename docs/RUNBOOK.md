@@ -104,6 +104,10 @@ Se suspeitar de comprometimento: no telemóvel *Dispositivos conectados → term
 * `chat allow <jid>` reverte; `chat denied` lista.
 * Para apagar de facto dados de um chat é preciso uma operação à parte (não existe ferramenta, de propósito): pedir ao DevForge; implica também apagar dos backups (restic `forget` dos snapshots que o contêm).
 
+## 6.1 Webhook da Donna (Etapa 2c)
+
+Ligado por `WA_MCP_WEBHOOK_URL` no `.env` (sem a variável, o worker não arranca). Segredo em `secrets/webhook_secret` (600) montado em `/run/secrets/webhook_secret`. Assinaturas: `X-Hub-Signature-256` (HMAC do corpo cru, padrão GitHub) e `X-WA-MCP-Timestamp` / `X-WA-MCP-Signature` / `X-WA-MCP-Delivery`. Não envia mensagens do próprio Marcio (`from_me`, qualquer dispositivo, incluindo MCP). Respeita o filtro de tipos e a lista de exclusão. Conteúdo livre só em `untrusted_content`; `muted` (bool ou `null`) e `archived` (bool) vão nos metadados. Evento de teste sintético (sem dados reais): `docker compose exec -T wa-mcp /wa-mcp webhook test`. Detalhe do payload: [SCOPE-ADDITIONS.md](SCOPE-ADDITIONS.md). Rotação do segredo: §8.
+
 ## 7. Disco cheio
 
 * **Dock (média, bruto, backups):** ≥ 90 % alerta; ≥ 95 % os downloads de média **param sozinhos** (os jobs ficam em fila; o texto continua a ser arquivado; retoma abaixo de 93 %). Limiar: `WA_MCP_MEDIA_PAUSE_PCT` (50–99, por defeito 95).
