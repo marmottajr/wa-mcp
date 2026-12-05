@@ -18,8 +18,8 @@ case "$DATA_DIR" in
 esac
 for d in media raw snapshots uploads pair control; do mkdir -p "$DATA_DIR/$d"; done
 # Sentinela: ID aleatório gravado no disco e em .env (WA_MCP_VOLUME_ID); o serviço só corre se coincidirem.
-[ -s "$DATA_DIR/.wa-mcp-volume" ] || { openssl rand -hex 16 > "$DATA_DIR/.wa-mcp-volume"; echo "criado sentinela em $DATA_DIR"; }
-vid="$(tr -d '\n' < "$DATA_DIR/.wa-mcp-volume")"
+[ -s "$DATA_DIR/control/.wa-mcp-volume" ] || { openssl rand -hex 16 > "$DATA_DIR/control/.wa-mcp-volume"; echo "criado sentinela em $DATA_DIR"; }
+vid="$(tr -d '\n' < "$DATA_DIR/control/.wa-mcp-volume")"
 [ -e config.toml ] || { cp config.example.toml config.toml; echo "criado config.toml (editar public_base_url/allowed_hosts)"; }
 [ -e .env ] || { sed "s#^DATA_DIR=.*#DATA_DIR=$DATA_DIR#" .env.example > .env; echo "criado .env"; }
 grep -q '^WA_MCP_VOLUME_ID=' .env && sed -i.bak "s#^WA_MCP_VOLUME_ID=.*#WA_MCP_VOLUME_ID=$vid#" .env && rm -f .env.bak || echo "WA_MCP_VOLUME_ID=$vid" >> .env

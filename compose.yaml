@@ -46,17 +46,12 @@ services:
         source: ${DATA_DIR:?definir DATA_DIR no .env}/control
         target: /data/control
         bind: { create_host_path: false }
-      - type: bind
-        source: ${DATA_DIR:?definir DATA_DIR no .env}/.wa-mcp-volume
-        target: /data/.wa-mcp-volume
-        read_only: true
-        bind: { create_host_path: false }
       - ./config.toml:/etc/wa-mcp/config.toml:ro
     secrets: [api_key_pepper, url_signing_key]
     environment:
       TZ: Europe/Lisbon
       WA_MCP_WA_LOG: ${WA_MCP_WA_LOG:-WARN}   # INFO/DEBUG: logs da biblioteca whatsmeow (diagnóstico)
-      WA_MCP_SENTINEL_FILE: /data/.wa-mcp-volume
+      WA_MCP_SENTINEL_FILE: /data/control/.wa-mcp-volume
       WA_MCP_SENTINEL_ID: ${WA_MCP_VOLUME_ID:?definir WA_MCP_VOLUME_ID no .env (bootstrap.sh)}
       # Acréscimos de âmbito (ativos a partir das Etapas 2b/2c/4a; aqui só configuração):
       WA_MCP_WEBHOOK_URL: ${WA_MCP_WEBHOOK_URL:-}

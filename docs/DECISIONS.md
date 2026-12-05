@@ -84,7 +84,7 @@
     protege o arquivo é o snapshot consistente diário (`VACUUM INTO`) em `snapshots/` (no Dock) + backup.
 16. **Proteção contra disco desmontado (falha fechada):** (a) os binds do compose usam
     `create_host_path: false` → sem disco o Docker não arranca o contentor nem cria pastas no disco interno;
-    (b) ficheiro-sentinela `$DATA_DIR/.wa-mcp-volume` (ID aleatório = `WA_MCP_VOLUME_ID` do `.env`):
+    (b) ficheiro-sentinela `$DATA_DIR/control/.wa-mcp-volume` (ID aleatório = `WA_MCP_VOLUME_ID` do `.env`):
     `wa-mcp run` recusa arrancar (exit 78) sem ele, verifica de 15 em 15 s e termina se desaparecer, e o
     `healthcheck` falha; (c) `deploy/scripts/up.sh` valida antes de `docker compose up`.
 17. **Segredos** ficam em `~/wa-mcp/secrets` (disco interno, FileVault, 700/600): o Dock está sem cifra e

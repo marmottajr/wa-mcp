@@ -4,6 +4,6 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 set -a; . ./.env; set +a
-[ -r "$DATA_DIR/.wa-mcp-volume" ] || { echo "ERRO: $DATA_DIR/.wa-mcp-volume inexistente — disco de dados não montado? Nada foi iniciado." >&2; exit 78; }
-[ "$(tr -d '\n' < "$DATA_DIR/.wa-mcp-volume")" = "${WA_MCP_VOLUME_ID:-}" ] || { echo "ERRO: sentinela diferente de WA_MCP_VOLUME_ID (disco errado?)" >&2; exit 78; }
+[ -r "$DATA_DIR/control/.wa-mcp-volume" ] || { echo "ERRO: $DATA_DIR/control/.wa-mcp-volume inexistente — disco de dados não montado? Nada foi iniciado." >&2; exit 78; }
+[ "$(tr -d '\n' < "$DATA_DIR/control/.wa-mcp-volume")" = "${WA_MCP_VOLUME_ID:-}" ] || { echo "ERRO: sentinela diferente de WA_MCP_VOLUME_ID (disco errado?)" >&2; exit 78; }
 exec docker compose up -d "$@"
