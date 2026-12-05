@@ -1,10 +1,13 @@
 package main
 
 import (
+	"path/filepath"
+
 	"context"
 	"database/sql"
 	"flag"
 	"fmt"
+	"github.com/klauspost/compress/zstd"
 	"log/slog"
 	"os"
 	"strconv"
@@ -92,7 +95,19 @@ func startStage2(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Ada
 	}
 	gw := &groups.Worker{DB: db, Fetch: ad, Raw: rs, Connected: online, OnSaved: proc.Wake, Log: log}
 
-	go proc.Run(ctx)
+	go func() {
+		// mutações pendentes antigas com a regra de alvo atual (idempotente), depois o ciclo normal
+		for i := 0; i < 60 && ctx.Err() == nil; i++ {
+			if n, err := proc.RetryPending(ctx); err != nil {
+				log.Warn("pendentes", "err", err)
+			} else if proc.OwnPN != "" {
+				log.Info("mutações pendentes reaplicadas", "aplicadas", n)
+				break
+			}
+			time.Sleep(5 * time.Second)
+		}
+		proc.Run(ctx)
+	}()
 	go mw.Run(ctx)
 	go func() {
 		t := time.NewTicker(time.Hour)
@@ -193,5 +208,37 @@ func cmdDump(ctx context.Context, cfg *config.Config, args []string) {
 	}
 	for _, r := range res {
 		fmt.Printf("%-20s %9d  %s\n", r.Table, r.Rows, r.SHA)
+	}
+}
+
+// cmdInspectHistory: diagnóstico — onde aparece um id nos blobs de histórico (só estrutura).
+func cmdInspectHistory(ctx context.Context, cfg *config.Config, args []string) {
+	if len(args) != 1 {
+		die("uso: wa-mcp inspect-history <wa_message_id>")
+	}
+	db := openArchive(ctx, cfg)
+	defer db.Close()
+	rows, err := db.QueryContext(ctx, `SELECT id, blob_path FROM history_sync_batches ORDER BY received_ts`)
+	if err != nil {
+		die("%v", err)
+	}
+	defer rows.Close()
+	zd, _ := zstd.NewReader(nil)
+	for rows.Next() {
+		var id int64
+		var rel string
+		_ = rows.Scan(&id, &rel)
+		b, err := os.ReadFile(filepath.Join(cfg.Paths.RawDir, rel))
+		if err != nil {
+			continue
+		}
+		raw, err := zd.DecodeAll(b, nil)
+		if err != nil {
+			continue
+		}
+		hits, _ := wm.InspectHistory(raw, args[0])
+		for _, h := range hits {
+			fmt.Printf("lote %d: %s\n", id, h)
+		}
 	}
 }

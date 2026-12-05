@@ -420,3 +420,26 @@ func TestReprocessDeterministic(t *testing.T) {
 		t.Fatalf("mensagens=%d", before[6].Rows)
 	}
 }
+
+// Em DM, a chave da mensagem alvo vem com RemoteJID = o meu JID (ponto de vista do outro lado).
+func TestDMReactionTargetChat(t *testing.T) {
+	e := newEnv(t, Options{})
+	e.raw("message", msg(anaLID, me, "MINE", "minha", t0, true))
+	e.raw("message", wa.Parsed{Info: wa.MsgInfo{ChatJID: anaLID, SenderJID: anaLID, WAMessageID: "RX", TS: t0.Add(time.Minute)},
+		Mut: &wa.Mutation{Kind: "reaction", TargetChat: meLID, TargetID: "MINE", TargetFromMe: true, Emoji: "🔥"}})
+	e.run()
+	if v := e.one(`SELECT count(*) FROM reactions`); v != "1" {
+		t.Fatalf("reações=%s", v)
+	}
+	// pendente antiga com alvo errado é recuperada por RetryPending
+	_, _ = e.db.Exec(`DELETE FROM reactions`)
+	b, _ := json.Marshal(wa.Parsed{Info: wa.MsgInfo{ChatJID: anaLID, SenderJID: anaLID, WAMessageID: "RY", TS: t0.Add(2 * time.Minute)},
+		Mut: &wa.Mutation{Kind: "reaction", TargetChat: meLID, TargetID: "MINE", Emoji: "👍"}})
+	_, _ = e.db.Exec(`INSERT INTO pending_mutations (target_chat_jid, target_wa_id, mutation_json, created_ts) VALUES (?,?,?,0)`, me, "MINE", string(b))
+	if n, err := e.p.RetryPending(context.Background()); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if v := e.one(`SELECT emoji FROM reactions`); v != "👍" {
+		t.Fatalf("emoji=%s", v)
+	}
+}

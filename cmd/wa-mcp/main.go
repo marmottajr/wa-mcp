@@ -101,6 +101,8 @@ func main() {
 		cmdReprocess(ctx, cfg, args)
 	case "dump":
 		cmdDump(ctx, cfg, args)
+	case "inspect-history":
+		cmdInspectHistory(ctx, cfg, args)
 	case "selftest-url":
 		cmdSelftestURL(ctx, cfg, args)
 	case "selftest-upload":

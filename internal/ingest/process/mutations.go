@@ -1,6 +1,8 @@
 package process
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 
 	"github.com/marmottajr/whatsapp-mcp/internal/wa"
@@ -31,10 +33,9 @@ func (t *txn) applyMutation(pm *wa.Parsed) error {
 	default:
 		return nil // unsupported (votos de enquete cifrados, etc.): ficam no bruto
 	}
-	targetChat := mu.TargetChat
-	if targetChat == "" {
-		targetChat = pm.Info.ChatJID
-	}
+	// A mutação acontece sempre no chat onde chega. Em DM a chave da mensagem alvo vem do ponto de
+	// vista de quem a enviou (RemoteJID = o MEU JID), por isso não serve para achar o chat.
+	targetChat := pm.Info.ChatJID
 	if !pm.Info.IsGroup {
 		targetChat = t.canon(targetChat)
 	}
@@ -179,4 +180,63 @@ func (t *txn) applyPending(chatJID, waID string) error {
 		}
 	}
 	return nil
+}
+
+// RetryPending reaplica todas as mutações pendentes (ex.: depois de uma correção na resolução do
+// alvo). As que continuarem sem alvo voltam para a tabela.
+func (p *Processor) RetryPending(ctx context.Context) (applied int, err error) {
+	p.init()
+	if p.OwnPN == "" && p.Ident != nil {
+		if d, pn, lid := p.Ident(); pn != "" {
+			p.Dec, p.OwnPN, p.OwnLID = d, pn, lid
+		}
+	}
+	if p.OwnPN == "" {
+		return 0, nil
+	}
+	rows, err := p.DB.QueryContext(ctx, `SELECT id, mutation_json, raw_event_id, created_ts FROM pending_mutations ORDER BY id`)
+	if err != nil {
+		return 0, err
+	}
+	type pend struct {
+		id, created int64
+		raw         sql.NullInt64
+		js          string
+	}
+	var list []pend
+	for rows.Next() {
+		var x pend
+		if err := rows.Scan(&x.id, &x.js, &x.raw, &x.created); err == nil {
+			list = append(list, x)
+		}
+	}
+	rows.Close()
+	before := len(list)
+	for i := 0; i < len(list); i += 200 {
+		tx, err := p.begin(ctx)
+		if err != nil {
+			return 0, err
+		}
+		for _, x := range list[i:min(i+200, len(list))] {
+			var pm wa.Parsed
+			if json.Unmarshal([]byte(x.js), &pm) != nil || pm.Mut == nil {
+				continue
+			}
+			if _, err := tx.Exec(`DELETE FROM pending_mutations WHERE id=?`, x.id); err != nil {
+				tx.rollback()
+				return 0, err
+			}
+			tx.now, tx.rawID = x.created, x.raw.Int64
+			if err := tx.applyMutation(&pm); err != nil {
+				tx.rollback()
+				return 0, err
+			}
+		}
+		if err := tx.commit(); err != nil {
+			return 0, err
+		}
+	}
+	var after int
+	_ = p.DB.QueryRowContext(ctx, `SELECT count(*) FROM pending_mutations`).Scan(&after)
+	return before - after, nil
 }
