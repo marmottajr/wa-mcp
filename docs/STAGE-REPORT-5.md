@@ -24,7 +24,7 @@
 ## Reinícios da produção na Etapa 5
 2 (18:21 e 18:29 WET): schema/serviço e correção da leitura de espaço livre. Docs/scripts não exigem reinício.
 
-## Cópias antigas (NÃO apagadas — decisão do Marcio)
+## Cópias antigas (apagadas em 05/12/2026, 16:36 BRT, America/Sao_Paulo, por decisão do Marcio)
 | Item | Tamanho | Nota |
 |---|---|---|
 | `~/wa-mcp-data` | 23 MB | dados internos antigos (pré-migração para volume) |
@@ -34,14 +34,20 @@
 | `~/wa-reprocess-*.log`, `~/wa-reprocess.ts` | ≈ 20 KB | restos de um reprocessamento |
 | `~/wa.bundle` | 400 KB | bundle git de transporte (recriado a cada deploy) |
 | volume Docker `guardtest_wa_db` | 0 B | vazio |
-| imagem `wa-mcp-whisper:dev` | 1,09 GB | em uso |
+| imagem `wa-mcp-whisper:dev` | 1,09 GB | **mantida** (em uso) |
+| `~/wa.bundle` | 410 KB | **mantido** (transporte git) |
 
-## Pendentes e decisões para o Marcio
-1. **Guardar a senha do restic** (`~/wa-mcp/secrets/restic_password`) no cofre/papel. Sem ela os backups não abrem e não está no Dock.
-2. **Ponto único de falha:** a média viva e o repositório restic estão no mesmo disco Dock. O banco está a salvo (a cópia viva é no disco interno), mas uma falha do Dock perde média + backup da média. Um segundo destino físico é decisão sua.
-3. **Cópias antigas**, sobretudo as duas com `session.db` (equivale à conta): apagar ou manter.
-4. **Docker Desktop em auto-start** e **montagem automática do Dock**: só documentado (RUNBOOK §10), não ativado. Com FileVault, LaunchAgents/Docker só correm depois do login; auto-login não é recomendado.
-5. **Canal externo de alertas:** por agora só estado/ficheiro + notificação macOS. Proposta: o watchdog da Donna lê `get_connection_status` e avisa-o; opcionalmente um ping de dead-man's switch (healthchecks.io, destino externo — só com a sua aprovação).
-6. Cloudflare Access (camada extra à frente do túnel): opcional, não ativado.
-7. Abertos de etapas anteriores (precisam do telemóvel/tempo): confirmar reprodução de uma nota de voz, verificar a transcrição automática ao vivo e o `get_updates` após 24 h.
-8. Atualizar a toolchain Go da caixa para ≥ 1.27.4 (só afeta a máquina de desenvolvimento).
+Confirmação antes de apagar: nenhum contentor montava estes caminhos; `~/wa-mcp-data` e `/Volumes/Dock/wa-mcp-data` tinham dispositivo/inode diferentes; o `archive.db`/`session.db` vivos estavam no volume `wa-mcp_wa_db` (disco interno); a média viva no Dock. Produção saudável depois. Volume `guardtest_wa_db` estava vazio e sem contentores.
+
+## Decisões do Marcio (aplicadas na mesma noite)
+1. Senha do restic: guarda ele; ficheiro intocado.
+2. Backups só no Dock; sem segundo destino.
+3. Cópias antigas apagadas (tabela acima).
+4. Docker Desktop no login (`AutoStart`) + guarda `pt.motta.wa-mcp-up` para o caso de o Dock ainda não ter montado. Auto-login/FileVault/TCC/energia intocados. Sem reinício do Mac para teste.
+5. Alertas: notificações macOS + Donna (a cargo dela). Healthchecks.io não montado.
+
+## Pendentes que restam
+1. Cloudflare Access (camada extra à frente do túnel): opcional, não ativado.
+2. Abertos de etapas anteriores (precisam do telemóvel/tempo): confirmar reprodução de uma nota de voz, verificar a transcrição automática ao vivo e o `get_updates` após 24 h.
+3. Atualizar a toolchain Go da caixa para ≥ 1.27.4 (só afeta a máquina de desenvolvimento).
+4. O login item oficial do Docker Desktop pode só ficar registado na próxima abertura da app; o LaunchAgent cobre o arranque entretanto. Não se ensaiou um arranque a frio (exigiria parar o Docker ou desmontar o Dock).

@@ -58,7 +58,7 @@ A Donna deve ler `get_connection_status` no arranque de cada sessão e de hora a
 **Retenção:** tag `db`: 7 diários, 8 semanais, 24 mensais, 5 anuais; tag `files`: + 24 horários; `forget --prune` a cada execução. O banco tem ainda os últimos 14 snapshots locais em `$DATA_DIR/snapshots/` (só `archive-*.db.zst`; nada mais é apagado).
 **Objetivos:** RPO banco ≤ 24 h (+ `wa-mcp snapshot` à mão quando quiser), média ≤ 1 h; RTO ≈ minutos para o volume atual (centenas de MB), a medir com o drill.
 
-**Instalar/remover agendamentos** (LaunchAgents do utilizador, sem sudo): `deploy/scripts/install-launchd.sh install --hourly-files` · `status` · `uninstall`. Só correm com a sessão do Marcio iniciada (como o Docker Desktop); se o Mac estava a dormir às 04:00, correm ao acordar. **Docker Desktop tem de estar aberto** (ver §10).
+**Instalar/remover agendamentos** (LaunchAgents do utilizador, sem sudo): `deploy/scripts/install-launchd.sh install --hourly-files` · `status` · `uninstall`. Só correm com a sessão do Marcio iniciada (como o Docker Desktop); se o Mac estava a dormir às 04:00, correm ao acordar. O Docker Desktop está configurado para arrancar no login; o LaunchAgent `pt.motta.wa-mcp-up` espera pelo Dock e chama `up.sh` se o serviço ainda não estiver saudável (ver §10).
 
 **Senha do restic:** `secrets/restic_password` (600, só no disco interno). **Sem ela os backups são irrecuperáveis** e ela *não* está no Dock. O Marcio deve copiá-la **uma vez** para o gestor de palavras-passe/papel (`cat ~/wa-mcp/secrets/restic_password` na máquina; nunca por chat/e-mail).
 
@@ -77,7 +77,7 @@ A Donna deve ler `get_connection_status` no arranque de cada sessão e de hora a
    * Verifica o restaurado (como no drill) antes de acabar. Nota: o restic pode repor as permissões da pasta `$DATA_DIR`; confirmar com `ls -ld $DATA_DIR`.
 3. **Subir:** `deploy/scripts/up.sh` → `docker compose exec wa-mcp /wa-mcp status`.
 4. **Máquina nova / volume novo:** o `session.db` **não** está no backup → emparelhar outra vez (§5); o `archive.db` continua válido e o history sync repetido é idempotente. Refazer `secrets/` (chave da Donna: `key create`; túnel: token novo no Cloudflare), instalar o restic password a partir do cofre, `install-launchd.sh install`.
-5. Se o Dock se perdeu: o `archive.db` vivo está no volume interno `wa_db`; a média só existe no Dock/backup — repor com `restore.sh` (se o backup também estava no Dock, a média perdeu-se: ver §10, segundo suporte).
+5. Se o Dock se perdeu: o `archive.db` vivo está no volume interno `wa_db`; a média só existe no Dock/backup — repor com `restore.sh` (o backup da média também está no Dock: se o disco se perder, a média viva e o backup dela perdem-se; decisão do Marcio, 05/12/2026 — sem segundo destino).
 
 **Limite honesto:** repõe o **arquivo** (consultar/exportar). Não repõe conversas dentro da conta do WhatsApp.
 
@@ -134,10 +134,16 @@ Segredos: ficheiros 600 em `~/wa-mcp/secrets/`. **Nunca** em chat, e-mail, repos
 3. Fazer um `backup.sh full` **antes** de reiniciar; `deploy/scripts/up.sh` (um reinício); `status`; `deploy/scripts/e2e-read.py`; se tudo bem, `e2e-send.py` (só self-chat).
 4. `client_outdated`: o kill switch fica `read_only` até haver versão nova e `killswitch off`.
 
-## 10. Recomendações — decisão do Marcio (NÃO aplicadas)
+## 10. Arranque depois de um reinício (decisões do Marcio, 05/12/2026)
 
-1. **Docker Desktop a iniciar no login** (Settings → General → *Start Docker Desktop when you sign in*): sem isto, depois de um reinício o serviço e os backups só voltam quando o Docker for aberto à mão. Recomendado. Não foi ativado.
-2. **Montagem automática do Dock** e login automático: o Dock monta ao ligar o disco; com FileVault ligado, o Mac só chega ao login depois de o Marcio introduzir a palavra-passe, e os LaunchAgents/Docker só arrancam depois disso. Auto-login enfraquece o FileVault: **não recomendado**; alternativa: aceitar que após um reinício o Marcio tem de iniciar sessão (o alerta `offline_10min` e o vigilante avisam a Donna).
-3. **Segundo suporte para a média/backup:** hoje a média viva e o repositório restic estão no **mesmo disco físico** (Dock): uma falha do Dock perde as duas. O banco está a salvo (vive no disco interno e o restic guarda-o no Dock). Opções: segundo repositório restic noutro disco/Mac, ou aceitar o risco. O Marcio pediu só o Dock; não foi alterado.
-4. **Cópias antigas** (ver lista no relatório da Etapa 5): apagar quando o Marcio quiser. `~/wa-mcp-premigration` e `~/wa-mcp-prestage2` contêm um `session.db` (= acesso à conta) — recomenda-se apagá-las depois de decidir.
-5. **Cópia em papel** da `restic_password` (ver §2).
+Aplicado. Não se mexeu em energia, FileVault, TCC, auto-login, nem em nada que exigisse sudo.
+
+1. **Docker Desktop no login.** `AutoStart: true` em `~/Library/Group Containers/group.com.docker/settings-store.json` (Settings → General → *Start Docker Desktop when you sign in*). O login item oficial do Docker só fica registado na próxima abertura da app; entretanto o LaunchAgent `pt.motta.wa-mcp-up` faz `open -a Docker` se o motor ainda não responder. Script: `deploy/scripts/enable-docker-autostart.sh`.
+2. **Montagem do Dock.** O Dock é um SSD USB externo (APFS, ~500 GB, *Fixed* / não amovível, sem FileVault próprio). Não há `/etc/fstab` nem flag `noauto`: o macOS monta volumes externos fixos automaticamente quando o disco está ligado. Nada foi forçado (isso exigiria sudo). Com FileVault no disco interno, os LaunchAgents e o Docker **só arrancam depois do login** — o Marcio tem de iniciar sessão; auto-login **não** foi ligado (enfraqueceria o FileVault).
+3. **Contentores e guarda do Dock.** Os três serviços já tinham `restart: unless-stopped`. Os binds usam `create_host_path: false` (se o Dock ainda não montou, o Docker não cria pastas no disco interno e o contentor não arranca). O LaunchAgent `pt.motta.wa-mcp-up` (login + a cada 2 min) espera pelo sentinela em `$DATA_DIR/control/.wa-mcp-volume` e só então chama `deploy/scripts/up.sh`. Não reinicia contentores que já estão saudáveis. Instalar: `deploy/scripts/install-launchd.sh install --hourly-files`.
+4. **Backups só no Dock.** Sem segundo destino. Risco aceite: uma falha do Dock perde a média viva e o backup dela; o banco vivo fica no disco interno (`wa_db`).
+5. **Senha do restic.** O Marcio guarda-a ele (cofre/papel). O ficheiro `secrets/restic_password` não foi alterado.
+6. **Alertas.** Notificações macOS (já existentes, `alerts-notify.sh`) + a Donna (watchdog a cargo dela). **Não** foi montado healthchecks.io nem qualquer canal externo.
+7. **Cópias antigas.** Apagadas em 05/12/2026, 16:36 BRT (America/Sao_Paulo), depois de confirmar que a produção não as usava (dados vivos em `/Volumes/Dock/wa-mcp-data` + volume `wa-mcp_wa_db`). Mantidos `~/wa.bundle` e a imagem `wa-mcp-whisper:dev`. Lista e tamanhos: docs/STAGE-REPORT-5.md e decisão 58.
+
+Não se reiniciou o Mac para testar o arranque. Não se parou o Docker nem se desmontou o Dock (produziria interrupção). O caminho "já saudável" do `ensure-up.sh` foi verificado em produção (não-op).

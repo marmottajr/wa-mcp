@@ -200,10 +200,26 @@
 53. **Alertas sem canal externo (por agora):** tabela `alerts` (um aberto por código, persiste entre reinícios) + `control/alerts.jsonl` + log, expostos em
     `get_connection_status` (`alerts`, `warnings: alert_<código>`, `disk`, `backup`) e `get_archive_stats`. Monitor de 60 s no serviço (offline > 10 min,
     kill switch, disco, backup atrasado/falhado, drill falhado, telemóvel sem eventos 10 dias, webhook). No Mac, vigilante `alerts-notify.sh` (5 min) com
-    notificação macOS e deteção de "serviço sem resposta". Textos fixos: nunca conteúdo de mensagens. **Canal proposto:** a Donna (watchdog) lê o estado e avisa o
-    Marcio no WhatsApp/Telegram; e opcionalmente um *dead-man's switch* tipo healthchecks.io (único destino externo, só um ping — exige URL; a spec previa-o como opcional).
+    notificação macOS e deteção de "serviço sem resposta". Textos fixos: nunca conteúdo de mensagens. A Donna (watchdog, a cargo dela) lê o estado e avisa o
+    Marcio. Healthchecks.io / qualquer destino externo: **não montado** (decisão de 05/12/2026).
 54. **Pausa de média por disco** (já existia na Etapa 2) ganhou alerta persistente e teste do ciclo: ≥ 95 % pausa (jobs ficam em fila, texto continua), retoma < 93 %; `WA_MCP_MEDIA_PAUSE_PCT`.
 55. **Índice `ix_msg_quoted_id`** (migração 0006) — fecha o pendente de `messages.quoted_message_id` sem índice.
 56. **Registo de execuções** em `backup_runs` via `wa-mcp backup-report` (os scripts reportam por `docker compose exec`); o alerta `backup_stale` conta 30 h desde o último `db` ok
     (graça de 30 h desde o arranque se nunca houve backup).
-57. **Docker Desktop auto-start e montagem automática do Dock: NÃO ativados** (restrição do Marcio); ficam documentados como recomendação em RUNBOOK §10.
+57. **Docker Desktop auto-start e montagem automática do Dock: NÃO ativados** na Etapa 5 (restrição de então). **Superado pela decisão 59** (05/12/2026, noite).
+
+## Registo de 05/12/2026 (noite) — decisões do Marcio após a Etapa 5
+
+58. **Cópias antigas apagadas** (16:36 BRT, America/Sao_Paulo), depois de `docker inspect` / mounts confirmarem que a produção não as usava
+    (dados vivos: volume `wa-mcp_wa_db` no disco interno, média/bruto/snapshots em `/Volumes/Dock/wa-mcp-data`; `~/wa-mcp-data` era outro dispositivo/inode).
+    Removido: `~/wa-mcp-data` (23 MB), `~/wa-mcp-premigration` (28 MB, tinha `session.db`), `~/wa-mcp-prestage2` (82 MB, tinha `session.db`),
+    `~/wa-mcp-config.toml.pre-stage4` (4 KB), `~/wa-mcp-env.pre-migration.bak` (4 KB), cinco `~/wa-reprocess-20261205-*.log` e `~/wa-reprocess.ts` (4 KB cada),
+    volume Docker vazio `guardtest_wa_db` (0 B). **Mantidos:** `~/wa.bundle` e a imagem `wa-mcp-whisper:dev` (~1,09 GB, em uso). Produção continuou saudável.
+59. **Arranque automático no login, sem sudo nem alteração de segurança.** `AutoStart: true` no `settings-store.json` do Docker Desktop (utilizador);
+    LaunchAgent `pt.motta.wa-mcp-up` (`ensure-up.sh`, RunAtLoad + cada 2 min) faz `open -a Docker` se o motor não responder, espera pelo sentinela do Dock
+    e chama `up.sh` só se o `wa-mcp` ainda não estiver saudável. Os três serviços já tinham `restart: unless-stopped`. O Dock (SSD USB externo, APFS, *Fixed*,
+    sem `fstab`/`noauto`) já monta sozinho quando está ligado; nada foi forçado (exigiria sudo). Auto-login, FileVault, TCC e energia: intocados.
+    Não se reiniciou o Mac nem se desmontou o Dock / parou o Docker para ensaiar o arranque a frio (interrompia a produção).
+60. **Backups só no Dock** — a pedido do Marcio; não se acrescentou segundo destino. Risco aceite (média viva e backup da média no mesmo disco físico).
+61. **Senha do restic:** o Marcio guarda-a ele. `secrets/restic_password` não foi alterado.
+62. **Alertas:** notificações macOS (já existentes) + Donna (a cargo dela). Healthchecks.io não foi montado.
