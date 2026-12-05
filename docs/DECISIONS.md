@@ -116,7 +116,7 @@
     `SQLITE_BUSY`.
 25. **Média** (`internal/media`): CAS `media/ab/cd/<sha256>.<ext>` no Dock, tmp→fsync→rename, sha256
     verificado, tipo real por *sniffing*; prioridade ao vivo (1) > histórico < 90 dias (5) > antigo (8);
-    403/404/410 → *media retry* ao telemóvel (uma vez; 24 h sem resposta → `expired`). **Pausa automática
+    403/404/410 → *media retry* ao telemóvel (uma vez, só média com ≤ 7 dias — `WA_MCP_MEDIA_RETRY_MAX_AGE_DAYS` — e no máximo 1 pedido / 2 min; 24 h sem resposta → `expired`). **Pausa automática
     com o disco a ≥ 95%** (`WA_MCP_MEDIA_PAUSE_PCT`), retoma abaixo de 93%; o texto continua a entrar;
     alerta e `media_paused_disk_full` no `get_connection_status`.
 26. **Transcrição (2b)**: serviço `whisper` (whisper.cpp v1.9.6 compilado no Mac, modelo small q5_1 com
@@ -133,3 +133,8 @@
     webhook só tem conteúdo dentro de `untrusted_content`.
 29. **Metadados de grupos** pedidos ao servidor a ritmo baixo (1 pedido / 5 s, refresh semanal) e gravados
     como bruto `other:GroupMeta` (reprocessável sem rede).
+30. **Notificações "a sincronizar" no telemóvel (05/12, 14:15 BRT):** o serviço não repete pedidos de
+    history sync (RequireFullSync só vai no pareamento; nenhum código pede histórico/app state por ligação).
+    As notificações vieram da sincronização completa inicial (12:48→13:40 BRT, 123 lotes) interrompida e
+    retomada a cada reinício/teste meu (13:06–13:26) e das reconexões dos deploys. Para reduzir pedidos ao
+    telemóvel, o *media retry* passou a 7 dias / 1 pedido por 2 min. Ver `SYNC_NOTIF.txt` no relatório.

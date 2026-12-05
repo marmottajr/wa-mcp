@@ -57,6 +57,7 @@ services:
       WA_MCP_TRANSCRIBE_ENABLED: ${WA_MCP_TRANSCRIBE_ENABLED:-true}
       WA_MCP_TRANSCRIBE_URL: http://whisper:8080/inference
       WA_MCP_MEDIA_PAUSE_PCT: ${WA_MCP_MEDIA_PAUSE_PCT:-95}
+      WA_MCP_MEDIA_RETRY_MAX_AGE_DAYS: ${WA_MCP_MEDIA_RETRY_MAX_AGE_DAYS:-7}   # pedidos de re-upload ao telemóvel: só média recente
       WA_MCP_WEBHOOK_URL: ${WA_MCP_WEBHOOK_URL:-}
       WA_MCP_WEBHOOK_SECRET_FILE: /run/secrets/webhook_secret
       WA_MCP_WEBHOOK_TYPES: ${WA_MCP_WEBHOOK_TYPES:-text,audio,ptt,image,video,document,sticker,location,contact}

@@ -60,7 +60,17 @@ func startStage2(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Ada
 	if v, err := strconv.Atoi(os.Getenv("WA_MCP_MEDIA_PAUSE_PCT")); err == nil && v >= 50 && v <= 99 {
 		pause = float64(v) / 100
 	}
-	mw := &media.Worker{DB: db, MediaDir: cfg.Paths.MediaDir, Client: ad, Log: log, Connected: online, PauseAt: pause, Workers: 2}
+	// Media retry = pedido ao telemóvel para voltar a carregar a média. Para não incomodar o telemóvel:
+	// só média recente (7 dias por defeito) e no máximo 1 pedido / 2 min. 0 dias = desligado.
+	retryDays := 7
+	if v, err := strconv.Atoi(os.Getenv("WA_MCP_MEDIA_RETRY_MAX_AGE_DAYS")); err == nil && v >= 0 && v <= 90 {
+		retryDays = v
+	}
+	mw := &media.Worker{DB: db, MediaDir: cfg.Paths.MediaDir, Client: ad, Log: log, Connected: online, PauseAt: pause, Workers: 2,
+		RetryMaxAge: time.Duration(retryDays) * 24 * time.Hour, RetryInterval: 2 * time.Minute}
+	if retryDays == 0 {
+		mw.RetryMaxAge = time.Nanosecond
+	}
 	if tr != nil {
 		mw.OnDone = tr.Wake
 	}
