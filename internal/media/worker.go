@@ -33,23 +33,27 @@ type Client interface {
 }
 
 type Worker struct {
-	DB        *sql.DB
-	MediaDir  string // /data/media
-	Client    Client
-	Log       *slog.Logger
-	Connected func() bool
-	PauseAt   float64 // fração usada do disco a partir da qual pausa (0.95)
-	ResumeAt  float64 // retoma abaixo disto (0.93)
-	Workers   int
-	OnDone    func() // acorda o worker de transcrição
-	Alert     func(level, msg string, attrs ...any)
+	DB            *sql.DB
+	MediaDir      string // /data/media
+	Client        Client
+	Log           *slog.Logger
+	Connected     func() bool
+	PauseAt       float64 // fração usada do disco a partir da qual pausa (0.95)
+	ResumeAt      float64 // retoma abaixo disto (0.93)
+	Workers       int
+	OnDone        func() // acorda o worker de transcrição
+	Alert         func(level, msg string, attrs ...any)
+	RetryMaxAge   time.Duration // só pede media retry para mensagens mais recentes que isto (90 dias)
+	RetryInterval time.Duration // intervalo mínimo entre pedidos de media retry (20 s)
 	// DiskUsage é substituível nos testes.
 	DiskUsage func(path string) (used float64, err error)
 
-	wake   chan struct{}
-	once   sync.Once
-	paused atomic.Bool
-	stats  struct {
+	wake      chan struct{}
+	once      sync.Once
+	paused    atomic.Bool
+	retryMu   sync.Mutex
+	lastRetry time.Time
+	stats     struct {
 		sync.Mutex
 		done, failed, retries, bytes int64
 	}
@@ -66,6 +70,12 @@ func (w *Worker) init() {
 		}
 		if w.Workers == 0 {
 			w.Workers = 2
+		}
+		if w.RetryMaxAge == 0 {
+			w.RetryMaxAge = 90 * 24 * time.Hour
+		}
+		if w.RetryInterval == 0 {
+			w.RetryInterval = 20 * time.Second
 		}
 		if w.DiskUsage == nil {
 			w.DiskUsage = diskUsage
@@ -167,6 +177,7 @@ type job struct {
 	chatJID, sender, waID               string
 	fromMe                              bool
 	retrySent                           bool
+	msgTS                               int64
 }
 
 var claimMu sync.Mutex
@@ -192,10 +203,10 @@ func (w *Worker) claim(ctx context.Context) (*job, error) {
 	var mt, dp, fs, es sql.NullString
 	var fl sql.NullInt64
 	err := w.DB.QueryRowContext(ctx, `SELECT dj.id, dj.attempts, dj.media_retry_sent_ts, mm.id, mm.message_id, mm.kind, mm.mimetype, mm.direct_path, mm.file_sha256, mm.file_enc_sha256,
-		mm.media_key, mm.file_length, c.jid, m.sender_jid, m.wa_message_id, m.from_me
+		mm.media_key, mm.file_length, c.jid, m.sender_jid, m.wa_message_id, m.from_me, m.ts
 		FROM download_jobs dj JOIN message_media mm ON mm.id=dj.message_media_id JOIN messages m ON m.id=mm.message_id JOIN chats c ON c.id=m.chat_id
 		WHERE dj.state IN ('queued','retry_wait') AND dj.next_attempt_ts <= ? ORDER BY dj.priority, dj.next_attempt_ts, dj.id LIMIT 1`, now).Scan(
-		&j.id, &j.attempts, &retrySent, &j.mmID, &j.msgID, &j.kind, &mt, &dp, &fs, &es, &j.mediaKey, &fl, &j.chatJID, &j.sender, &j.waID, &fromMe)
+		&j.id, &j.attempts, &retrySent, &j.mmID, &j.msgID, &j.kind, &mt, &dp, &fs, &es, &j.mediaKey, &fl, &j.chatJID, &j.sender, &j.waID, &fromMe, &j.msgTS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -225,6 +236,18 @@ func backoff(attempts int) time.Duration {
 	return d
 }
 
+// retryAllowed: limita os pedidos de media retry. Se o limite não deixar, o job volta para a fila
+// mais tarde (não expira por causa do limite).
+func (w *Worker) retryAllowed() bool {
+	w.retryMu.Lock()
+	defer w.retryMu.Unlock()
+	if time.Since(w.lastRetry) < w.RetryInterval {
+		return false
+	}
+	w.lastRetry = time.Now()
+	return true
+}
+
 func (w *Worker) process(ctx context.Context, j *job) {
 	dctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()
@@ -244,8 +267,14 @@ func (w *Worker) process(ctx context.Context, j *job) {
 			w.OnDone()
 		}
 	case errors.Is(err, wa.ErrMediaGone):
-		// CDN já não tem: pedir ao telemóvel que volte a carregar (uma vez)
-		if j.retrySent {
+		// CDN já não tem: pedir ao telemóvel que volte a carregar (uma vez, só para média recente e
+		// a ritmo baixo — milhares de pedidos ao telemóvel seriam anormais)
+		if !j.retrySent && time.Since(time.UnixMilli(j.msgTS)) <= w.RetryMaxAge && !w.retryAllowed() {
+			_, _ = w.DB.ExecContext(ctx, `UPDATE download_jobs SET state='retry_wait', next_attempt_ts=?, last_error='media_gone', lease_until_ts=NULL, updated_ts=? WHERE id=?`,
+				now+w.RetryInterval.Milliseconds(), now, j.id)
+			return
+		}
+		if j.retrySent || time.Since(time.UnixMilli(j.msgTS)) > w.RetryMaxAge {
 			_, _ = w.DB.ExecContext(ctx, `UPDATE download_jobs SET state='expired', last_error='media_gone', lease_until_ts=NULL, updated_ts=? WHERE id=?`, now, j.id)
 			_, _ = w.DB.ExecContext(ctx, `UPDATE message_media SET download_state='expired' WHERE id=?`, j.mmID)
 			return

@@ -60,7 +60,10 @@ func newEnv(t *testing.T, opt Options) *env {
 	e := &env{t: t, db: db, enc: enc, dir: dir, ts: 1_760_000_000_000}
 	e.p = &Processor{DB: db, RawDir: dir, Dec: fakeDec{}, OwnPN: me, OwnLID: meLID, Opt: opt,
 		DecodeReceipt: func(b []byte) (*wa.Receipt, error) { var r wa.Receipt; return &r, json.Unmarshal(b, &r) },
-		DecodeOther:   func(sub string, b []byte) (*wa.OtherInfo, error) { var o wa.OtherInfo; return &o, json.Unmarshal(b, &o) }}
+		DecodeOther: func(sub string, b []byte) (*wa.OtherInfo, error) {
+			var o wa.OtherInfo
+			return &o, json.Unmarshal(b, &o)
+		}}
 	return e
 }
 

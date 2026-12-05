@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/marmottajr/whatsapp-mcp/internal/store/sqlite"
 	"github.com/marmottajr/whatsapp-mcp/internal/wa"
@@ -26,8 +27,11 @@ func (f *fakeClient) DownloadMedia(_ context.Context, r wa.MediaDownloadRef) ([]
 	}
 	return f.data[r.DirectPath], nil
 }
-func (f *fakeClient) SendMediaRetry(context.Context, wa.MediaDownloadRef) error { f.retries++; return nil }
-func (f *fakeClient) DecryptMediaRetry(raw, key []byte) (string, error)       { return string(raw), nil }
+func (f *fakeClient) SendMediaRetry(context.Context, wa.MediaDownloadRef) error {
+	f.retries++
+	return nil
+}
+func (f *fakeClient) DecryptMediaRetry(raw, key []byte) (string, error) { return string(raw), nil }
 
 func setup(t *testing.T) (*sql.DB, string) {
 	dir := t.TempDir()
@@ -53,7 +57,7 @@ func setup(t *testing.T) (*sql.DB, string) {
 func addMedia(t *testing.T, db *sql.DB, id int, kind, dp string, content []byte) {
 	sum := sha256.Sum256(content)
 	if _, err := db.Exec(`INSERT INTO messages (id, chat_id, wa_message_id, sender_jid, from_me, ts, type, source, created_ts, updated_ts)
-		VALUES (?,1,?,'351911111111@s.whatsapp.net',0,0,?, 'live',0,0)`, id, "M"+dp, kind); err != nil {
+		VALUES (?,1,?,'351911111111@s.whatsapp.net',0,?,?, 'live',0,0)`, id, "M"+dp, time.Now().UnixMilli(), kind); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO message_media (id, message_id, kind, mimetype, file_sha256, media_key, direct_path) VALUES (?,?,?,?,?,?,?)`,
