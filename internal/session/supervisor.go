@@ -59,6 +59,9 @@ type Supervisor struct {
 	Log        *slog.Logger
 	ControlDir string // /data/control (PAIR_UNTIL, PAIR_PHONE, KILL)
 	PairDir    string // /data/pair (qr.png, qr.json, code.txt)
+	// Etapa 2: acordar a ingestão depois de gravar bruto; respostas de media retry para o worker de média.
+	OnSaved      func()
+	OnMediaRetry func(payload []byte)
 
 	mu           sync.Mutex
 	stop         bool // não reconectar (logged_out / stream_replaced / ban)
@@ -106,8 +109,15 @@ func (s *Supervisor) Handle(ctx context.Context, ev wa.Event) error {
 		_, err := s.Raw.SaveEvent(ctx, ev)
 		if err != nil {
 			s.Log.Error("raw_events", "kind", ev.Kind, "err", err)
+			return err
 		}
-		return err
+		if ev.Kind == wa.EvOther && ev.Subtype == "*events.MediaRetry" && s.OnMediaRetry != nil {
+			s.OnMediaRetry(ev.Payload)
+		}
+		if s.OnSaved != nil {
+			s.OnSaved()
+		}
+		return nil
 	case wa.EvHistorySync:
 		s.State.Update(func(x *state.Snapshot) { x.HistoryState = "running" })
 		ins, err := s.Raw.SaveHistory(ctx, ev)
@@ -125,6 +135,9 @@ func (s *Supervisor) Handle(ctx context.Context, ev wa.Event) error {
 				x.HistoryState = "done"
 			}
 		})
+		if s.OnSaved != nil {
+			s.OnSaved()
+		}
 		s.Log.Info("history sync", "type", ev.HistoryType, "chunk", ev.HistoryChunk, "progress", ev.HistoryProgress, "convs", ev.HistoryConvs, "msgs", ev.HistoryMsgs, "new", ins)
 		return nil
 	case wa.EvConnected:

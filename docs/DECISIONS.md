@@ -92,3 +92,44 @@
 18. **Spec v1.1:** `status_updates` removida (migração `0003`), `list_status_updates` não existe;
     Cloudflare Access continua **opcional e desligado** (decisão do Marcio; a v1.1 do documento fala em
     "recomendado" — ver relatório).
+
+## Registo de 05/12/2026 (noite) — Etapa 2 (ingestão, média, 2b transcrição, 2c webhook)
+
+19. **Ingestão determinística a partir do bruto** (`internal/ingest/process`): `raw_events` e lotes de
+    history sync são aplicados pela ordem de `received_ts`; os tempos gravados vêm do bruto, por isso
+    `wa-mcp reprocess` (sobre uma cópia `VACUUM INTO`, nunca o arquivo vivo) reproduz as tabelas e
+    `wa-mcp dump` compara-as (contagem + sha256 por tabela).
+20. **Dedupe pela chave natural** `(chat, wa_message_id)` com o remetente canónico; a mesma mensagem ao
+    vivo e no histórico funde-se (o placeholder "apagada"/indecifrável é preenchido se o conteúdo chegar).
+21. **LID ↔ número:** guarda-se sempre o número quando o mapeamento é conhecido (o meu LID = o meu número).
+    Quando chega um mapeamento novo, o chat/remetentes/reações/recibos/participantes do LID são fundidos
+    de imediato no número (duplicados eliminados, filhos transferidos).
+22. **Mutações fora de ordem** (edição/revoke/reação antes da mensagem) ficam em `pending_mutations`
+    (migração `0004`: JSON canónico, sem exigir `raw_event_id`, porque o histórico não o tem) e aplicam-se
+    quando a mensagem chega. Texto atual = revisão com o `edited_ts` mais recente; reação mais recente ganha.
+    Teste de propriedade: 25 permutações da mesma sequência dão o mesmo estado.
+23. **Temporárias, ver-uma-vez e apagadas** são guardadas e marcadas (`ephemeral_seconds`, `is_view_once`,
+    `revoked_ts` com o texto original preservado). **Status/stories nunca** (nem `status@broadcast` nem
+    lotes `INITIAL_STATUS_V3`).
+24. **Transações curtas**: blocos de 200 eventos e lotes de histórico partidos em ~2000 mensagens por
+    transação, para o bruto ao vivo nunca ficar à espera do escritor; a gravação do bruto tem retry em
+    `SQLITE_BUSY`.
+25. **Média** (`internal/media`): CAS `media/ab/cd/<sha256>.<ext>` no Dock, tmp→fsync→rename, sha256
+    verificado, tipo real por *sniffing*; prioridade ao vivo (1) > histórico < 90 dias (5) > antigo (8);
+    403/404/410 → *media retry* ao telemóvel (uma vez; 24 h sem resposta → `expired`). **Pausa automática
+    com o disco a ≥ 95%** (`WA_MCP_MEDIA_PAUSE_PCT`), retoma abaixo de 93%; o texto continua a entrar;
+    alerta e `media_paused_disk_full` no `get_connection_status`.
+26. **Transcrição (2b)**: serviço `whisper` (whisper.cpp v1.9.6 compilado no Mac, modelo small q5_1 com
+    sha256 verificado, `-l pt --convert`), rede interna sem Internet. Só áudios **recebidos** ao vivo/offline
+    (o histórico fica para pedido explícito na Etapa 3); dedupe por sha256 em `media_text`; entra no FTS.
+    Áudios > 30 min são `skipped`.
+27. **Webhook (2c)**: outbox transacional (mesma transação da mensagem), POST assinado
+    `X-WA-MCP-Signature: sha256=HMAC(segredo, "<ts>.<corpo>")` + `X-WA-MCP-Timestamp` + `X-WA-MCP-Delivery`,
+    backoff exponencial, 4xx (exceto 408/429) = falha definitiva. **Desligado enquanto `WA_MCP_WEBHOOK_URL`
+    estiver vazio** (nada é enfileirado). Segredo em `secrets/webhook_secret` (600). Sem webhooks durante
+    reprocessamento nem para o histórico. Chats `mcp_denied` e `from_me` (por defeito) excluídos.
+28. **Anti prompt-injection na ingestão**: nenhuma decisão depende do texto (só tipo, JIDs, flags); testes
+    com mensagens "de comando" (incluindo self-chat) verificam que nada acontece além de as guardar e que o
+    webhook só tem conteúdo dentro de `untrusted_content`.
+29. **Metadados de grupos** pedidos ao servidor a ritmo baixo (1 pedido / 5 s, refresh semanal) e gravados
+    como bruto `other:GroupMeta` (reprocessável sem rede).

@@ -47,13 +47,16 @@ services:
         target: /data/control
         bind: { create_host_path: false }
       - ./config.toml:/etc/wa-mcp/config.toml:ro
-    secrets: [api_key_pepper, url_signing_key]
+    secrets: [api_key_pepper, url_signing_key, webhook_secret]
     environment:
       TZ: Europe/Lisbon
       WA_MCP_WA_LOG: ${WA_MCP_WA_LOG:-WARN}   # INFO/DEBUG: logs da biblioteca whatsmeow (diagnóstico)
       WA_MCP_SENTINEL_FILE: /data/control/.wa-mcp-volume
       WA_MCP_SENTINEL_ID: ${WA_MCP_VOLUME_ID:?definir WA_MCP_VOLUME_ID no .env (bootstrap.sh)}
-      # Acréscimos de âmbito (ativos a partir das Etapas 2b/2c/4a; aqui só configuração):
+      # Etapa 2b: transcrição; 2c: webhook (desligado enquanto WA_MCP_WEBHOOK_URL estiver vazio); 4a: isenções
+      WA_MCP_TRANSCRIBE_ENABLED: ${WA_MCP_TRANSCRIBE_ENABLED:-true}
+      WA_MCP_TRANSCRIBE_URL: http://whisper:8080/inference
+      WA_MCP_MEDIA_PAUSE_PCT: ${WA_MCP_MEDIA_PAUSE_PCT:-95}
       WA_MCP_WEBHOOK_URL: ${WA_MCP_WEBHOOK_URL:-}
       WA_MCP_WEBHOOK_SECRET_FILE: /run/secrets/webhook_secret
       WA_MCP_WEBHOOK_TYPES: ${WA_MCP_WEBHOOK_TYPES:-text,audio,ptt,image,video,document,sticker,location,contact}
@@ -76,17 +79,19 @@ services:
     mem_limit: 256m
     logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
 
-  # Etapa 2b (transcrição) — serviço reservado; ativar com: docker compose --profile transcribe up -d
+  # Etapa 2b — transcrição local (whisper.cpp small pt). Rede interna sem Internet; modelo na imagem.
   whisper:
-    profiles: ["transcribe"]
     build: { context: deploy/whisper }
     image: wa-mcp-whisper:${WHISPER_TAG:-dev}
+    command: ["-t", "${WHISPER_THREADS:-4}"]
     restart: unless-stopped
-    networks: [transcribe]           # rede interna: sem Internet
-    volumes: [whisper_models:/models]
+    networks: [transcribe]
     read_only: true
-    tmpfs: ["/tmp:size=512m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=512m,mode=1777"]
     mem_limit: 2g
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
 
 networks:
   edge: {}
@@ -94,9 +99,9 @@ networks:
 
 volumes:
   wa_db: {}
-  whisper_models: {}
 
 secrets:
   api_key_pepper:  { file: ./secrets/api_key_pepper }
   url_signing_key: { file: ./secrets/url_signing_key }
   cf_tunnel_token: { file: ./secrets/cf_tunnel_token }
+  webhook_secret:  { file: ./secrets/webhook_secret }   # bootstrap.sh gera (600); entregar à Donna só o caminho

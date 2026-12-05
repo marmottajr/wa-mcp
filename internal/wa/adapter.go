@@ -79,3 +79,26 @@ type Adapter interface {
 	Version() string
 	Close() error
 }
+
+// MediaClient — operações de média e metadados usadas pelos workers da Etapa 2.
+// Continua sem qualquer método de envio de MENSAGENS (o pedido de media retry é um recibo de
+// protocolo para o telemóvel voltar a carregar a média; não aparece a ninguém).
+type MediaClient interface {
+	DownloadMedia(ctx context.Context, ref MediaDownloadRef) ([]byte, error)
+	SendMediaRetry(ctx context.Context, ref MediaDownloadRef) error
+	DecryptMediaRetry(raw []byte, mediaKey []byte) (directPath string, err error)
+	GroupInfo(ctx context.Context, jid string) (*GroupMeta, error)
+	IsConnected() bool
+}
+
+// Erros canónicos de download.
+type MediaError string
+
+func (e MediaError) Error() string { return string(e) }
+
+const (
+	ErrMediaGone        MediaError = "media_gone"         // 403/404/410 no CDN → media retry
+	ErrMediaCorrupt     MediaError = "media_corrupt"      // hash/MAC inválido
+	ErrMediaNotOnPhone  MediaError = "media_not_on_phone" // resposta do media retry: já não existe
+	ErrMediaNoReference MediaError = "media_no_reference" // sem direct_path/media_key
+)

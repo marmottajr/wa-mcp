@@ -75,7 +75,7 @@ func (s *Store) SaveEvent(ctx context.Context, ev wa.Event) (bool, error) {
 	if ev.Kind == wa.EvUndecryptable {
 		procErr = "undecryptable"
 	}
-	r, err := s.DB.ExecContext(ctx, `INSERT OR IGNORE INTO raw_events
+	r, err := execRetry(ctx, s.DB, `INSERT OR IGNORE INTO raw_events
 		(kind, wa_message_id, chat_jid, sender_jid, event_ts, received_ts, payload, payload_format, payload_sha256, parser_version, process_error)
 		VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
 		kind, nullStr(ev.WAMessageID), nullStr(ev.ChatJID), nullStr(ev.SenderJID), ets, time.Now().UnixMilli(),
@@ -116,7 +116,7 @@ func (s *Store) SaveHistory(ctx context.Context, ev wa.Event) (bool, error) {
 			return false, err
 		}
 	}
-	r, err := s.DB.ExecContext(ctx, `INSERT OR IGNORE INTO history_sync_batches
+	r, err := execRetry(ctx, s.DB, `INSERT OR IGNORE INTO history_sync_batches
 		(sync_type, chunk_order, progress, blob_path, blob_sha256, conversations, messages, received_ts) VALUES (?,?,?,?,?,?,?,?)`,
 		ev.HistoryType, ev.HistoryChunk, ev.HistoryProgress, rel, sha, ev.HistoryConvs, ev.HistoryMsgs, now.UnixMilli())
 	if err != nil {
@@ -131,4 +131,22 @@ func nullStr(s string) any {
 		return nil
 	}
 	return s
+}
+
+// execRetry: o bruto nunca pode perder-se por o escritor estar ocupado (busy_timeout esgotado).
+func execRetry(ctx context.Context, db *sql.DB, q string, args ...any) (sql.Result, error) {
+	var err error
+	for i := 0; i < 6; i++ {
+		var r sql.Result
+		r, err = db.ExecContext(ctx, q, args...)
+		if err == nil || !(strings.Contains(err.Error(), "SQLITE_BUSY") || strings.Contains(err.Error(), "database is locked")) {
+			return r, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(time.Duration(i+1) * 500 * time.Millisecond):
+		}
+	}
+	return nil, err
 }

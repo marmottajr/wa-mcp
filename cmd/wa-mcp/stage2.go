@@ -1,0 +1,197 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/marmottajr/whatsapp-mcp/internal/config"
+	"github.com/marmottajr/whatsapp-mcp/internal/groups"
+	"github.com/marmottajr/whatsapp-mcp/internal/ingest/process"
+	"github.com/marmottajr/whatsapp-mcp/internal/ingest/raw"
+	"github.com/marmottajr/whatsapp-mcp/internal/mcpserver"
+	"github.com/marmottajr/whatsapp-mcp/internal/media"
+	"github.com/marmottajr/whatsapp-mcp/internal/session"
+	"github.com/marmottajr/whatsapp-mcp/internal/state"
+	"github.com/marmottajr/whatsapp-mcp/internal/store/sqlite"
+	"github.com/marmottajr/whatsapp-mcp/internal/transcribe"
+	wm "github.com/marmottajr/whatsapp-mcp/internal/wa/whatsmeow"
+	"github.com/marmottajr/whatsapp-mcp/internal/webhook"
+)
+
+// startStage2 liga a ingestão e os workers (média, transcrição, webhook, grupos).
+func startStage2(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Adapter, rs *raw.Store, sup *session.Supervisor, st *state.State, deps *mcpserver.Deps, log *slog.Logger) {
+	online := func() bool { return st.Get().State == "online" }
+
+	// webhook: só com URL e segredo válidos
+	var whk *webhook.Worker
+	if cfg.Webhook.Enabled && cfg.Webhook.URL != "" {
+		sec, err := cfg.ReadSecret(cfg.Webhook.SecretFile)
+		if err != nil {
+			log.Error("webhook desligado: segredo indisponível", "err", err)
+		} else if !strings.HasPrefix(cfg.Webhook.URL, "https://") && !strings.HasPrefix(cfg.Webhook.URL, "http://") {
+			log.Error("webhook desligado: URL inválido")
+		} else {
+			whk = &webhook.Worker{DB: db, URL: cfg.Webhook.URL, Secret: sec, MaxAttempts: cfg.Webhook.MaxAttempts,
+				Timeout: time.Duration(cfg.Webhook.TimeoutSec) * time.Second, Log: log}
+		}
+	}
+	deps.WebhookEnabled = whk != nil
+
+	var tr *transcribe.Worker
+	if cfg.Transcribe.Enabled {
+		tr = &transcribe.Worker{DB: db, MediaDir: cfg.Paths.MediaDir, URL: cfg.Transcribe.URL, Model: cfg.Transcribe.Model, Language: cfg.Transcribe.Language,
+			MaxAttempts: cfg.Transcribe.MaxAttempts, MaxSeconds: 1800, Webhook: whk != nil, Log: log}
+		if whk != nil {
+			tr.OnOutbox = whk.Wake
+		}
+	}
+
+	pause := 0.95
+	if v, err := strconv.Atoi(os.Getenv("WA_MCP_MEDIA_PAUSE_PCT")); err == nil && v >= 50 && v <= 99 {
+		pause = float64(v) / 100
+	}
+	mw := &media.Worker{DB: db, MediaDir: cfg.Paths.MediaDir, Client: ad, Log: log, Connected: online, PauseAt: pause, Workers: 2}
+	if tr != nil {
+		mw.OnDone = tr.Wake
+	}
+	deps.MediaPaused = mw.Paused
+
+	proc := &process.Processor{DB: db, RawDir: cfg.Paths.RawDir, DecodeReceipt: wm.DecodeReceipt, DecodeOther: wm.DecodeOther, Log: log,
+		Opt: process.Options{WebhookEnabled: whk != nil, WebhookTypes: cfg.Webhook.Types, WebhookIncludeFromMe: cfg.Webhook.IncludeFromMe,
+			TranscribeEnabled: tr != nil, Newsletters: cfg.Archive.Newsletters}}
+	proc.Ident = func() (process.Decoder, string, string) {
+		d := ad.Decoder()
+		if d.OwnPN != "" {
+			setSync(ctx, db, "own_pn", d.OwnPN)
+			setSync(ctx, db, "own_lid", d.OwnLID)
+		}
+		return d, d.OwnPN, d.OwnLID
+	}
+	proc.OnWork = func() {
+		mw.Wake()
+		if tr != nil {
+			tr.Wake()
+		}
+		if whk != nil {
+			whk.Wake()
+		}
+	}
+	sup.OnSaved = proc.Wake
+	sup.OnMediaRetry = func(payload []byte) {
+		o, err := wm.DecodeOther("MediaRetry", payload)
+		if err == nil && o != nil {
+			go mw.HandleRetry(ctx, o.MediaRetry)
+		}
+	}
+	gw := &groups.Worker{DB: db, Fetch: ad, Raw: rs, Connected: online, OnSaved: proc.Wake, Log: log}
+
+	go proc.Run(ctx)
+	go mw.Run(ctx)
+	go func() {
+		t := time.NewTicker(time.Hour)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				mw.ExpireStaleRetries(ctx)
+			}
+		}
+	}()
+	if tr != nil {
+		go tr.Run(ctx)
+	}
+	if whk != nil {
+		go whk.Run(ctx)
+	}
+	go gw.Run(ctx)
+	log.Info("etapa 2 ativa", "webhook", whk != nil, "transcribe", tr != nil, "media_pause_pct", int(pause*100))
+}
+
+func setSync(ctx context.Context, db *sql.DB, k, v string) {
+	_, _ = db.ExecContext(ctx, `INSERT INTO sync_state (key, value, updated_ts) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_ts=excluded.updated_ts`,
+		k, v, time.Now().UnixMilli())
+}
+
+// cmdReprocess: cópia consistente do arquivo (VACUUM INTO) → apaga as tabelas derivadas → reaplica
+// todo o bruto. Nunca toca no arquivo vivo. Uso: wa-mcp reprocess --out /data/snapshots/reprocess.db
+func cmdReprocess(ctx context.Context, cfg *config.Config, args []string) {
+	fs := flag.NewFlagSet("reprocess", flag.ExitOnError)
+	out := fs.String("out", "/data/snapshots/reprocess.db", "ficheiro de destino (não pode existir)")
+	fs.Parse(args)
+	if _, err := os.Stat(*out); err == nil {
+		die("%s já existe", *out)
+	}
+	live := openArchive(ctx, cfg)
+	if _, err := live.ExecContext(ctx, `VACUUM INTO ?`, *out); err != nil {
+		die("vacuum into: %v", err)
+	}
+	live.Close()
+	db, err := sqlite.OpenArchive(*out)
+	if err != nil {
+		die("%v", err)
+	}
+	defer db.Close()
+	var pn, lid string
+	_ = db.QueryRowContext(ctx, `SELECT value FROM sync_state WHERE key='own_pn'`).Scan(&pn)
+	_ = db.QueryRowContext(ctx, `SELECT value FROM sync_state WHERE key='own_lid'`).Scan(&lid)
+	if pn == "" {
+		die("own_pn desconhecido (o serviço ainda não registou o número)")
+	}
+	if err := process.ResetDerived(ctx, db); err != nil {
+		die("%v", err)
+	}
+	p := &process.Processor{DB: db, RawDir: cfg.Paths.RawDir, Dec: &wm.Decoder{OwnPN: pn, OwnLID: lid}, DecodeReceipt: wm.DecodeReceipt, DecodeOther: wm.DecodeOther,
+		OwnPN: pn, OwnLID: lid, Replay: true, Opt: process.Options{TranscribeEnabled: cfg.Transcribe.Enabled, Newsletters: cfg.Archive.Newsletters},
+		Log: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))}
+	start := time.Now()
+	total := 0
+	for {
+		n, err := p.ProcessPending(ctx, 5000)
+		if err != nil {
+			die("reprocess: %v", err)
+		}
+		total += n
+		if n == 0 {
+			break
+		}
+		fmt.Fprintf(os.Stderr, "… %d itens\n", total)
+	}
+	fmt.Printf("reprocess: %d itens em %s → %s\n", total, time.Since(start).Round(time.Second), *out)
+	for k, v := range p.Metrics.Snapshot() {
+		fmt.Printf("  %s=%d\n", k, v)
+	}
+}
+
+// cmdDump: dump lógico (contagem + sha256 por tabela) para comparar arquivo vivo vs reprocess.
+// Uso: wa-mcp dump [--db caminho]
+func cmdDump(ctx context.Context, cfg *config.Config, args []string) {
+	fs := flag.NewFlagSet("dump", flag.ExitOnError)
+	path := fs.String("db", "", "base a ler (por defeito o arquivo vivo)")
+	fs.Parse(args)
+	var db *sql.DB
+	if *path == "" {
+		db = openArchive(ctx, cfg)
+	} else {
+		var err error
+		if db, err = sqlite.OpenArchive(*path); err != nil {
+			die("%v", err)
+		}
+	}
+	defer db.Close()
+	res, err := process.Dump(ctx, db)
+	if err != nil {
+		die("%v", err)
+	}
+	for _, r := range res {
+		fmt.Printf("%-20s %9d  %s\n", r.Table, r.Rows, r.SHA)
+	}
+}

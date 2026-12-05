@@ -31,6 +31,8 @@ type Deps struct {
 	WAVersion      string
 	Loc            *time.Location
 	WarnExpiryDays int
+	WebhookEnabled bool
+	MediaPaused    func() bool
 }
 
 // ToolNames regista os nomes expostos (usado nos testes de contrato).

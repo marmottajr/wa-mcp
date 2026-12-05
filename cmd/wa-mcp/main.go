@@ -1,6 +1,6 @@
 // wa-mcp — serviço WhatsApp ↔ MCP. Subcomandos: run | migrate | status | healthcheck |
 // key {create,rotate,revoke,list} | killswitch {on,off,status} | pairing-window <dur> |
-// pair-code <+E164> | selftest-url | selftest-upload | version
+// pair-code <+E164> | reprocess [--out] | dump [--db] | selftest-url | selftest-upload | version
 package main
 
 import (
@@ -53,7 +53,7 @@ func main() {
 		cfgPath = "/etc/wa-mcp/config.toml"
 	}
 	if len(os.Args) < 2 {
-		die("uso: wa-mcp <run|migrate|status|healthcheck|key|killswitch|pairing-window|pair-code|selftest-url|selftest-upload|version>")
+		die("uso: wa-mcp <run|migrate|status|healthcheck|key|killswitch|pairing-window|pair-code|reprocess|dump|selftest-url|selftest-upload|version>")
 	}
 	cmd, args := os.Args[1], os.Args[2:]
 	if cmd == "version" {
@@ -97,6 +97,10 @@ func main() {
 		}
 		writeControl(cfg, "PAIR_PHONE", args[0])
 		fmt.Println("pedido registado; o código aparece em", filepath.Join(cfg.Paths.PairDir, "code.txt"))
+	case "reprocess":
+		cmdReprocess(ctx, cfg, args)
+	case "dump":
+		cmdDump(ctx, cfg, args)
 	case "selftest-url":
 		cmdSelftestURL(ctx, cfg, args)
 	case "selftest-upload":
@@ -195,6 +199,7 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 			die("%v", err)
 		}
 		sup = &session.Supervisor{Adapter: ad, DB: db, Raw: rs, KS: ks, State: st, Log: log, ControlDir: controlDir(cfg), PairDir: cfg.Paths.PairDir}
+		startStage2(ctx, cfg, db, ad, rs, sup, st, deps, log)
 	}
 	mcpserver.AppVersion = version
 	pub := &httpd.Public{DB: db, Keys: keyStore(cfg, db), Fails: auth.NewFailLimiter(cfg.Auth.MaxFailedPerIP10Min), Signer: signer(cfg),

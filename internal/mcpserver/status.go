@@ -24,6 +24,16 @@ type ArchiveStatus struct {
 	RawEvents             int64               `json:"raw_events"`
 	UnprocessedEvents     int64               `json:"unprocessed_events"`
 	PendingMediaDownloads int64               `json:"pending_media_downloads"`
+	PendingHistoryBatches int64               `json:"pending_history_batches"`
+	Messages              int64               `json:"messages"`
+	Chats                 int64               `json:"chats"`
+	MediaDone             int64               `json:"media_downloaded"`
+	MediaPausedDiskFull   bool                `json:"media_paused_disk_full"`
+	PendingTranscriptions int64               `json:"pending_transcriptions"`
+	Transcribed           int64               `json:"transcriptions_done"`
+	WebhookEnabled        bool                `json:"webhook_enabled"`
+	WebhookPending        int64               `json:"webhook_pending"`
+	WebhookFailed         int64               `json:"webhook_failed"`
 }
 type LastDisconnect struct {
 	TS     contract.Timestamp `json:"ts"`
@@ -79,7 +89,17 @@ func BuildStatus(ctx context.Context, d *Deps) StatusOut {
 			t := contract.TS(last.Int64, d.Loc)
 			out.Archive.LastEventTS = &t
 		}
-		_ = d.DB.QueryRowContext(ctx, `SELECT count(*) FROM download_jobs WHERE state IN ('queued','running','retry_wait')`).Scan(&out.Archive.PendingMediaDownloads)
+		_ = d.DB.QueryRowContext(ctx, `SELECT count(*) FROM download_jobs WHERE state IN ('queued','running','retry_wait','retry_requested')`).Scan(&out.Archive.PendingMediaDownloads)
+		_ = d.DB.QueryRowContext(ctx, `SELECT count(*) FROM history_sync_batches WHERE processed_ts IS NULL`).Scan(&out.Archive.PendingHistoryBatches)
+		_ = d.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM chats)`).Scan(&out.Archive.Messages, &out.Archive.Chats)
+		_ = d.DB.QueryRowContext(ctx, `SELECT count(*) FROM message_media WHERE download_state='done'`).Scan(&out.Archive.MediaDone)
+		_ = d.DB.QueryRowContext(ctx, `SELECT COALESCE(SUM(state IN ('queued','running','waiting_media')),0), COALESCE(SUM(state='done'),0) FROM transcription_jobs`).Scan(&out.Archive.PendingTranscriptions, &out.Archive.Transcribed)
+		_ = d.DB.QueryRowContext(ctx, `SELECT COALESCE(SUM(state IN ('pending','delivering')),0), COALESCE(SUM(state='failed'),0) FROM webhook_outbox`).Scan(&out.Archive.WebhookPending, &out.Archive.WebhookFailed)
+		out.Archive.WebhookEnabled = d.WebhookEnabled
+		if d.MediaPaused != nil && d.MediaPaused() {
+			out.Archive.MediaPausedDiskFull = true
+			out.Warnings = append(out.Warnings, "media_paused_disk_full")
+		}
 		if d.WarnExpiryDays > 0 {
 			var n int
 			lim := time.Now().Add(time.Duration(d.WarnExpiryDays) * 24 * time.Hour).UnixMilli()

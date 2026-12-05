@@ -8,6 +8,7 @@ DATA_DIR="${DATA_DIR:-$HOME/wa-mcp-data}"
 mkdir -p secrets && chmod 700 secrets
 gen() { [ -s "secrets/$1" ] || { openssl rand -base64 48 | tr -d '\n' > "secrets/$1"; chmod 600 "secrets/$1"; echo "gerado secrets/$1"; }; }
 gen api_key_pepper
+gen webhook_secret
 gen url_signing_key
 [ -e secrets/cf_tunnel_token ] || { : > secrets/cf_tunnel_token; chmod 600 secrets/cf_tunnel_token; echo "AVISO: secrets/cf_tunnel_token vazio — colocar o token do túnel (ver README)"; }
 umask 027
