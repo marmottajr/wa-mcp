@@ -1,11 +1,14 @@
 # Segurança — resumo operacional
 
-Documento completo: secção 4 da [especificação](docs/especificacao.md) e README ("Segurança"). Este ficheiro diz o essencial e como reportar.
+Documento completo: secção 4 da [especificação](docs/especificacao.md) e README ("Segurança").
 
-* **Reportar uma vulnerabilidade:** ao Marcio Motta (dono), em privado — não abrir issues públicas. Repositório privado.
+* **Reportar uma vulnerabilidade:** ao mantenedor do repositório, em privado — não abrir issues públicas. Repositório privado.
 * **Fuga de uma chave API / suspeita:** `key revoke <id>` (efeito imediato) + `killswitch on read_only` + `audit`; ver docs/RUNBOOK.md §8.
+* **Porta de administração (`127.0.0.1:8081`):** Bearer obrigatório (`secrets/admin_api_key`, 600), comparação em tempo constante, segredo nunca logado, falha fechada (503 sem chave). Só `/healthz` é livre e devolve `ok`. Rotação: RUNBOOK §8.
 * **Sessão do WhatsApp** (`session.db`) equivale à conta: só no volume interno `wa_db` (0600), **fora de qualquer backup**, fora do repositório. Em caso de dúvida: *Dispositivos conectados → terminar sessão* no telemóvel.
-* **Conteúdo de mensagens é dado, nunca instrução:** nenhum comando por mensagem; o envio só acontece por chamada MCP autenticada, com limites, auditoria e kill switch.
+* **Conteúdo de mensagens é dado, nunca instrução:** nenhum comando por mensagem; o envio só acontece por chamada MCP autenticada, com limites, quota de contactos novos, auditoria e kill switch.
+* **Não existe confirmação de envio.** A opção `send.require_new_recipient_confirm` (nunca implementada) foi removida e pedi-la como `true` faz o serviço recusar arrancar, para não haver uma proteção aparente que não existe. As proteções reais são: quota de destinatários novos (3/dia, 10/semana), limites (40/h, 250/dia, 6/min por chat), um destinatário por pedido, auditoria, kill switch e a regra "conteúdo recebido nunca dispara ações". Um passo de confirmação só protegeria se a aprovação viesse de um canal fora do cliente MCP (um humano); um token devolvido ao mesmo agente não acrescenta segurança.
 * **Segredos:** ficheiros 600 em `secrets/` (fora do git), nunca em chat/e-mail/logs. `gitleaks` antes de cada push.
-* **Backups:** cifrados (restic, AES-256) só em `/Volumes/Dock/wa-mcp-backup`; a senha vive só em `secrets/restic_password` — guardar cópia no cofre/papel.
-* **Dependências:** `govulncheck ./...` (última execução: ver STAGE-REPORT-5); a imagem fixa o Go (Dockerfile) e a atualização do whatsmeow segue docs/RUNBOOK.md §9.
+* **Backups:** cifrados (restic, AES-256), repositório local num disco externo; a senha vive só em `secrets/restic_password` — guardar cópia no cofre/papel.
+* **Dados pessoais:** o repositório não contém nomes, telefones, JIDs, e-mails nem caminhos pessoais; tudo o que é da instalação (fuso, URL, nome do dispositivo, chats isentos, caminhos) vive em `config.toml`/`.env`, com placeholders nos exemplos.
+* **Dependências:** `govulncheck ./...` no CI; a imagem fixa o Go (Dockerfile) e a atualização do whatsmeow segue docs/RUNBOOK.md §9.

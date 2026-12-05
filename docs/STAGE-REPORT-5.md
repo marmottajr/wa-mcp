@@ -24,7 +24,7 @@
 ## Reinícios da produção na Etapa 5
 2 (18:21 e 18:29 WET): schema/serviço e correção da leitura de espaço livre. Docs/scripts não exigem reinício.
 
-## Cópias antigas (apagadas em 05/12/2026, 16:36 BRT, America/Sao_Paulo, por decisão do Marcio)
+## Cópias antigas (apagadas em 05/12/2026, 16:36 BRT, America/Sao_Paulo, por decisão do dono)
 | Item | Tamanho | Nota |
 |---|---|---|
 | `~/wa-mcp-data` | 23 MB | dados internos antigos (pré-migração para volume) |
@@ -39,12 +39,12 @@
 
 Confirmação antes de apagar: nenhum contentor montava estes caminhos; `~/wa-mcp-data` e `/Volumes/Dock/wa-mcp-data` tinham dispositivo/inode diferentes; o `archive.db`/`session.db` vivos estavam no volume `wa-mcp_wa_db` (disco interno); a média viva no Dock. Produção saudável depois. Volume `guardtest_wa_db` estava vazio e sem contentores.
 
-## Decisões do Marcio (aplicadas na mesma noite)
+## Decisões do dono (aplicadas na mesma noite)
 1. Senha do restic: guarda ele; ficheiro intocado.
 2. Backups só no Dock; sem segundo destino.
 3. Cópias antigas apagadas (tabela acima).
-4. Docker Desktop no login (`AutoStart`) + guarda `pt.motta.wa-mcp-up` para o caso de o Dock ainda não ter montado. Auto-login/FileVault/TCC/energia intocados. Sem reinício do Mac para teste.
-5. Alertas: notificações macOS + Donna (a cargo dela). Healthchecks.io não montado.
+4. Docker Desktop no login (`AutoStart`) + guarda `local.wa-mcp-up` para o caso de o Dock ainda não ter montado. Auto-login/FileVault/TCC/energia intocados. Sem reinício do Mac para teste.
+5. Alertas: notificações macOS + o agente (a cargo dela). Healthchecks.io não montado.
 
 ## Pendentes que restam
 1. Cloudflare Access (camada extra à frente do túnel): opcional, não ativado.

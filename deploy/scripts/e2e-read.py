@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Teste ponta a ponta das ferramentas de leitura (Etapa 3) pelo URL público.
 
-Lê a chave de secrets/donna_api_key e o URL de config.toml SEM os imprimir. Só imprime
+Lê a chave de secrets/client_api_key e o URL de config.toml SEM os imprimir. Só imprime
 metadados (códigos, contagens, latências, nomes de campos) — nunca conteúdo de mensagens,
 nomes ou números. Uso: python3 deploy/scripts/e2e-read.py [caminho-da-chave]
 """
-import json, re, subprocess, sys, time, urllib.request, urllib.error
+import json, os, re, subprocess, sys, time, urllib.request, urllib.error
 
-key_path = sys.argv[1] if len(sys.argv) > 1 else "secrets/donna_api_key"
+key_path = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("WA_MCP_API_KEY_FILE", "secrets/client_api_key")
 tok = re.search(r"wamcp_k_[0-9a-f]{8}_[A-Za-z0-9_-]{43}", open(key_path).read()).group(0)
 base = re.search(r'public_base_url\s*=\s*"([^"]+)"', open("config.toml").read()).group(1).rstrip("/")
 NOTICE_KEYS = {"untrusted_content", "notice"}
@@ -77,7 +77,7 @@ names = sorted(t["name"] for t in res["result"]["tools"])
 print(f"tools/list: {len(names)} ferramentas ({ms:.0f} ms): {', '.join(names)}")
 
 st = call("get_connection_status")
-for k in ("alerts", "disk", "backup"):  # Etapa 5: operação lida pelo Donna
+for k in ("alerts", "disk", "backup"):  # Etapa 5: operação lida pelo o agente
     if k not in (st or {}):
         fails.append("get_connection_status sem o campo " + k)
 call("get_archive_stats")

@@ -23,8 +23,8 @@ de todos os lotes (deduplicados pela chave natural), o arquivo tem:
 
 | # | Critério | Resultado |
 |---|---|---|
-| 1 | Contagem por chat coerente com o telemóvel (amostra de 10) | ⏳ **precisa do Marcio**: só dá para comparar a olho no telemóvel. Contagens por chat disponíveis via `get_archive_stats(chat_jid)`. |
-| 2 | 100 % da média com `message_media` + `download_jobs`; ≥ 95 % dos últimos 90 dias em `done` | ✅ 100 % com job. ❌ **90 dias: 30,8 %** (2.123 done, 4.760 expired) · **7 dias: 98,8 %**. Causa: o CDN do WhatsApp já apagou os ficheiros com mais de ~2 semanas; recuperá-los exige *media retry* ao telemóvel, que limitei a ≤ 7 dias e 1 pedido / 2 min para não gerar notificações/carga no telemóvel (§30). **Decisão do Marcio** (ver abaixo). |
+| 1 | Contagem por chat coerente com o telemóvel (amostra de 10) | ⏳ **precisa do dono**: só dá para comparar a olho no telemóvel. Contagens por chat disponíveis via `get_archive_stats(chat_jid)`. |
+| 2 | 100 % da média com `message_media` + `download_jobs`; ≥ 95 % dos últimos 90 dias em `done` | ✅ 100 % com job. ❌ **90 dias: 30,8 %** (2.123 done, 4.760 expired) · **7 dias: 98,8 %**. Causa: o CDN do WhatsApp já apagou os ficheiros com mais de ~2 semanas; recuperá-los exige *media retry* ao telemóvel, que limitei a ≤ 7 dias e 1 pedido / 2 min para não gerar notificações/carga no telemóvel (§30). **Decisão do dono** (ver abaixo). |
 | 3 | `reprocess` reproduz exatamente as tabelas derivadas | ✅ Num contentor à parte (`docker compose run --rm --no-deps wa-mcp reprocess`), sobre cópia: 536 itens em 1 min 40 s, 447.544 mensagens, 0 erros; **16/16 tabelas idênticas** pelo dump natural (0 linhas só-antes / só-depois). |
 | 4 | Edições, revogações, temporárias/ver-uma-vez, reações, recibos, `from_me`, sem status | ✅ testes `TestOutOfOrderEdit`, `TestEphemeralViewOnceRevokedKept`, `TestReceiptsStatus`, `TestStatusExcluded`, `TestDMReactionTargetChat`, `TestHistoryEditWithoutOriginal`; dados reais acima. |
 | 5 | Sem duplicação `@lid` × número | ✅ 0 chats `@lid`; fusão imediata ao chegar o mapeamento (`TestLIDMerge`). Verificação das 24 h fica no relatório 3. |
@@ -40,13 +40,13 @@ de todos os lotes (deduplicados pela chave natural), o arquivo tem:
   confirmo na primeira nota real.
 
 ### 2c webhook
-Implementado com outbox e HMAC. Em 05/12/2026 o webhook foi **ligado** para a Donna (`WA_MCP_WEBHOOK_URL`, `X-Hub-Signature-256`, `muted`/`archived`; sem `from_me`). Ver decisão 63 e docs/SCOPE-ADDITIONS.md.
+Implementado com outbox e HMAC. Em 05/12/2026 o webhook foi **ligado** para o agente (`WA_MCP_WEBHOOK_URL`, `X-Hub-Signature-256`, `muted`/`archived`; sem `from_me`). Ver decisão 63 e docs/SCOPE-ADDITIONS.md.
 
 ## Correções feitas no fecho
 - **Logs**: o registo do whatsmeow passou por um filtro que redige texto entre aspas (`"<redigido>"`) e números com 7+ dígitos (`…1234`), e o nível passou de INFO para WARN. Os logs HTTP só têm método, caminho (tokens `/m/` substituídos por hash), estado e latência.
 - **Reprocess**: o `ResetDerived` estava quadrático por verificações de FK sem índice (`messages.quoted_message_id`); passa a correr com `foreign_keys=OFF` na cópia. A saída vai para o volume `wa_db` (o *bind mount* de snapshots no macOS é demasiado lento para SQLite).
 - **Média**: 6 falhas `database is locked` ao gravar passam a ser repetidas; as antigas foram reenfileiradas no arranque.
 
-## Decisão pendente do Marcio — cobertura de média 8–90 dias
-1. **Manter como está** (recomendado): média recente (≤ 7 dias) recupera-se sozinha; para mais antiga a Donna usa `redownload_media` só quando precisar (pede ao telemóvel, 30/h).
+## Decisão pendente do dono — cobertura de média 8–90 dias
+1. **Manter como está** (recomendado): média recente (≤ 7 dias) recupera-se sozinha; para mais antiga o agente usa `redownload_media` só quando precisar (pede ao telemóvel, 30/h).
 2. **Recuperação lenta em massa** dos ~4.760 itens de 8–90 dias: ~1 pedido / 2 min ≈ 7 dias contínuos, com o telemóvel a ter de responder a cada pedido (pode gerar atividade/notificações).

@@ -35,7 +35,7 @@ Detalhe em DECISIONS §39–49.
   falhas e por rajada; recuperação após queda; SSRF (endereços privados, redirecionamentos); conversão de voz
   (opus/1 canal/48 kHz validado por ffprobe), imagem e vídeo; uploads PUT/multipart; ingestão de mensagens
   enviadas (`source='sent'`, `sent_via='wa-mcp'`).
-* Produção, pelo URL público com a chave donna-prod (`deploy/scripts/e2e-send.py`):
+* Produção, pelo URL público com a chave agent-prod (`deploy/scripts/e2e-send.py`):
   * dry-run/validação (nada enviado): nome → `invalid_argument`; `status@broadcast` e newsletter →
     `recipient_not_allowed`; grupo inexistente → `not_found`; DM conhecido e grupo → `would_send`;
     `mark_as_read` dry-run; texto > 4096 → `invalid_argument`.
@@ -54,7 +54,7 @@ reais em massa — tudo coberto pelo adaptador falso/dry-run.
 
 ## Pendentes
 
-* Marcio confirmar no telemóvel que a nota de voz de teste toca e mostra a forma de onda (e a imagem/edição/reação).
-* Allowlist vazia até a Donna dar o JID do grupo "Resumo de áudio" (`WA_MCP_SEND_EXEMPT_CHATS` no `.env` + reinício).
+* o dono confirmar no telemóvel que a nota de voz de teste toca e mostra a forma de onda (e a imagem/edição/reação).
+* Allowlist vazia até o agente dar o JID do grupo de resumos (só com o dono) (`WA_MCP_SEND_EXEMPT_CHATS` no `.env` + reinício).
 * Da Etapa 2/3: transcrição automática ao vivo ainda por confirmar com um áudio real; verificação de `get_updates` 24 h.
-* Etapa 5 só com ordem do Marcio.
+* Etapa 5 só com ordem do dono.

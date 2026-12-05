@@ -47,9 +47,9 @@ services:
         target: /data/control
         bind: { create_host_path: false }
       - ./config.toml:/etc/wa-mcp/config.toml:ro
-    secrets: [api_key_pepper, url_signing_key, webhook_secret]
+    secrets: [api_key_pepper, url_signing_key, webhook_secret, admin_api_key]
     environment:
-      TZ: Europe/Lisbon
+      WA_MCP_TIMEZONE: ${WA_MCP_TIMEZONE:-}   # IANA; vazio = o do config.toml ([server] timezone; omissão UTC)
       WA_MCP_WA_LOG: ${WA_MCP_WA_LOG:-WARN}   # INFO/DEBUG: logs da biblioteca whatsmeow (diagnóstico)
       WA_MCP_SENTINEL_FILE: /data/control/.wa-mcp-volume
       WA_MCP_SENTINEL_ID: ${WA_MCP_VOLUME_ID:?definir WA_MCP_VOLUME_ID no .env (bootstrap.sh)}
@@ -60,10 +60,11 @@ services:
       WA_MCP_MEDIA_RETRY_MAX_AGE_DAYS: ${WA_MCP_MEDIA_RETRY_MAX_AGE_DAYS:-7}   # pedidos de re-upload ao telemóvel: só média recente
       WA_MCP_WEBHOOK_URL: ${WA_MCP_WEBHOOK_URL:-}
       WA_MCP_WEBHOOK_SECRET_FILE: /run/secrets/webhook_secret
+      WA_MCP_ADMIN_KEY_FILE: /run/secrets/admin_api_key   # Bearer da porta de administração (8081)
       WA_MCP_WEBHOOK_TYPES: ${WA_MCP_WEBHOOK_TYPES:-text,audio,ptt,image,video,document,sticker,location,contact}
-      WA_MCP_SEND_EXEMPT_CHATS: ${WA_MCP_SEND_EXEMPT_CHATS:-}   # allowlist isenta de limites (JIDs, csv); vazia até a Donna dar o JID
+      WA_MCP_SEND_EXEMPT_CHATS: ${WA_MCP_SEND_EXEMPT_CHATS:-}   # allowlist isenta de limites (JIDs, csv); vazia até o agente dar o JID
       WA_MCP_SEND_ENABLED: ${WA_MCP_SEND_ENABLED:-}             # sobrepõe [send].enabled (true|false)
-    ports: ["127.0.0.1:8081:8081"]   # admin só no localhost; /mcp NÃO é publicado
+    ports: ["127.0.0.1:8081:8081"]   # admin só no localhost E com Bearer (exceto /healthz); /mcp NÃO é publicado
     networks: [edge, transcribe]
     mem_limit: 1g
     logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
@@ -106,4 +107,5 @@ secrets:
   api_key_pepper:  { file: ./secrets/api_key_pepper }
   url_signing_key: { file: ./secrets/url_signing_key }
   cf_tunnel_token: { file: ./secrets/cf_tunnel_token }
-  webhook_secret:  { file: ./secrets/webhook_secret }   # bootstrap.sh gera (600); entregar à Donna só o caminho
+  admin_api_key:   { file: ./secrets/admin_api_key }    # bootstrap.sh gera (600); porta de administração 127.0.0.1:8081
+  webhook_secret:  { file: ./secrets/webhook_secret }   # bootstrap.sh gera (600); entregar à o agente só o caminho

@@ -4,7 +4,7 @@ listen            = ":8080"          # só alcançável pela rede Docker 'edge' 
 admin_listen      = ":8081"          # publicado só em 127.0.0.1 do host
 public_base_url   = "https://wa-XXXXXXXX.example.com"
 allowed_hosts     = ["wa-XXXXXXXX.example.com"]
-timezone          = "Europe/Lisbon"
+timezone          = "UTC"            # nome IANA (ex.: "Europe/Lisbon", "America/Sao_Paulo"); env WA_MCP_TIMEZONE; omissão = UTC
 trusted_proxy_hdr = "CF-Connecting-IP"
 require_proxy     = true             # pedidos sem CF-Connecting-IP → 404
 
@@ -21,7 +21,7 @@ warn_before_expiry_days  = 14
 max_failed_per_ip_10min  = 10
 rotate_overlap_days      = 7
 
-[archive]                            # decisões do Marcio (05/12/2026)
+[archive]                            # decisões do dono (05/12/2026)
 status       = false                 # status/stories NUNCA (validação recusa true)
 newsletters  = false
 ephemeral    = true                  # temporárias guardadas e marcadas
@@ -30,13 +30,12 @@ revoked      = true                  # apagadas: original preservado + revoked_t
 history_depth = "max"
 
 [wa]
-device_name       = "Arquivo Marcio — Mac Mini"
+device_name       = "wa-mcp (arquivo)"
 platform_type     = "DESKTOP"        # validar na Etapa 1 se entrega mais histórico
 require_full_sync = true
 
-[send]                               # Etapa 4a. Marcio: envio liberado desde o início, sem confirmação
+[send]                               # Etapa 4a. Envio direto, sem passo de confirmação (não existe)
 enabled                       = true    # Etapa 4 implementada; env WA_MCP_SEND_ENABLED sobrepõe
-require_new_recipient_confirm = false   # decisão do Marcio: sem confirmação, nem para contacto novo
 min_gap_ms        = 3000
 jitter_ms         = 2000
 per_chat_per_min  = 6                # opção A
@@ -46,7 +45,7 @@ global_per_day    = 250              # opção A
 max_text_chars    = 4096
 allowed_chat_types = ["dm", "group"] # nunca status/broadcast/newsletter
 exempt_self_chat  = true             # self-chat isento dos limites (continua auditado)
-exempt_chats      = []               # ou env WA_MCP_SEND_EXEMPT_CHATS (JIDs, csv) — ex.: grupo "Resumo de áudio"
+exempt_chats      = []               # ou env WA_MCP_SEND_EXEMPT_CHATS (JIDs, csv) — ex.: grupo de resumos (só com o dono)
 
 [webhook]                            # Etapa 2c. URL/segredo/tipos também por env
 enabled         = false

@@ -1,7 +1,7 @@
 # Relatório — Etapas 0 e 1 (05/12/2026)
 
 Implantação: Mac Mini (Docker Desktop 29.8.1, arm64), `~/wa-mcp` (clone do repo), dados em `~/wa-mcp-data`.
-MCP: `https://wa-ri80wkgs6b.marmottajr.com.br/mcp` (túnel Cloudflare `wa-mcp`, id `f05061b4-…`).
+MCP: `https://wa-<aleatório>.example.com/mcp` (túnel Cloudflare `wa-mcp`, id `<tunnel-id>`).
 
 ## Etapa 0 — critérios de aceitação
 

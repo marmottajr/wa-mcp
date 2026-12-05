@@ -1,4 +1,4 @@
-.PHONY: test vet build image up down logs key-donna fuzz
+.PHONY: test vet build image up down logs key-agent fuzz
 test:
 	go test -race ./...
 vet:

@@ -1,13 +1,13 @@
 # Runbook — operação do wa-mcp (Mac Mini)
 
 Todos os comandos a partir de `~/wa-mcp` no Mac Mini, salvo indicação. `docker compose exec -T wa-mcp /wa-mcp <cmd>` = **CLI** abaixo.
-Horas no Mac: Europe/Lisbon (WET no inverno). Nada aqui exige mexer em energia, segurança, FileVault ou TCC.
+Fuso: o configurado em `config.toml` (`[server] timezone`; nesta instalação Europe/Lisbon). Nada aqui exige mexer em energia, segurança, FileVault ou TCC.
 
 ## 0. Primeiro socorro (30 segundos)
 
 | Quero… | Faço… |
 |---|---|
-| Ver tudo | `curl -s 127.0.0.1:8081/status` (ou a Donna: `get_connection_status` → `state`, `alerts`, `warnings`, `disk`, `backup`) |
+| Ver tudo | `docker compose exec -T wa-mcp /wa-mcp status` (ou no anfitrião: `. deploy/scripts/lib-admin.sh; admin_get /status`) (ou o agente: `get_connection_status` → `state`, `alerts`, `warnings`, `disk`, `backup`) |
 | Ver alertas abertos | CLI `alerts` (ou `alerts resolve <código>` para fechar à mão um alerta já tratado) |
 | Parar já qualquer envio | CLI `killswitch on read_only` · parar também a ligação: `killswitch on halt` · ficheiro `touch $DATA_DIR/control/KILL` |
 | Logs | `docker compose logs -f wa-mcp` (sem conteúdo de mensagens nem segredos) |
@@ -19,15 +19,15 @@ Para já **não há canal externo** (decisão: ficheiro/estado). Os alertas fica
 * na tabela `alerts` (persistem entre reinícios) e em `$DATA_DIR/control/alerts.jsonl` (eventos *raised/resolved*);
 * em `get_connection_status` (`alerts[]` com código estável + `warnings: ["alert_<código>"]`) e `get_archive_stats` (`open_alerts`, `disk`, `backup`);
 * no log do contentor (`ALERTA <nível>: …`);
-* no Mac, pelo vigilante `pt.motta.wa-mcp-alerts` (de 5 em 5 min; notificação macOS por alerta novo e se o serviço não responder; log em `~/Library/Logs/wa-mcp-alerts.log`).
+* no Mac, pelo vigilante `local.wa-mcp-alerts` (de 5 em 5 min; notificação macOS por alerta novo e se o serviço não responder; log em `~/Library/Logs/wa-mcp-alerts.log`).
 
-A Donna deve ler `get_connection_status` no arranque de cada sessão e de hora a hora (watchdog) e avisar o Marcio se `alerts` não estiver vazio.
+O agente deve ler `get_connection_status` no arranque de cada sessão e de hora a hora (watchdog) e avisar o dono se `alerts` não estiver vazio.
 
 | Código | Nível | Significa | Ação |
 |---|---|---|---|
 | `session_ended` | CRÍTICO | WhatsApp terminou a sessão (`logged_out`); `halt` ativo | §5 Reparear; depois `killswitch off` |
 | `stream_replaced` | CRÍTICO | outra instância usa a mesma sessão | parar a outra; `docker compose restart wa-mcp` |
-| `temporary_ban` | CRÍTICO | banimento temporário | esperar; rever `audit`; só `killswitch off` com o Marcio a autorizar |
+| `temporary_ban` | CRÍTICO | banimento temporário | esperar; rever `audit`; só `killswitch off` com o dono a autorizar |
 | `client_outdated` | ALTO | WhatsApp recusa a versão do cliente | §9 atualizar whatsmeow |
 | `offline_10min` | ALTO | sem ligação > 10 min | ver `status`/logs; Docker/rede/telemóvel; resolve sozinho ao ligar |
 | `kill_switch_on` / `kill_switch_auto` | ALTO / CRÍTICO | envio bloqueado (manual ou automático) | perceber a causa em `audit`/logs; `killswitch off` só na máquina |
@@ -39,7 +39,7 @@ A Donna deve ler `get_connection_status` no arranque de cada sessão e de hora a
 | `backup_failed` | ALTO | a última execução falhou | `tail ~/Library/Logs/wa-mcp-backup.log`; corrigir e `deploy/scripts/backup.sh` |
 | `restore_drill_failed` | ALTO | o último teste de restauro falhou | `tail ~/Library/Logs/wa-mcp-backup.log`; **o backup pode não ser restaurável** |
 | `no_events_10d` | AVISO | sem eventos do WhatsApp há 10 dias | usar o telemóvel principal (aos 14 dias o WhatsApp desliga os vinculados) |
-| `webhook_failed` | AVISO | entregas de webhook esgotaram as tentativas | ver o recetor da Donna; `webhook_outbox` guarda as falhadas |
+| `webhook_failed` | AVISO | entregas de webhook esgotaram as tentativas | ver o recetor do agente; `webhook_outbox` guarda as falhadas |
 | `auth_ip_blocked` | AVISO | um IP foi bloqueado por falhas de autenticação | ver logs; se for ataque, rodar a chave (§8) |
 
 ## 2. Backups (restic local, só `/Volumes/Dock/wa-mcp-backup`, sem nuvem)
@@ -49,18 +49,18 @@ A Donna deve ler `get_connection_status` no arranque de cada sessão e de hora a
 
 | Quando | O quê | Como |
 |---|---|---|
-| diário 04:00 | snapshot do banco + restic (db, média, bruto) + retenção | LaunchAgent `pt.motta.wa-mcp-backup` → `backup.sh full` |
-| de hora a hora (:17) | só média e bruto (imutáveis, incremental ≈ 3 s) | `pt.motta.wa-mcp-backup-files` → `backup.sh files` |
+| diário 04:00 | snapshot do banco + restic (db, média, bruto) + retenção | LaunchAgent `local.wa-mcp-backup` → `backup.sh full` |
+| de hora a hora (:17) | só média e bruto (imutáveis, incremental ≈ 3 s) | `local.wa-mcp-backup-files` → `backup.sh files` |
 | dia 1 de cada mês | `restic check --read-data-subset=5%` | dentro do `full` |
-| dia 2 de cada mês, 05:30 | **teste de restauro completo** (ver §3) | `pt.motta.wa-mcp-restore-drill` |
-| de 5 em 5 min | vigilante de alertas | `pt.motta.wa-mcp-alerts` |
+| dia 2 de cada mês, 05:30 | **teste de restauro completo** (ver §3) | `local.wa-mcp-restore-drill` |
+| de 5 em 5 min | vigilante de alertas | `local.wa-mcp-alerts` |
 
 **Retenção:** tag `db`: 7 diários, 8 semanais, 24 mensais, 5 anuais; tag `files`: + 24 horários; `forget --prune` a cada execução. O banco tem ainda os últimos 14 snapshots locais em `$DATA_DIR/snapshots/` (só `archive-*.db.zst`; nada mais é apagado).
 **Objetivos:** RPO banco ≤ 24 h (+ `wa-mcp snapshot` à mão quando quiser), média ≤ 1 h; RTO ≈ minutos para o volume atual (centenas de MB), a medir com o drill.
 
-**Instalar/remover agendamentos** (LaunchAgents do utilizador, sem sudo): `deploy/scripts/install-launchd.sh install --hourly-files` · `status` · `uninstall`. Só correm com a sessão do Marcio iniciada (como o Docker Desktop); se o Mac estava a dormir às 04:00, correm ao acordar. O Docker Desktop está configurado para arrancar no login; o LaunchAgent `pt.motta.wa-mcp-up` espera pelo Dock e chama `up.sh` se o serviço ainda não estiver saudável (ver §10).
+**Instalar/remover agendamentos** (LaunchAgents do utilizador, sem sudo): `deploy/scripts/install-launchd.sh install --hourly-files` · `status` · `uninstall`. Só correm com a sessão do dono iniciada (como o Docker Desktop); se o Mac estava a dormir às 04:00, correm ao acordar. O Docker Desktop está configurado para arrancar no login; o LaunchAgent `local.wa-mcp-up` espera pelo Dock e chama `up.sh` se o serviço ainda não estiver saudável (ver §10).
 
-**Senha do restic:** `secrets/restic_password` (600, só no disco interno). **Sem ela os backups são irrecuperáveis** e ela *não* está no Dock. O Marcio deve copiá-la **uma vez** para o gestor de palavras-passe/papel (`cat ~/wa-mcp/secrets/restic_password` na máquina; nunca por chat/e-mail).
+**Senha do restic:** `secrets/restic_password` (600, só no disco interno). **Sem ela os backups são irrecuperáveis** e ela *não* está no Dock. O dono deve copiá-la **uma vez** para o gestor de palavras-passe/papel (`cat ~/wa-mcp/secrets/restic_password` na máquina; nunca por chat/e-mail).
 
 **Estado:** `deploy/scripts/restic.sh snapshots`, `restic.sh stats`; log em `~/Library/Logs/wa-mcp-backup.log`; no MCP: `get_connection_status.backup` (`last_db`, `last_files`, `last_check`, `last_restore_drill`, `last_ok_age_hours`).
 **À mão:** `deploy/scripts/backup.sh [full|files|check]`.
@@ -76,14 +76,14 @@ A Donna deve ler `get_connection_status` no arranque de cada sessão e de hora a
    * O `archive.db` existente é **movido** (não apagado) para `<volume>/replaced-<data>/`; a média/bruto só se repõem **se faltarem** (`--overwrite never`).
    * Verifica o restaurado (como no drill) antes de acabar. Nota: o restic pode repor as permissões da pasta `$DATA_DIR`; confirmar com `ls -ld $DATA_DIR`.
 3. **Subir:** `deploy/scripts/up.sh` → `docker compose exec wa-mcp /wa-mcp status`.
-4. **Máquina nova / volume novo:** o `session.db` **não** está no backup → emparelhar outra vez (§5); o `archive.db` continua válido e o history sync repetido é idempotente. Refazer `secrets/` (chave da Donna: `key create`; túnel: token novo no Cloudflare), instalar o restic password a partir do cofre, `install-launchd.sh install`.
-5. Se o Dock se perdeu: o `archive.db` vivo está no volume interno `wa_db`; a média só existe no Dock/backup — repor com `restore.sh` (o backup da média também está no Dock: se o disco se perder, a média viva e o backup dela perdem-se; decisão do Marcio, 05/12/2026 — sem segundo destino).
+4. **Máquina nova / volume novo:** o `session.db` **não** está no backup → emparelhar outra vez (§5); o `archive.db` continua válido e o history sync repetido é idempotente. Refazer `secrets/` (chave do agente: `key create`; túnel: token novo no Cloudflare), instalar o restic password a partir do cofre, `install-launchd.sh install`.
+5. Se o Dock se perdeu: o `archive.db` vivo está no volume interno `wa_db`; a média só existe no Dock/backup — repor com `restore.sh` (o backup da média também está no Dock: se o disco se perder, a média viva e o backup dela perdem-se; decisão do dono, 05/12/2026 — sem segundo destino).
 
 **Limite honesto:** repõe o **arquivo** (consultar/exportar). Não repõe conversas dentro da conta do WhatsApp.
 
 ## 4. Kill switch
 
-* Ativar (qualquer momento): CLI `killswitch on [read_only|halt]`; `touch $DATA_DIR/control/KILL`; ou a Donna por `engage_kill_switch` (**só ativa**; nunca desativa). Modos: `read_only` = nenhum envio, leitura e arquivo continuam; `halt` = também fecha o socket do WhatsApp e não reconecta.
+* Ativar (qualquer momento): CLI `killswitch on [read_only|halt]`; `touch $DATA_DIR/control/KILL`; ou o agente por `engage_kill_switch` (**só ativa**; nunca desativa). Modos: `read_only` = nenhum envio, leitura e arquivo continuam; `halt` = também fecha o socket do WhatsApp e não reconecta.
 * Ver: CLI `killswitch status`.
 * **Desativar (só local):** CLI `killswitch off` **e** `rm $DATA_DIR/control/KILL`. Antes, ler `audit` e os alertas para perceber a causa.
 * Automático (read_only): 3 falhas de envio seguidas; > 2× o limite horário em 10 min; ≥ 10 bloqueios de contacto novo/h. Automático (halt): `logged_out`, `temp_ban`.
@@ -92,27 +92,27 @@ A Donna deve ler `get_connection_status` no arranque de cada sessão e de hora a
 
 ```bash
 docker compose exec wa-mcp /wa-mcp pairing-window 15m          # abre a janela (máx. 1 h)
-# QR: $DATA_DIR/pair/qr.png ou http://127.0.0.1:8081/pair   (a Donna leva a imagem ao Marcio)
-docker compose exec wa-mcp /wa-mcp pair-code +351XXXXXXXXX     # alternativa: código de 8 caracteres em $DATA_DIR/pair/code.txt
+# QR: $DATA_DIR/pair/qr.png, ou no browser em http://127.0.0.1:8081/pair (pede a chave de administração: secrets/admin_api_key)   (o agente leva a imagem ao dono)
+docker compose exec wa-mcp /wa-mcp pair-code +<cc><número>     # alternativa: código de 8 caracteres em $DATA_DIR/pair/code.txt
 ```
 No telemóvel: WhatsApp → Dispositivos conectados → Conectar dispositivo. Depois do `logged_out` o kill switch está em `halt`: com a ligação **online**, `killswitch off` + `rm $DATA_DIR/control/KILL`. O `archive.db` **nunca** se apaga. Cada novo emparelhamento reenvia history sync: o arquivo deduplica.
 Se suspeitar de comprometimento: no telemóvel *Dispositivos conectados → terminar sessão* (gera `logged_out` → `halt`), `killswitch on halt`, revogar chaves (§8).
 
-## 6. Exclusão de chats (lista de exclusão da Donna)
+## 6. Exclusão de chats (lista de exclusão do agente)
 
 * `docker compose exec wa-mcp /wa-mcp chat deny <jid>` — o chat deixa de aparecer em **todas** as ferramentas (leitura, pesquisa, estatísticas, envio → `chat_denied`), efeito imediato; as mensagens continuam arquivadas (e no backup).
 * `chat allow <jid>` reverte; `chat denied` lista.
 * Para apagar de facto dados de um chat é preciso uma operação à parte (não existe ferramenta, de propósito): pedir ao DevForge; implica também apagar dos backups (restic `forget` dos snapshots que o contêm).
 
-## 6.1 Webhook da Donna (Etapa 2c)
+## 6.1 Webhook do agente (Etapa 2c)
 
-Ligado por `WA_MCP_WEBHOOK_URL` no `.env` (sem a variável, o worker não arranca). Segredo em `secrets/webhook_secret` (600) montado em `/run/secrets/webhook_secret`. Assinaturas: `X-Hub-Signature-256` (HMAC do corpo cru, padrão GitHub) e `X-WA-MCP-Timestamp` / `X-WA-MCP-Signature` / `X-WA-MCP-Delivery`. Não envia mensagens do próprio Marcio (`from_me`, qualquer dispositivo, incluindo MCP). Respeita o filtro de tipos e a lista de exclusão. Conteúdo livre só em `untrusted_content`; `muted` (bool ou `null`) e `archived` (bool) vão nos metadados. Evento de teste sintético (sem dados reais): `docker compose exec -T wa-mcp /wa-mcp webhook test`. Detalhe do payload: [SCOPE-ADDITIONS.md](SCOPE-ADDITIONS.md). Rotação do segredo: §8.
+Ligado por `WA_MCP_WEBHOOK_URL` no `.env` (sem a variável, o worker não arranca). Segredo em `secrets/webhook_secret` (600) montado em `/run/secrets/webhook_secret`. Assinaturas: `X-Hub-Signature-256` (HMAC do corpo cru, padrão GitHub) e `X-WA-MCP-Timestamp` / `X-WA-MCP-Signature` / `X-WA-MCP-Delivery`. Não envia mensagens do próprio o dono (`from_me`, qualquer dispositivo, incluindo MCP). Respeita o filtro de tipos e a lista de exclusão. Conteúdo livre só em `untrusted_content`; `muted` (bool ou `null`) e `archived` (bool) vão nos metadados. Evento de teste sintético (sem dados reais): `docker compose exec -T wa-mcp /wa-mcp webhook test`. Detalhe do payload: [SCOPE-ADDITIONS.md](SCOPE-ADDITIONS.md). Rotação do segredo: §8.
 
 ## 7. Disco cheio
 
 * **Dock (média, bruto, backups):** ≥ 90 % alerta; ≥ 95 % os downloads de média **param sozinhos** (os jobs ficam em fila; o texto continua a ser arquivado; retoma abaixo de 93 %). Limiar: `WA_MCP_MEDIA_PAUSE_PCT` (50–99, por defeito 95).
-  Libertar: apagar as cópias antigas listadas no relatório (decisão do Marcio); reduzir retenção (`backup.sh` → `RET`); mover as gravações do print-kombat. **Não** correr `docker prune` sem ver o que apaga.
-* **Volume `wa_db` (interno):** ≥ 90 % alerta, ≥ 97 % crítico: `docker system df`, imagens/caches de build antigos (`docker builder prune`) — a Donna faz as limpezas aprovadas.
+  Libertar: apagar as cópias antigas listadas no relatório (decisão do dono); reduzir retenção (`backup.sh` → `RET`); mover as gravações do print-kombat. **Não** correr `docker prune` sem ver o que apaga.
+* **Volume `wa_db` (interno):** ≥ 90 % alerta, ≥ 97 % crítico: `docker system df`, imagens/caches de build antigos (`docker builder prune`) — o agente faz as limpezas aprovadas.
 * O backup falha de forma segura sem espaço (alerta `backup_failed`); nunca escreve no disco interno por engano (usa `--mount`, que não cria pastas).
 
 ## 8. Rotação de chaves e segredos
@@ -121,11 +121,12 @@ Segredos: ficheiros 600 em `~/wa-mcp/secrets/`. **Nunca** em chat, e-mail, repos
 
 | Segredo | Quando rodar | Como | Efeito / reinício |
 |---|---|---|---|
-| **Chave da Donna** (`donna_api_key`) | 90 dias (expira; `warnings: api_key_expiring_soon` 14 dias antes) ou suspeita de fuga | `docker compose exec -T wa-mcp /wa-mcp key rotate <key_id> > secrets/donna_api_key.new && chmod 600 secrets/donna_api_key.new`; a Donna passa a usar o ficheiro novo; confirmar com `get_connection_status`; `mv` por cima do antigo. A antiga vale mais **7 dias** (sobreposição) ou revoga-se já: `key revoke <key_id> "motivo"` (efeito imediato, invalida também os URLs assinados dela) | sem reinício |
-| **Fuga da chave** | já | `key revoke <id>` + `killswitch on read_only` + `audit` + criar nova (`key create --name donna-prod`) | sem reinício |
-| **webhook_secret** | 12 meses ou fuga | `openssl rand -base64 48 \| tr -d '\n' > secrets/webhook_secret && chmod 600 …`; dar à Donna o caminho; ela atualiza o recetor; `docker compose up -d wa-mcp` | reinício (entregas pendentes ficam na fila e repetem) — agrupar com outro reinício |
+| **Chave do agente** (`client_api_key`) | 90 dias (expira; `warnings: api_key_expiring_soon` 14 dias antes) ou suspeita de fuga | `docker compose exec -T wa-mcp /wa-mcp key rotate <key_id> > secrets/client_api_key.new && chmod 600 secrets/client_api_key.new`; o agente passa a usar o ficheiro novo; confirmar com `get_connection_status`; `mv` por cima do antigo. A antiga vale mais **7 dias** (sobreposição) ou revoga-se já: `key revoke <key_id> "motivo"` (efeito imediato, invalida também os URLs assinados dela) | sem reinício |
+| **Fuga da chave** | já | `key revoke <id>` + `killswitch on read_only` + `audit` + criar nova (`key create --name agent-prod`) | sem reinício |
+| **admin_api_key** | 12 meses ou suspeita | `openssl rand -hex 32 \| tr -d '\n' > secrets/admin_api_key && chmod 600 secrets/admin_api_key`; `docker compose up -d wa-mcp` | reinício; o browser refaz o login em `/pair`; `alerts-notify.sh` lê o ficheiro novo sozinho |
+| **webhook_secret** | 12 meses ou fuga | `openssl rand -base64 48 \| tr -d '\n' > secrets/webhook_secret && chmod 600 …`; dar à o agente o caminho; ela atualiza o recetor; `docker compose up -d wa-mcp` | reinício (entregas pendentes ficam na fila e repetem) — agrupar com outro reinício |
 | **url_signing_key** | 12 meses ou fuga | mesmo processo, ficheiro `secrets/url_signing_key` | reinício; URLs assinados em circulação (≤ 15 min) deixam de valer |
-| **api_key_pepper** | só se vazar (invalida **todas** as chaves) | novo ficheiro, reinício, **recriar** todas as chaves (`key create`) e entregá-las | reinício + a Donna fica sem acesso até receber a nova |
+| **api_key_pepper** | só se vazar (invalida **todas** as chaves) | novo ficheiro, reinício, **recriar** todas as chaves (`key create`) e entregá-las | reinício + o agente fica sem acesso até receber a nova |
 | **cf_tunnel_token** | fuga | Cloudflare → Zero Trust → Tunnels → rodar token; escrever em `secrets/cf_tunnel_token`; `docker compose up -d cloudflared` | só reinicia o túnel (wa-mcp não) |
 | **restic_password** | fuga ou 24 meses | `openssl rand -base64 36 \| tr -d '\n' > secrets/restic_password.new && chmod 600 …`; `NEWPW=secrets/restic_password.new deploy/scripts/restic.sh key add --new-password-file /run/new_password`; `mv secrets/restic_password secrets/restic_password.old && mv secrets/restic_password.new secrets/restic_password`; confirmar `deploy/scripts/restic.sh snapshots`; `restic.sh key list` e `restic.sh key remove <id da chave antiga, a que não tem *>`; guardar a nova no cofre/papel e só então apagar `.old` | sem reinício |
 | **Sessão do WhatsApp** | suspeita | terminar sessão no telemóvel e reparear (§5) | `logged_out` → halt |
@@ -138,16 +139,16 @@ Segredos: ficheiros 600 em `~/wa-mcp/secrets/`. **Nunca** em chat, e-mail, repos
 3. Fazer um `backup.sh full` **antes** de reiniciar; `deploy/scripts/up.sh` (um reinício); `status`; `deploy/scripts/e2e-read.py`; se tudo bem, `e2e-send.py` (só self-chat).
 4. `client_outdated`: o kill switch fica `read_only` até haver versão nova e `killswitch off`.
 
-## 10. Arranque depois de um reinício (decisões do Marcio, 05/12/2026)
+## 10. Arranque depois de um reinício (decisões do dono, 05/12/2026)
 
 Aplicado. Não se mexeu em energia, FileVault, TCC, auto-login, nem em nada que exigisse sudo.
 
-1. **Docker Desktop no login.** `AutoStart: true` em `~/Library/Group Containers/group.com.docker/settings-store.json` (Settings → General → *Start Docker Desktop when you sign in*). O login item oficial do Docker só fica registado na próxima abertura da app; entretanto o LaunchAgent `pt.motta.wa-mcp-up` faz `open -a Docker` se o motor ainda não responder. Script: `deploy/scripts/enable-docker-autostart.sh`.
-2. **Montagem do Dock.** O Dock é um SSD USB externo (APFS, ~500 GB, *Fixed* / não amovível, sem FileVault próprio). Não há `/etc/fstab` nem flag `noauto`: o macOS monta volumes externos fixos automaticamente quando o disco está ligado. Nada foi forçado (isso exigiria sudo). Com FileVault no disco interno, os LaunchAgents e o Docker **só arrancam depois do login** — o Marcio tem de iniciar sessão; auto-login **não** foi ligado (enfraqueceria o FileVault).
-3. **Contentores e guarda do Dock.** Os três serviços já tinham `restart: unless-stopped`. Os binds usam `create_host_path: false` (se o Dock ainda não montou, o Docker não cria pastas no disco interno e o contentor não arranca). O LaunchAgent `pt.motta.wa-mcp-up` (login + a cada 2 min) espera pelo sentinela em `$DATA_DIR/control/.wa-mcp-volume` e só então chama `deploy/scripts/up.sh`. Não reinicia contentores que já estão saudáveis. Instalar: `deploy/scripts/install-launchd.sh install --hourly-files`.
+1. **Docker Desktop no login.** `AutoStart: true` em `~/Library/Group Containers/group.com.docker/settings-store.json` (Settings → General → *Start Docker Desktop when you sign in*). O login item oficial do Docker só fica registado na próxima abertura da app; entretanto o LaunchAgent `local.wa-mcp-up` faz `open -a Docker` se o motor ainda não responder. Script: `deploy/scripts/enable-docker-autostart.sh`.
+2. **Montagem do Dock.** O Dock é um SSD USB externo (APFS, ~500 GB, *Fixed* / não amovível, sem FileVault próprio). Não há `/etc/fstab` nem flag `noauto`: o macOS monta volumes externos fixos automaticamente quando o disco está ligado. Nada foi forçado (isso exigiria sudo). Com FileVault no disco interno, os LaunchAgents e o Docker **só arrancam depois do login** — o dono tem de iniciar sessão; auto-login **não** foi ligado (enfraqueceria o FileVault).
+3. **Contentores e guarda do Dock.** Os três serviços já tinham `restart: unless-stopped`. Os binds usam `create_host_path: false` (se o Dock ainda não montou, o Docker não cria pastas no disco interno e o contentor não arranca). O LaunchAgent `local.wa-mcp-up` (login + a cada 2 min) espera pelo sentinela em `$DATA_DIR/control/.wa-mcp-volume` e só então chama `deploy/scripts/up.sh`. Não reinicia contentores que já estão saudáveis. Instalar: `deploy/scripts/install-launchd.sh install --hourly-files`.
 4. **Backups só no Dock.** Sem segundo destino. Risco aceite: uma falha do Dock perde a média viva e o backup dela; o banco vivo fica no disco interno (`wa_db`).
-5. **Senha do restic.** O Marcio guarda-a ele (cofre/papel). O ficheiro `secrets/restic_password` não foi alterado.
-6. **Alertas.** Notificações macOS (já existentes, `alerts-notify.sh`) + a Donna (watchdog a cargo dela). **Não** foi montado healthchecks.io nem qualquer canal externo.
+5. **Senha do restic.** O dono guarda-a ele (cofre/papel). O ficheiro `secrets/restic_password` não foi alterado.
+6. **Alertas.** Notificações macOS (já existentes, `alerts-notify.sh`) + o agente (watchdog a cargo dela). **Não** foi montado healthchecks.io nem qualquer canal externo.
 7. **Cópias antigas.** Apagadas em 05/12/2026, 16:36 BRT (America/Sao_Paulo), depois de confirmar que a produção não as usava (dados vivos em `/Volumes/Dock/wa-mcp-data` + volume `wa-mcp_wa_db`). Mantidos `~/wa.bundle` e a imagem `wa-mcp-whisper:dev`. Lista e tamanhos: docs/STAGE-REPORT-5.md e decisão 58.
 
 Não se reiniciou o Mac para testar o arranque. Não se parou o Docker nem se desmontou o Dock (produziria interrupção). O caminho "já saudável" do `ensure-up.sh` foi verificado em produção (não-op).

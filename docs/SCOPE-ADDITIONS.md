@@ -1,4 +1,4 @@
-# Acréscimos de âmbito aprovados pelo Marcio (05/12/2026)
+# Acréscimos de âmbito aprovados pelo dono (05/12/2026)
 
 O esquema entrou já na migração `0002_scope_additions.sql` (Etapa 0); a configuração está em
 `config.example.toml`/`.env.example`; a implementação entra nas etapas indicadas.
@@ -7,7 +7,7 @@ O esquema entrou já na migração `0002_scope_additions.sql` (Etapa 0); a confi
 
 * **Gatilho:** cada mensagem **nova recebida** (texto, áudio, média; DM ou grupo) que passe o filtro de tipos.
   Não sai: chats na lista de exclusão (`chats.mcp_denied=1`), status/stories (nem são arquivados), newsletters,
-  mensagens antigas do history sync, e mensagens enviadas pelo próprio Marcio de qualquer dispositivo (incluindo
+  mensagens antigas do history sync, e mensagens enviadas pelo próprio o dono de qualquer dispositivo (incluindo
   envios via MCP). `include_from_me` permanece `false` em produção.
 * **Fila persistente:** `webhook_outbox`, escrita na **mesma transação** que insere a mensagem (transactional
   outbox) → nada se perde em `kill -9`; `UNIQUE(event_type, chat_jid, wa_message_id)` → idempotente.
@@ -16,7 +16,7 @@ O esquema entrou já na migração `0002_scope_additions.sql` (Etapa 0); a confi
   `get_connection_status` (pendentes/falhados).
 * **Assinatura** (todas em cada POST, `Content-Type: application/json`):
   `X-WA-MCP-Timestamp: <unix>`; `X-WA-MCP-Signature: sha256=<hex HMAC-SHA256(segredo, "<timestamp>.<corpo>")>`;
-  `X-Hub-Signature-256: sha256=<hex HMAC-SHA256(segredo, corpo cru)>` (padrão GitHub, sem timestamp, o que o recetor da Donna verifica);
+  `X-Hub-Signature-256: sha256=<hex HMAC-SHA256(segredo, corpo cru)>` (padrão GitHub, sem timestamp, o que o recetor do agente verifica);
   `X-WA-MCP-Delivery: <delivery_id>` (estável entre tentativas). Segredo em ficheiro 600
   (`secrets/webhook_secret` → `/run/secrets/webhook_secret`), nunca no repo nem em relatórios.
 * **Config por env:** `WA_MCP_WEBHOOK_URL`, `WA_MCP_WEBHOOK_SECRET_FILE`, `WA_MCP_WEBHOOK_TYPES` (csv).
@@ -30,7 +30,7 @@ O esquema entrou já na migração `0002_scope_additions.sql` (Etapa 0); a confi
   "message": {
     "message_id": "3EB0…", "ref": "m_48213",
     "chat_jid": "120363…@g.us", "is_group": true,
-    "sender_jid": "351912345678@s.whatsapp.net", "sender_phone": "+351912345678",
+    "sender_jid": "1555912345678@s.whatsapp.net", "sender_phone": "+1555912345678",
     "type": "ptt", "ts": {"ts_ms": 1764945000000, "iso": "2026-12-05T14:30:00Z"},
     "flags": {"from_me": false, "edited": false, "revoked": false, "view_once": false, "ephemeral": false, "forwarded": false, "deleted_for_me": false},
     "media": {"kind": "ptt", "mime": "audio/ogg; codecs=opus", "duration_s": 12, "state": "ready"},
@@ -60,9 +60,9 @@ O esquema entrou já na migração `0002_scope_additions.sql` (Etapa 0); a confi
 
 ## 3) `send_text` em grupos e self-chat; isenção de limites — Etapa 4a
 
-* `send_text` aceita JID de DM, de **grupo** e o **self-chat** (o próprio número do Marcio).
+* `send_text` aceita JID de DM, de **grupo** e o **self-chat** (o próprio número do dono).
 * **Isentos dos limites anti-massa:** só o self-chat (`send.exempt_self_chat=true`) e a allowlist explícita
-  `WA_MCP_SEND_EXEMPT_CHATS` (JIDs, csv) — o primeiro uso é o grupo "Resumo de áudio" (só com o Marcio;
+  `WA_MCP_SEND_EXEMPT_CHATS` (JIDs, csv) — o primeiro uso é o grupo de resumos (só com o dono) (só com o dono;
   o JID é adicionado à allowlist depois de criado/identificado).
 * Todos os outros envios mantêm limites (40/h, 250/dia, 6/min por chat) e auditoria. **Os isentos também ficam
   em `send_audit`**, com `limit_exempt = 'self_chat' | 'allowlist'`. O kill switch aplica-se a todos, isentos

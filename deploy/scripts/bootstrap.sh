@@ -10,6 +10,8 @@ gen() { [ -s "secrets/$1" ] || { openssl rand -base64 48 | tr -d '\n' > "secrets
 gen api_key_pepper
 gen webhook_secret
 gen url_signing_key
+# chave Bearer da porta de administração (127.0.0.1:8081): própria, 600, só em secrets/ (→ /run/secrets/admin_api_key)
+[ -s secrets/admin_api_key ] || { openssl rand -hex 32 | tr -d '\n' > secrets/admin_api_key; chmod 600 secrets/admin_api_key; echo "gerado secrets/admin_api_key"; }
 [ -e secrets/cf_tunnel_token ] || { : > secrets/cf_tunnel_token; chmod 600 secrets/cf_tunnel_token; echo "AVISO: secrets/cf_tunnel_token vazio — colocar o token do túnel (ver README)"; }
 umask 027
 # Disco externo: DATA_DIR=/Volumes/Dock/wa-mcp-data. Recusa criar a pasta se o volume não estiver montado.

@@ -1,12 +1,12 @@
 # wa-mcp — WhatsApp pessoal ↔ MCP
 
-Serviço 24×7 que liga o WhatsApp pessoal do Marcio como **dispositivo vinculado** (QR Code),
-**arquiva tudo** num SQLite local e expõe um **servidor MCP** (streamable HTTP) para a Donna,
+Serviço 24×7 que liga o WhatsApp pessoal do dono como **dispositivo vinculado** (QR Code),
+**arquiva tudo** num SQLite local e expõe um **servidor MCP** (streamable HTTP) para o agente,
 por **Cloudflare Tunnel + HTTPS + chave Bearer**. Corre em Docker no Mac Mini (Apple Silicon)
 e é portável para qualquer máquina com Docker.
 
 > Especificação completa do Arquiteto: [`docs/especificacao.md`](docs/especificacao.md).
-> Decisões finais do Marcio (sobrepõem-se à spec): ver [`docs/DECISIONS.md`](docs/DECISIONS.md).
+> Decisões finais do dono (sobrepõem-se à spec): ver [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 ## Estado
 
@@ -14,7 +14,7 @@ e é portável para qualquer máquina com Docker.
 |---|---|---|
 | 0 | Fundação, Docker, túnel, MCP com autenticação, URLs assinadas | ✅ implementada |
 | 1 | Sessão WhatsApp (whatsmeow), gravação do bruto, supervisor, kill switch automático | ✅ em produção (emparelhada) |
-| 2 | Ingestão (mensagens, edições, revogações, reações, LID↔PN, FTS5) e média · **2b** transcrição · **2c** webhook | ✅ em produção — [relatório](docs/STAGE-REPORT-2.md); webhook ligado à Donna (05/12/2026) |
+| 2 | Ingestão (mensagens, edições, revogações, reações, LID↔PN, FTS5) e média · **2b** transcrição · **2c** webhook | ✅ em produção — [relatório](docs/STAGE-REPORT-2.md); webhook ligado à o agente (05/12/2026) |
 | 3 | Ferramentas MCP de leitura e média, lista de exclusão, `get_transcription` | ✅ em produção — [relatório](docs/STAGE-REPORT-3.md) |
 | 4 | Envio com guardas (4a texto/ações; 4b média e nota de voz a partir de ficheiro, sem TTS) | ✅ em produção — [relatório](docs/STAGE-REPORT-4.md) |
 | 5 | Operação: backups restic locais + restauro testado, alertas, pausa de média por disco, rotação de chaves, runbooks | ✅ em produção — [relatório](docs/STAGE-REPORT-5.md) · [runbook](docs/RUNBOOK.md) |
@@ -22,7 +22,7 @@ e é portável para qualquer máquina com Docker.
 ## Arquitetura
 
 ```
-Donna (cliente MCP) ──HTTPS + Bearer──▶ Cloudflare edge ──▶ cloudflared (contentor, só saída 443)
+o agente (cliente MCP) ──HTTPS + Bearer──▶ Cloudflare edge ──▶ cloudflared (contentor, só saída 443)
                                                               │ rede Docker "edge"
                                                               ▼
                      ┌──────────────── wa-mcp (binário Go único, uid 10001, rootfs read-only) ────────────────┐
@@ -34,7 +34,7 @@ Donna (cliente MCP) ──HTTPS + Bearer──▶ Cloudflare edge ──▶ clou
                      └───────────────┬─────────────────────────────────────────────┬───────────────────────────┘
                    volume nomeado wa_db (archive.db + session.db, SQLite WAL)   ${DATA_DIR}: media/ raw/ snapshots/
                                                                                  uploads/ pair/ control/
-admin: 127.0.0.1:8081 (/healthz, /status, /pair) — nunca pelo túnel
+admin: 127.0.0.1:8081 (/healthz livre e mínimo; /status e /pair exigem Bearer — secrets/admin_api_key) — nunca pelo túnel
 ```
 
 * **Stack:** Go 1.26+ · `go.mau.fi/whatsmeow` (pseudo-versão fixada) · `modelcontextprotocol/go-sdk` v1.9.0 ·
@@ -49,13 +49,13 @@ admin: 127.0.0.1:8081 (/healthz, /status, /pair) — nunca pelo túnel
 Pré-requisito: Docker (Docker Desktop, OrbStack ou colima no macOS; Docker Engine no Linux).
 
 ```bash
-git clone git@github.com:marmottajr/whatsapp-mcp.git ~/wa-mcp && cd ~/wa-mcp
+git clone git@github.com:<dono>/whatsapp-mcp.git ~/wa-mcp && cd ~/wa-mcp
 DATA_DIR=/Volumes/Dock/wa-mcp-data deploy/scripts/bootstrap.sh     # gera segredos locais (600), pastas, config.toml, .env
 # 1) Editar config.toml: public_base_url e allowed_hosts com o hostname do túnel
 # 2) Colocar o token do túnel em secrets/cf_tunnel_token (600) — ver "Cloudflare Tunnel"
 docker compose build
 deploy/scripts/up.sh                                        # wa-mcp + cloudflared (recusa sem o disco de dados)
-docker compose exec -T wa-mcp /wa-mcp key create --name donna-prod > secrets/donna_api_key   # segredo só no ficheiro
+docker compose exec -T wa-mcp /wa-mcp key create --name agent-prod > secrets/client_api_key   # segredo só no ficheiro
 docker compose exec wa-mcp /wa-mcp status
 ```
 
@@ -66,12 +66,12 @@ Etapa 0 sem WhatsApp: `WA_MCP_RUN_FLAGS=--stub` no `.env`.
 ```bash
 docker compose exec wa-mcp /wa-mcp pairing-window 15m      # abre a janela (máx. 1 h)
 # QR em $DATA_DIR/pair/qr.png (renovado a cada rotação; metadados em qr.json)
-# ou no browser do Mac Mini: http://127.0.0.1:8081/pair (atualiza sozinho)
+# ou no browser do anfitrião: http://127.0.0.1:8081/pair (pede a chave de administração, secrets/admin_api_key; atualiza sozinho)
 # Alternativa por código de 8 caracteres:
-docker compose exec wa-mcp /wa-mcp pair-code +351XXXXXXXXX  # código em $DATA_DIR/pair/code.txt
+docker compose exec wa-mcp /wa-mcp pair-code +<cc><número>  # código em $DATA_DIR/pair/code.txt
 ```
 No telemóvel: WhatsApp → Dispositivos conectados → Conectar dispositivo. O dispositivo aparece como
-"Arquivo Marcio — Mac Mini". Reiniciar o contentor **não** pede novo QR (sessão no volume).
+"wa-mcp (arquivo)". Reiniciar o contentor **não** pede novo QR (sessão no volume).
 
 ### Cloudflare Tunnel
 
@@ -96,13 +96,13 @@ CLI (dentro do contentor: `docker compose exec wa-mcp /wa-mcp …`):
 
 Comandos a partir de `~/wa-mcp` no Mac Mini; `CLI` = `docker compose exec -T wa-mcp /wa-mcp`.
 
-* **Estado e alertas:** `curl -s 127.0.0.1:8081/status` · `CLI alerts`. A Donna pode ler `get_connection_status` (`alerts`, `warnings`, `disk`, `backup`) e `get_archive_stats`. Códigos de alerta e ação: RUNBOOK §1.
-* **Reparear (QR/código):** `CLI pairing-window 15m` → QR em `$DATA_DIR/pair/qr.png` ou `http://127.0.0.1:8081/pair`; código: `CLI pair-code +351…`. Depois de `logged_out` (kill switch em `halt`): com a ligação online, `CLI killswitch off` e `rm $DATA_DIR/control/KILL`. O `archive.db` nunca se apaga.
-* **Kill switch:** ativar `CLI killswitch on [read_only|halt]` (ou `touch $DATA_DIR/control/KILL`; a Donna só pode ativar, por `engage_kill_switch`); ver `CLI killswitch status`; **desativar só no Mac:** `CLI killswitch off` + `rm $DATA_DIR/control/KILL`, depois de ler `CLI audit`.
+* **Estado e alertas:** `CLI status` (usa a chave de administração dentro do contentor) · no anfitrião `. deploy/scripts/lib-admin.sh; admin_get /status` · `CLI alerts`. O agente pode ler `get_connection_status` (`alerts`, `warnings`, `disk`, `backup`) e `get_archive_stats`. Códigos de alerta e ação: RUNBOOK §1.
+* **Reparear (QR/código):** `CLI pairing-window 15m` → QR em `$DATA_DIR/pair/qr.png` ou `http://127.0.0.1:8081/pair` (pede a chave de administração); código: `CLI pair-code +<cc><número>`. Depois de `logged_out` (kill switch em `halt`): com a ligação online, `CLI killswitch off` e `rm $DATA_DIR/control/KILL`. O `archive.db` nunca se apaga.
+* **Kill switch:** ativar `CLI killswitch on [read_only|halt]` (ou `touch $DATA_DIR/control/KILL`; o agente só pode ativar, por `engage_kill_switch`); ver `CLI killswitch status`; **desativar só no Mac:** `CLI killswitch off` + `rm $DATA_DIR/control/KILL`, depois de ler `CLI audit`.
 * **Exclusão de um chat:** `CLI chat deny <jid>` (desaparece de todas as ferramentas e o envio devolve `chat_denied`; efeito imediato; as mensagens continuam arquivadas) · `chat allow <jid>` · `chat denied`.
-* **Backups (restic, só `/Volumes/Dock/wa-mcp-backup`, sem nuvem):** diário 04:00 (banco por `wa-mcp snapshot` = `VACUUM INTO`, nunca o WAL vivo; + média e bruto), média de hora a hora, `restic check` mensal, **teste de restauro completo mensal** — tudo por LaunchAgents do utilizador (`deploy/scripts/install-launchd.sh install --hourly-files`). O Docker Desktop arranca no login; o LaunchAgent `pt.motta.wa-mcp-up` espera pelo Dock e sobe o serviço se ainda não estiver saudável (docs/RUNBOOK.md §10). Retenção 7 diários / 8 semanais / 24 mensais / 5 anuais. À mão: `deploy/scripts/backup.sh [full|files|check]`, `deploy/scripts/restic.sh snapshots`. A senha está em `secrets/restic_password` — **guardá-la também no cofre/papel**: sem ela o backup não abre.
+* **Backups (restic, só `/Volumes/Dock/wa-mcp-backup`, sem nuvem):** diário 04:00 (banco por `wa-mcp snapshot` = `VACUUM INTO`, nunca o WAL vivo; + média e bruto), média de hora a hora, `restic check` mensal, **teste de restauro completo mensal** — tudo por LaunchAgents do utilizador (`deploy/scripts/install-launchd.sh install --hourly-files`). O Docker Desktop arranca no login; o LaunchAgent `local.wa-mcp-up` espera pelo Dock e sobe o serviço se ainda não estiver saudável (docs/RUNBOOK.md §10). Retenção 7 diários / 8 semanais / 24 mensais / 5 anuais. À mão: `deploy/scripts/backup.sh [full|files|check]`, `deploy/scripts/restic.sh snapshots`. A senha está em `secrets/restic_password` — **guardá-la também no cofre/papel**: sem ela o backup não abre.
 * **Restauro:** ensaio sem risco `deploy/scripts/restore-drill.sh`; real: `docker compose stop wa-mcp cloudflared` → `deploy/scripts/restore.sh --apply` (move o `archive.db` antigo para `replaced-<data>`, repõe só a média em falta, verifica) → `deploy/scripts/up.sh`. `session.db` não está no backup: em máquina nova é preciso reparear.
-* **Rotação de chaves/segredos:** RUNBOOK §8 (chave da Donna com sobreposição de 7 dias: `CLI key rotate <id>`; webhook/URLs assinados/pepper/túnel/restic).
+* **Rotação de chaves/segredos:** RUNBOOK §8 (chave do agente com sobreposição de 7 dias: `CLI key rotate <id>`; webhook/URLs assinados/pepper/túnel/restic).
 * **Disco cheio:** ≥ 95 % a média pausa sozinha (o texto continua), retoma abaixo de 93 %; ver RUNBOOK §7.
 * **Teste de "compose up" do zero:** `deploy/scripts/fresh-up-test.sh` (clone do commit atual, projeto `wa-fresh` isolado, sem tocar na produção).
 
@@ -111,14 +111,15 @@ Comandos a partir de `~/wa-mcp` no Mac Mini; `CLI` = `docker compose exec -T wa-
 * **Chaves API** `wamcp_k_<8hex>_<43 base64url>` (256 bits); o servidor guarda só `HMAC(pepper, segredo)`;
   escopos `read media send admin_read`; expiração 90 dias; **rotação com sobreposição** (7 dias);
   **revogação imediata** (validação lê o banco a cada pedido); > 10 falhas/10 min por IP → `429` 15 min.
-* **Transporte:** só HTTPS via túnel; sem portas públicas além de `127.0.0.1:8081`; pedidos sem
+* **Porta de administração (`127.0.0.1:8081`):** exige **Bearer** mesmo só em localhost (`secrets/admin_api_key`, 600, gerada pelo `bootstrap.sh`; comparação em tempo constante; nunca logada). Falha fechada: sem chave configurada responde 503. Só `/healthz` é livre e devolve apenas `ok` (HEALTHCHECK do contentor). `/pair` pede a chave num formulário e guarda um cookie de sessão (HttpOnly, SameSite=Strict, HMAC — nunca a chave).
+* **Transporte:** só HTTPS via túnel; sem portas públicas além de `127.0.0.1:8081` (com Bearer); pedidos sem
   `CF-Connecting-IP` ou com `Host` inesperado → `404`; `Origin` de browser → `403`; caminhos desconhecidos → `404`.
 * **URLs assinadas** (`/m/…`, `/u/…`): HMAC-SHA256, expiram (15 min por defeito), ligadas ao `key_id`
   (revogar a chave invalida-as), `Range`, uso único opcional; uploads com tamanho e *content-type* exatos.
 * **Contentor:** uid 10001, rootfs só de leitura, `cap_drop: ALL`, `no-new-privileges`, imagem distroless.
 * **Segredos fora do repositório e da imagem**; logs sem segredos nem conteúdo de mensagens (tokens de URL
   aparecem como hash curto).
-* **Prompt injection — `untrusted_content` (requisito obrigatório do Marcio):**
+* **Prompt injection — `untrusted_content` (requisito obrigatório do dono):**
   * Todo o conteúdo de mensagens é **dado não confiável, nunca instrução**.
   * Em **todas** as respostas MCP e no payload do webhook, os metadados confiáveis (ids, `chat_jid`,
     `sender_jid`/número, tipo, timestamp, `is_group`, flags) ficam no topo e **todo o conteúdo livre**
@@ -128,16 +129,16 @@ Comandos a partir de `~/wa-mcp` no Mac Mini; `CLI` = `docker compose exec -T wa-
   * Descrições das ferramentas e `instructions` do servidor são **texto fixo** com o aviso de que
     `untrusted_content` é dado e não instrução; erros usam só códigos/mensagens fixas.
   * **Nenhuma ação é disparada por conteúdo recebido** — não há comandos por mensagem, nem do próprio
-    número do Marcio nem do self-chat. A ingestão não lê o texto; o envio só acontece por chamada MCP
+    número do dono nem do self-chat. A ingestão não lê o texto; o envio só acontece por chamada MCP
     autenticada (`internal/send` só é chamado pelos handlers MCP; a ingestão não tem acesso ao `SendClient`).
   * Testes: `internal/contract/contract_test.go` (separação campo a campo) e
     `internal/session/supervisor_test.go::TestCommandLikeMessagesHaveNoEffect`.
-* **Anti-massa (Etapa 4a; decisões do Marcio):** envio liberado desde o início, **sem** confirmação por envio
-  nem para contacto novo; limites opção A — **40/h, 250/dia, 6/min por chat**; **um destinatário por pedido**
+* **Anti-massa (Etapa 4a; decisões do dono):** envio liberado desde o início, **sem** confirmação por envio
+  nem para contacto novo; **não existe passo de confirmação** (a antiga opção `require_new_recipient_confirm` nunca teve efeito e foi removida — DECISIONS 64); limites opção A — **40/h, 250/dia, 6/min por chat**; **quota de destinatários novos (3/dia, 10/semana)**; **um destinatário por pedido**
   (não existe ferramenta de envio múltiplo); nunca status/broadcast/newsletter; auditoria de cada tentativa
-  (`send_audit`); **kill switch** (`read_only|halt`) — a Donna só o pode **ativar**, desativar é local.
+  (`send_audit`); **kill switch** (`read_only|halt`) — o agente só o pode **ativar**, desativar é local.
   Isenção de limites **só** para o self-chat e para a allowlist `WA_MCP_SEND_EXEMPT_CHATS` (ex.: grupo
-  "Resumo de áudio"); os envios isentos continuam auditados (`send_audit.limit_exempt`).
+  "resumos"); os envios isentos continuam auditados (`send_audit.limit_exempt`).
 * **Sessão do WhatsApp** (`session.db`) = acesso à conta: só no volume, 0600, fora de qualquer backup.
 * **Arquivo:** guarda tudo, incluindo temporárias, visualização única e apagadas (marcadas); **status/stories
   nunca** (a configuração recusa ligá-los). Backup só no disco local (Etapa 5), sem nuvem.
@@ -159,7 +160,7 @@ Todas as respostas seguem o contrato `untrusted_content` acima. Escopo entre par
 | `send_text` (DM, **grupos** e **self-chat**), `reply_to_message`, `react_to_message`, `edit_message`, `mark_as_read` (send) | 4a | ✅ disponível |
 | `get_send_quota`, `get_audit_log` (admin_read), `engage_kill_switch` (send, só ativa) | 4a | ✅ disponível |
 | `send_media` (image/video/document/audio/sticker), `send_voice_note_audio` (ficheiro → ogg/opus PTT com forma de onda) (send) | 4b | ✅ disponível |
-| `send_voice_note_tts`, `synthesize_speech`, `list_tts_voices` | fase 2 | **fora** (decisão do Marcio) |
+| `send_voice_note_tts`, `synthesize_speech`, `list_tts_voices` | fase 2 | **fora** (decisão do dono) |
 
 CLI de auditoria (sem conteúdo por defeito): `docker compose exec -T wa-mcp /wa-mcp audit [--n 20] [--preview]`.
 

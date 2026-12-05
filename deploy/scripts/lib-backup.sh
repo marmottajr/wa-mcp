@@ -8,7 +8,13 @@ export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PAT
 set -a; . "${WA_MCP_ENV_FILE:-./.env}"; set +a
 : "${DATA_DIR:?DATA_DIR em falta no .env}"
 : "${BACKUP_DIR:?BACKUP_DIR em falta no .env}"
-case "$BACKUP_DIR" in /Volumes/Dock/wa-mcp-backup) ;; *) echo "ERRO: BACKUP_DIR tem de ser /Volumes/Dock/wa-mcp-backup (decisão do Marcio: só esse disco, sem nuvem)" >&2; exit 78 ;; esac
+# Guarda: o repositório de backup é LOCAL (sem nuvem), num disco externo (/Volumes/...) montado. Outro caminho
+# (ex.: Linux) só com WA_MCP_BACKUP_ALLOW_ANY_PATH=1; nunca um destino remoto (rclone:, s3:, sftp: ...).
+case "$BACKUP_DIR" in
+  /Volumes/*/*) ;;
+  /*) [ "${WA_MCP_BACKUP_ALLOW_ANY_PATH:-}" = 1 ] || { echo "ERRO: BACKUP_DIR ($BACKUP_DIR) tem de estar num disco externo montado em /Volumes/<disco>/... (ou WA_MCP_BACKUP_ALLOW_ANY_PATH=1 para outro caminho local)" >&2; exit 78; } ;;
+  *) echo "ERRO: BACKUP_DIR tem de ser um caminho local absoluto (sem destinos remotos/nuvem)" >&2; exit 78 ;;
+esac
 RESTIC_IMAGE="${RESTIC_IMAGE:-restic/restic:0.20.0}"
 APP_IMAGE="wa-mcp:${TAG:-dev}"
 REPO_SUB="${REPO_SUB:-restic-repo}"   # $BACKUP_DIR/restic-repo (REPO_SUB só se altera em ensaios)

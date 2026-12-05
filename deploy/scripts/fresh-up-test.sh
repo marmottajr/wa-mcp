@@ -28,7 +28,11 @@ for i in $(seq 1 40); do
 done
 [ "$s" = healthy ] || { echo "FALHOU: não ficou healthy ($s)"; docker compose -p $P logs --tail 20 wa-mcp | sed 's/"time":"[^"]*",//' ; exit 1; }
 echo "healthy ✔"
-echo "/status: $(curl -s localhost:18081/status | python3 -c 'import json,sys;d=json.load(sys.stdin);print({k:d[k] for k in ("state",) if k in d}, "alerts=",len(d.get("alerts",[])))')"
+ADM="$T/repo/secrets/admin_api_key"
+[ "$(curl -s -o /dev/null -w '%{http_code}' localhost:18081/status)" = 401 ] || { echo "FALHOU: /status sem chave devia ser 401"; exit 1; }
+curl -sf localhost:18081/healthz >/dev/null || { echo "FALHOU: /healthz"; exit 1; }
+echo "admin: 401 sem chave ✔, /healthz livre ✔"
+echo "/status: $(printf 'header = "Authorization: Bearer %s"\n' "$(cat "$ADM")" | curl -sf -K - localhost:18081/status | python3 -c 'import json,sys;d=json.load(sys.stdin);print({k:d[k] for k in ("state",) if k in d}, "alerts=",len(d.get("alerts",[])))')"
 TOK="$(docker compose -p $P exec -T wa-mcp /wa-mcp key create --name fresh --expiry-days 1 2>/dev/null)"
 python3 - "$TOK" <<'PY'
 import json, sys, urllib.request

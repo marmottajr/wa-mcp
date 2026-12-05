@@ -1,19 +1,19 @@
 # Decisões e relatório dos spikes
 
-## Decisões finais do Marcio (05/12/2026, sobrepõem-se à especificação)
+## Decisões finais do dono (05/12/2026, sobrepõem-se à especificação)
 
-| Tema | Spec | Decisão do Marcio | Onde fica no código |
+| Tema | Spec | Decisão do dono | Onde fica no código |
 |---|---|---|---|
 | Plataforma | Docker no Mac Mini | Igual; portável (compose + volumes) | `compose.yaml`, `Dockerfile` |
-| Exposição | Tunnel + Bearer; Access opcional | Igual; subdomínio aleatório; Access opcional (não ativado) | túnel `wa-mcp`, hostname `wa-ri80wkgs6b.marmottajr.com.br` |
+| Exposição | Tunnel + Bearer; Access opcional | Igual; subdomínio aleatório; Access opcional (não ativado) | túnel `wa-mcp`, hostname `wa-<aleatório>.example.com` |
 | Período só-leitura | ≥ 7 dias | **Sem** período só-leitura | Etapa 4a quando pronta |
-| Confirmação | `confirm_new_recipient` | **Sem** confirmação por envio, nem para contacto novo | `send.require_new_recipient_confirm=false` |
+| Confirmação | `confirm_new_recipient` | **Sem** confirmação por envio, nem para contacto novo | não existe passo de confirmação (opção `require_new_recipient_confirm` removida — decisão 64) |
 | Limites | opção A | **40/h, 250/dia, 6/min por chat**; 1 destinatário/pedido; auditoria; kill switch | `[send]` |
 | TTS / nota de voz | Piper | **Fase 2** — nada de Piper/TTS agora; `send_voice_note_audio` também adiado (ver abaixo) | serviço `piper` removido do compose |
 | Grupos | — | Incluídos; history sync + tudo daqui para a frente | — |
 | Retenção | Pergunta 4 | Guardar tudo (temporárias, view-once, apagadas) marcado; **status/stories nunca** | `[archive]`, `raw.Excluded` |
 | Backup | SSD + R2 | **Só disco do Mac Mini**, sem nuvem | Etapa 5 |
-| Acesso da Donna | Pergunta 7 | Total, com lista de exclusão pronta (`chats.mcp_denied`) | Etapa 3 |
+| Acesso do agente | Pergunta 7 | Total, com lista de exclusão pronta (`chats.mcp_denied`) | Etapa 3 |
 | macOS | — | FileVault ligado; não mexer em energia/segurança | nada é alterado no host |
 
 ## Decisões técnicas (DevForge)
@@ -25,7 +25,7 @@
    e imagem distroless sem libc. Reavaliar desempenho na Etapa 2 (critério p95 < 150 ms em 500 k mensagens).
 2. **SDK MCP: go-sdk v1.9.0**, `Stateless: true`, `JSONResponse: true` (respostas `application/json`, mais
    simples atrás do túnel). Contract test com o cliente go-sdk real sobre `httptest`
-   (`internal/httpd/httpd_test.go`). Spike (a) com o cliente real da Donna: é o teste E2E pelo URL do túnel.
+   (`internal/httpd/httpd_test.go`). Spike (a) com o cliente real do agente: é o teste E2E pelo URL do túnel.
 3. **Autenticação** com o middleware `auth.RequireBearerToken` do go-sdk + verificador próprio (HMAC+pepper) +
    bloqueio de força bruta por IP; `key_id` e escopos chegam às ferramentas por `TokenInfo`.
 4. **Migrações:** runner próprio embutido (`schema_migrations`), só para a frente, em vez de `goose`
@@ -39,7 +39,7 @@
    a janela estiver aberta. Alternativa por código de telefone (`pair-code`). `get_pairing_qr` via MCP
    continua desligado (`allow_remote_pairing=false`).
 7. **Perfil do dispositivo:** `PlatformType=DESKTOP`, `RequireFullSync=true`, limites de history sync no máximo
-   (3650 dias / 10 GB); nome "Arquivo Marcio — Mac Mini". O relatório de quanto histórico chegou é feito
+   (3650 dias / 10 GB); nome "wa-mcp (arquivo)". O relatório de quanto histórico chegou é feito
    depois do emparelhamento (critério 5 da Etapa 1).
 8. **Etapa 1 sem envio, estruturalmente:** a interface `WAAdapter` não tem métodos de envio de mensagens.
    Única exceção técnica: o pedido de recuperação de app-state (`BuildAppStateRecoveryRequest`) é uma
@@ -58,17 +58,15 @@
 
 | Spike | Resultado |
 |---|---|
-| (a) go-sdk v1.9.0 com o cliente MCP real da Donna | Contract test go-sdk ↔ go-sdk ✅; E2E pelo túnel com `curl` ✅ (initialize negociou `2025-06-18`; tools/list; tools/call). Falta só a Donna ligar o cliente dela com a chave. |
+| (a) go-sdk v1.9.0 com o cliente MCP real do agente | Contract test go-sdk ↔ go-sdk ✅; E2E pelo túnel com `curl` ✅ (initialize negociou `2025-06-18`; tools/list; tools/call). Falta só o agente ligar o cliente dela com a chave. |
 | (b) `mattn` vs `modernc` com FTS5 + `sqlstore.NewWithDB` | `modernc` ✅ (ver acima). `mattn` não testado: só seria preciso se `modernc` falhar no desempenho. |
-| (c) Piper → ffmpeg → ogg/opus | **Não feito** — TTS adiado para a fase 2 por decisão do Marcio. |
+| (c) Piper → ffmpeg → ogg/opus | **Não feito** — TTS adiado para a fase 2 por decisão do dono. |
 | (d) SQLite WAL em volume nomeado vs *bind mount* | Regra mantida (volume nomeado); teste de carga comparativo fica para a Etapa 2 (com dados reais). |
 
-12. **Worker catch-all na zona `marmottajr.com.br`:** a zona tem a rota `*/*` → Worker `mz-router`, que
-    respondia "Host não configurado" ao hostname do túnel. Foi criada uma rota **sem script** só para
-    `wa-ri80wkgs6b.marmottajr.com.br/*` (o mesmo padrão já usado para zelda/quantorende/…), para o tráfego ir
-    direto ao túnel. Se o hostname mudar, repetir a exclusão.
+12. **Worker catch-all na zona do domínio:** se a zona tiver uma rota `*/*` para um Worker, esta responde ao hostname do túnel em vez de o túnel.
+    Criar uma rota **sem script** só para `wa-<aleatório>.example.com/*`, para o tráfego ir direto ao túnel. Se o hostname mudar, repetir a exclusão.
 13. **Horas nos ficheiros de emparelhamento** (`qr.json`) em UTC (RFC 3339 com `Z`): a imagem distroless não
-    traz tzdata; o fuso de apresentação (Europe/Lisbon) entra nas respostas MCP a partir da Etapa 3.
+    traz tzdata; o fuso de apresentação (`[server] timezone`) entra nas respostas MCP a partir da Etapa 3.
 
 ## Registo de 05/12/2026 (tarde) — ligação e disco externo
 
@@ -90,7 +88,7 @@
 17. **Segredos** ficam em `~/wa-mcp/secrets` (disco interno, FileVault, 700/600): o Dock está sem cifra e
     `noowners` (não aplica permissões de dono), por isso não é sítio para segredos.
 18. **Spec v1.1:** `status_updates` removida (migração `0003`), `list_status_updates` não existe;
-    Cloudflare Access continua **opcional e desligado** (decisão do Marcio; a v1.1 do documento fala em
+    Cloudflare Access continua **opcional e desligado** (decisão do dono; a v1.1 do documento fala em
     "recomendado" — ver relatório).
 
 ## Registo de 05/12/2026 (noite) — Etapa 2 (ingestão, média, 2b transcrição, 2c webhook)
@@ -142,7 +140,7 @@
 ## Registo de 05/12/2026 (fim da tarde) — fecho da Etapa 2 e Etapa 3
 
 31. **Média antiga:** o *media retry* automático fica em ≤ 7 dias; `redownload_media` (pedido explícito, prioridade 0)
-    ignora esse limite (30/h). Cobertura dos 90 dias (30,8 %) aguarda decisão do Marcio (STAGE-REPORT-2).
+    ignora esse limite (30/h). Cobertura dos 90 dias (30,8 %) aguarda decisão do dono (STAGE-REPORT-2).
 32. **Transcrição a pedido:** `get_transcription` enfileira áudios ainda sem transcrição (incluindo histórico), 60/h,
     `wait_seconds` ≤ 60. A automática continua só para áudios recebidos ao vivo/offline.
 33. **`request_history_backfill` desligado** salvo `WA_MCP_BACKFILL_ENABLED=true` (gera atividade no telemóvel); 1/min, 20/dia.
@@ -156,7 +154,7 @@
 
 ## Registo de 05/12/2026 (noite) — Etapa 4 (envio com guardas)
 
-39. **Média antiga — opção a) do Marcio:** sem campanha de recuperação; `redownload_media` só a pedido (30/h).
+39. **Média antiga — opção a) do dono:** sem campanha de recuperação; `redownload_media` só a pedido (30/h).
 40. **Pipeline de envio único e serializado** (`internal/send.Service.Execute`, mutex): kill switch → envio ligado →
     validação do destinatário (JID/E.164; nunca nome; status/broadcast/newsletter e `send_blocked` → `recipient_not_allowed`;
     `mcp_denied` → `chat_denied`; grupo desconhecido → `not_found`) → idempotência (`client_request_id` + sha do pedido)
@@ -165,8 +163,8 @@
 41. **Limites (janelas deslizantes sobre `send_audit`, só `outcome='sent'` não isentos):** global 40/h e 250/dia; por chat
     6/min e 60/h; voz 10/h, média 20/h, reações 30/h, edições 20/h; `mark_as_read` 60/h à parte (não conta no global).
     Reações e edições contam no global, não no limite por chat.
-42. **Isenções:** só o self-chat (PN/LID próprios) e `WA_MCP_SEND_EXEMPT_CHATS` (vazia até a Donna dar o JID do grupo
-    "Resumo de áudio"). Isentos continuam auditados (`limit_exempt=self_chat|allowlist`) e sujeitos ao kill switch,
+42. **Isenções:** só o self-chat (PN/LID próprios) e `WA_MCP_SEND_EXEMPT_CHATS` (vazia até o agente dar o JID do grupo
+    "resumos"). Isentos continuam auditados (`limit_exempt=self_chat|allowlist`) e sujeitos ao kill switch,
     à validação e à idempotência; não gastam quota de contactos novos.
 43. **Kill switch automático (read_only):** 3 falhas seguidas; > 2× o limite horário em tentativas em 10 min; ≥ 10
     bloqueios de contacto novo/h (≥ 5/h só alerta). `halt` fecha o socket já (`Supervisor.Kick`) e não reconecta até
@@ -200,15 +198,15 @@
 53. **Alertas sem canal externo (por agora):** tabela `alerts` (um aberto por código, persiste entre reinícios) + `control/alerts.jsonl` + log, expostos em
     `get_connection_status` (`alerts`, `warnings: alert_<código>`, `disk`, `backup`) e `get_archive_stats`. Monitor de 60 s no serviço (offline > 10 min,
     kill switch, disco, backup atrasado/falhado, drill falhado, telemóvel sem eventos 10 dias, webhook). No Mac, vigilante `alerts-notify.sh` (5 min) com
-    notificação macOS e deteção de "serviço sem resposta". Textos fixos: nunca conteúdo de mensagens. A Donna (watchdog, a cargo dela) lê o estado e avisa o
-    Marcio. Healthchecks.io / qualquer destino externo: **não montado** (decisão de 05/12/2026).
+    notificação macOS e deteção de "serviço sem resposta". Textos fixos: nunca conteúdo de mensagens. O agente (watchdog, a cargo dela) lê o estado e avisa o
+    o dono. Healthchecks.io / qualquer destino externo: **não montado** (decisão de 05/12/2026).
 54. **Pausa de média por disco** (já existia na Etapa 2) ganhou alerta persistente e teste do ciclo: ≥ 95 % pausa (jobs ficam em fila, texto continua), retoma < 93 %; `WA_MCP_MEDIA_PAUSE_PCT`.
 55. **Índice `ix_msg_quoted_id`** (migração 0006) — fecha o pendente de `messages.quoted_message_id` sem índice.
 56. **Registo de execuções** em `backup_runs` via `wa-mcp backup-report` (os scripts reportam por `docker compose exec`); o alerta `backup_stale` conta 30 h desde o último `db` ok
     (graça de 30 h desde o arranque se nunca houve backup).
 57. **Docker Desktop auto-start e montagem automática do Dock: NÃO ativados** na Etapa 5 (restrição de então). **Superado pela decisão 59** (05/12/2026, noite).
 
-## Registo de 05/12/2026 (noite) — decisões do Marcio após a Etapa 5
+## Registo de 05/12/2026 (noite) — decisões do dono após a Etapa 5
 
 58. **Cópias antigas apagadas** (16:36 BRT, America/Sao_Paulo), depois de `docker inspect` / mounts confirmarem que a produção não as usava
     (dados vivos: volume `wa-mcp_wa_db` no disco interno, média/bruto/snapshots em `/Volumes/Dock/wa-mcp-data`; `~/wa-mcp-data` era outro dispositivo/inode).
@@ -216,19 +214,47 @@
     `~/wa-mcp-config.toml.pre-stage4` (4 KB), `~/wa-mcp-env.pre-migration.bak` (4 KB), cinco `~/wa-reprocess-20261205-*.log` e `~/wa-reprocess.ts` (4 KB cada),
     volume Docker vazio `guardtest_wa_db` (0 B). **Mantidos:** `~/wa.bundle` e a imagem `wa-mcp-whisper:dev` (~1,09 GB, em uso). Produção continuou saudável.
 59. **Arranque automático no login, sem sudo nem alteração de segurança.** `AutoStart: true` no `settings-store.json` do Docker Desktop (utilizador);
-    LaunchAgent `pt.motta.wa-mcp-up` (`ensure-up.sh`, RunAtLoad + cada 2 min) faz `open -a Docker` se o motor não responder, espera pelo sentinela do Dock
+    LaunchAgent `local.wa-mcp-up` (`ensure-up.sh`, RunAtLoad + cada 2 min) faz `open -a Docker` se o motor não responder, espera pelo sentinela do Dock
     e chama `up.sh` só se o `wa-mcp` ainda não estiver saudável. Os três serviços já tinham `restart: unless-stopped`. O Dock (SSD USB externo, APFS, *Fixed*,
     sem `fstab`/`noauto`) já monta sozinho quando está ligado; nada foi forçado (exigiria sudo). Auto-login, FileVault, TCC e energia: intocados.
     Não se reiniciou o Mac nem se desmontou o Dock / parou o Docker para ensaiar o arranque a frio (interrompia a produção).
-60. **Backups só no Dock** — a pedido do Marcio; não se acrescentou segundo destino. Risco aceite (média viva e backup da média no mesmo disco físico).
-61. **Senha do restic:** o Marcio guarda-a ele. `secrets/restic_password` não foi alterado.
-62. **Alertas:** notificações macOS (já existentes) + Donna (a cargo dela). Healthchecks.io não foi montado.
+60. **Backups só no Dock** — a pedido do dono; não se acrescentou segundo destino. Risco aceite (média viva e backup da média no mesmo disco físico).
+61. **Senha do restic:** o dono guarda-a ele. `secrets/restic_password` não foi alterado.
+62. **Alertas:** notificações macOS (já existentes) + o agente (a cargo dela). Healthchecks.io não foi montado.
 
-63. **Webhook de mensagens novas ligado para a Donna (Etapa 2c, 05/12/2026).** URL em `WA_MCP_WEBHOOK_URL` (env);
-    segredo em `secrets/webhook_secret` (600, 50 bytes, copiado pela Donna; o de bootstrap foi substituído).
+63. **Webhook de mensagens novas ligado para o agente (Etapa 2c, 05/12/2026).** URL em `WA_MCP_WEBHOOK_URL` (env);
+    segredo em `secrets/webhook_secret` (600, 50 bytes, copiado pelo agente; o de bootstrap foi substituído).
     Assinatura adicional `X-Hub-Signature-256` (HMAC do corpo cru, padrão GitHub) além dos cabeçalhos `X-WA-MCP-*`.
     Payload inclui `message.muted` (*bool ou null) e `message.archived` (bool). Não se enfileira `from_me`
     (qualquer dispositivo, incluindo envios via MCP). Filtro de tipos e lista de exclusão mantidos.
     Comando `wa-mcp webhook test` entrega um evento sintético `event=test` pelo mesmo caminho do worker.
-    Canal: só a Donna + notificações macOS; sem healthchecks.
+    Canal: só o agente + notificações macOS; sem healthchecks.
+
+## Ronda de revisão de código (05/12/2026)
+
+64. **Confirmação de envio: removida, não implementada.** Verificação: `send.require_new_recipient_confirm`
+    estava só em `config.go`/`config.example.toml`/docs; **nenhum código a lia** (o serviço de envio nunca teve
+    passo de confirmação) e a coluna `new_recipients.confirmed_by` só guardava o `key_id` do 1.º envio. Era uma
+    proteção aparente. Escolhida a remoção: um fluxo de dois passos com token de uso único devolvido ao *mesmo*
+    cliente MCP não protege contra um agente comprometido ou induzido por injeção (ele próprio confirma); só valeria
+    com aprovação humana por um canal fora do MCP, o que o dono não quer (envio direto quando ele manda).
+    Feito: campo removido; **pedir a opção como `true` faz o arranque falhar** com mensagem clara (`false`/ausente
+    continua aceite); migração 0007 renomeia a coluna para `first_sent_by`; docs corrigidos. Proteções reais, e
+    documentadas como tal: quota de destinatários novos (3/dia, 10/semana), limites (40/h, 250/dia, 6/min por chat),
+    um destinatário por pedido, auditoria, kill switch, e conteúdo recebido nunca dispara ações. Se um dia houver
+    confirmação, será um canal humano fora de banda (nova decisão).
+65. **Porta de administração com autenticação.** `127.0.0.1:8081` exige `Authorization: Bearer` mesmo em localhost
+    (SSRF/outros processos/contentores no mesmo host). Segredo próprio `secrets/admin_api_key` (600, `bootstrap.sh`,
+    compose secret → `/run/secrets/admin_api_key`; `admin_key_file`/`WA_MCP_ADMIN_KEY_FILE`), comparação em tempo
+    constante (SHA-256 + `ConstantTimeCompare`), nunca logado, falha fechada (503 sem chave). Único endpoint livre:
+    `/healthz` (só `ok`, usado pelo HEALTHCHECK do contentor e `ensure-up`). `/pair` no browser: formulário de chave →
+    cookie de sessão (HttpOnly, SameSite=Strict, valor = HMAC da chave, nunca a chave). Scripts do anfitrião usam
+    `deploy/scripts/lib-admin.sh` (chave por stdin do curl, não em `ps`). `wa-mcp status` (CLI) usa a chave.
+66. **Fuso horário configurável.** `[server] timezone` (IANA) em `config.toml`, ou `WA_MCP_TIMEZONE`; por omissão
+    **UTC** (documentado); fuso inválido recusa arrancar; tzdata embebido. Nada fixo no código. A instalação
+    define o seu fuso no `config.toml`. O `TZ` do compose foi retirado (logs em UTC).
+67. **Sem dados pessoais no repositório.** Nomes, telefones, JIDs, e-mails, caminhos de utilizador, hostnames e IDs de
+    túnel passaram a placeholders/config; módulo Go `wa-mcp`; rótulos launchd `local.wa-mcp-*` (prefixo configurável
+    por `WA_MCP_LAUNCHD_PREFIX`); a chave do cliente dos scripts de e2e é `WA_MCP_API_KEY_FILE` (omissão
+    `secrets/client_api_key`). O histórico git **não** foi reescrito; ver relatório.
 

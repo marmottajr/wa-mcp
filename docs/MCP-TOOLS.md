@@ -24,7 +24,7 @@ Resposta: `expires_at`, `field`, `headers`, `method`, `upload_id`, `upload_url`.
 
 ## `edit_message`
 
-Edita uma mensagem de TEXTO enviada pelo Marcio há no máximo 15 minutos. O arquivo guarda a revisão anterior.
+Edita uma mensagem de TEXTO enviada pelo dono há no máximo 15 minutos. O arquivo guarda a revisão anterior.
 
 | Parâmetro | Tipo | Obrig. | Descrição |
 |---|---|---|---|
@@ -34,13 +34,13 @@ Edita uma mensagem de TEXTO enviada pelo Marcio há no máximo 15 minutos. O arq
 | `message_id` | string |  | alternativa ao ref: ID WhatsApp da mensagem |
 | `ref` | string |  | ref opaca devolvida pelas outras ferramentas (ex. m_123) |
 | `sender_jid` | string |  | opcional: remetente, se houver ambiguidade num grupo |
-| `text` | string | sim | novo texto (só mensagens de texto enviadas pelo Marcio há ≤ 15 min) |
+| `text` | string | sim | novo texto (só mensagens de texto enviadas pelo dono há ≤ 15 min) |
 
 Resposta: `audit_id`, `chat_jid`, `dry_run`, `duplicate`, `duration_s`, `limit_exempt`, `media`, `message_id`, `ok`, `quota`, `quoted_ref`, `recipient_kind`, `ref`, `status`, `ts`.
 
 ## `engage_kill_switch`
 
-ATIVA o kill switch (bloqueia todos os envios imediatamente). Só ativa: desativar é local, feito pelo Marcio. mode=halt também desliga do WhatsApp.
+ATIVA o kill switch (bloqueia todos os envios imediatamente). Só ativa: desativar é local, feito pelo dono. mode=halt também desliga do WhatsApp.
 
 | Parâmetro | Tipo | Obrig. | Descrição |
 |---|---|---|---|
@@ -373,7 +373,7 @@ Resposta: `audit_id`, `chat_jid`, `dry_run`, `duplicate`, `duration_s`, `limit_e
 
 ## `send_text`
 
-Envia uma mensagem de texto como o Marcio, para UM destinatário (DM, grupo ou self-chat). Só quando o Marcio pediu. Sem confirmação; sujeito a limites, quota de destinatários novos, auditoria e kill switch.
+Envia uma mensagem de texto como o dono, para UM destinatário (DM, grupo ou self-chat). Só quando o dono pediu. Sem confirmação; sujeito a limites, quota de destinatários novos, auditoria e kill switch.
 
 | Parâmetro | Tipo | Obrig. | Descrição |
 |---|---|---|---|
@@ -382,7 +382,7 @@ Envia uma mensagem de texto como o Marcio, para UM destinatário (DM, grupo ou s
 | `link_preview` | [null boolean] |  | ignorado: o servidor não vai buscar pré-visualizações (sem pedidos a URLs de terceiros) |
 | `mentions` | [null array] |  | só grupos: JIDs mencionados (o texto deve conter @número) |
 | `text` | string | sim | 1–4096 caracteres |
-| `to` | string | sim | JID (DM, grupo ou o próprio número = self-chat) ou telefone E.164 (+351…); nunca um nome |
+| `to` | string | sim | JID (DM, grupo ou o próprio número = self-chat) ou telefone E.164 (+<cc><número>); nunca um nome |
 
 Resposta: `audit_id`, `chat_jid`, `dry_run`, `duplicate`, `duration_s`, `limit_exempt`, `media`, `message_id`, `ok`, `quota`, `quoted_ref`, `recipient_kind`, `ref`, `status`, `ts`.
 

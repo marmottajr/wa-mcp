@@ -2,7 +2,7 @@
 # Liga "Start Docker Desktop when you sign in" no settings-store.json do utilizador.
 # Não usa sudo, não mexe em TCC/FileVault/energia, não reinicia o Docker.
 # O login item oficial do Docker só fica registado na próxima abertura da app;
-# o LaunchAgent pt.motta.wa-mcp-up cobre o arranque (open -a Docker) entretanto.
+# o LaunchAgent local.wa-mcp-up cobre o arranque (open -a Docker) entretanto.
 set -euo pipefail
 STORE="${HOME}/Library/Group Containers/group.com.docker/settings-store.json"
 [ -f "$STORE" ] || { echo "ERRO: $STORE inexistente — Docker Desktop instalado?" >&2; exit 1; }

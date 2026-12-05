@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Teste ponta a ponta do ENVIO (Etapa 4) pelo URL público — SÓ para o self-chat do Marcio.
+"""Teste ponta a ponta do ENVIO (Etapa 4) pelo URL público — SÓ para o self-chat do dono.
 
 Envios reais (mínimos, todos marcados "[teste wa-mcp]"): 1 texto, 1 edição, 1 reação, 1 imagem,
 1 nota de voz (tom gerado). Tudo o resto (contactos, grupos, limites, kill switch) é dry-run ou
 bloqueio antes do envio. NUNCA envia para contactos nem grupos.
 
-Lê a chave de secrets/donna_api_key e o URL de config.toml SEM os imprimir; não imprime JIDs,
+Lê a chave de secrets/client_api_key e o URL de config.toml SEM os imprimir; não imprime JIDs,
 números, nomes nem conteúdo. Uso: python3 deploy/scripts/e2e-send.py [--no-real]
 """
-import hashlib, io, json, math, re, struct, subprocess, sys, time, uuid, wave, zlib
+import hashlib, io, json, math, os, re, struct, subprocess, sys, time, uuid, wave, zlib
 import urllib.request, urllib.error
 
 REAL = "--no-real" not in sys.argv
-tok = re.search(r"wamcp_k_[0-9a-f]{8}_[A-Za-z0-9_-]{43}", open("secrets/donna_api_key").read()).group(0)
+tok = re.search(r"wamcp_k_[0-9a-f]{8}_[A-Za-z0-9_-]{43}", open(os.environ.get("WA_MCP_API_KEY_FILE", "secrets/client_api_key")).read()).group(0)
 base = re.search(r'public_base_url\s*=\s*"([^"]+)"', open("config.toml").read()).group(1).rstrip("/")
 UA = "wa-mcp-e2e/1"
 _id = 0
