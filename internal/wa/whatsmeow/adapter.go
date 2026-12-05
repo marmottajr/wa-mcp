@@ -37,6 +37,7 @@ type Adapter struct {
 	device  *store.Device
 	handler wa.Handler
 	cont    *sqlstore.Container
+	base    context.Context // vida do processo: o socket do whatsmeow fica ligado a este contexto
 }
 
 // ConfigureDeviceProps aplica o perfil do dispositivo ANTES de emparelhar (§1.10).
@@ -72,7 +73,7 @@ func New(ctx context.Context, sessionDB *sql.DB, o Options) (*Adapter, error) {
 	cli.EnableAutoReconnect = false // o supervisor faz backoff exponencial com jitter (§1.10)
 	cli.SynchronousAck = true       // ack só depois de gravado (sem perdas em kill -9)
 	cli.AutomaticMessageRerequestFromPhone = true
-	a := &Adapter{cli: cli, device: dev, cont: cont}
+	a := &Adapter{cli: cli, device: dev, cont: cont, base: ctx}
 	cli.AddEventHandler(a.dispatch)
 	return a, nil
 }
@@ -101,7 +102,20 @@ func (a *Adapter) Version() string {
 	return "unknown"
 }
 
-func (a *Adapter) Connect(ctx context.Context) error { return a.cli.ConnectContext(ctx) }
+// Connect: o contexto passado ao whatsmeow governa a VIDA do socket (handler queue, keepalive);
+// cancelá-lo após Connect() derruba a ligação logo a seguir (bug de 05/12: "disconnected" em
+// ciclo). Por isso usa-se o contexto do processo e o ctx do chamador só limita o tempo de ligar.
+func (a *Adapter) Connect(ctx context.Context) error {
+	done := make(chan error, 1)
+	go func() { done <- a.cli.ConnectContext(a.base) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		a.cli.Disconnect()
+		return ctx.Err()
+	}
+}
 
 func (a *Adapter) StartPairing(ctx context.Context) (<-chan wa.QRItem, error) {
 	if a.IsPaired() {
@@ -111,7 +125,7 @@ func (a *Adapter) StartPairing(ctx context.Context) (<-chan wa.QRItem, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := a.cli.ConnectContext(ctx); err != nil {
+	if err := a.cli.ConnectContext(a.base); err != nil {
 		return nil, err
 	}
 	out := make(chan wa.QRItem, 4)
