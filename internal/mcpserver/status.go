@@ -43,6 +43,45 @@ type Version struct {
 	App       string `json:"app"`
 	Whatsmeow string `json:"whatsmeow"`
 }
+
+// AlertOut: alerta aberto (texto fixo gerado pelo serviço, nunca conteúdo de mensagens).
+type AlertOut struct {
+	Code    string             `json:"code"`
+	Level   string             `json:"level" jsonschema:"AVISO|ALTO|CRÍTICO"`
+	Message string             `json:"message"`
+	Since   contract.Timestamp `json:"since"`
+	Last    contract.Timestamp `json:"last"`
+	Count   int                `json:"count"`
+}
+
+type DiskOut struct {
+	MediaUsedPct float64 `json:"media_used_pct"`
+	MediaFreeGiB float64 `json:"media_free_gib"`
+	DBUsedPct    float64 `json:"db_used_pct"`
+	DBFreeGiB    float64 `json:"db_free_gib"`
+	MediaPaused  bool    `json:"media_paused_disk_full"`
+}
+
+type BackupRun struct {
+	TS         contract.Timestamp `json:"ts"`
+	OK         bool               `json:"ok"`
+	SnapshotID string             `json:"snapshot_id,omitempty"`
+	Bytes      int64              `json:"bytes,omitempty"`
+	DurationS  int64              `json:"duration_s,omitempty"`
+	Detail     string             `json:"detail,omitempty"`
+}
+
+// BackupOut: estado dos backups restic locais (registado pelos scripts via `wa-mcp backup-report`).
+type BackupOut struct {
+	LastDB      *BackupRun `json:"last_db,omitempty"`
+	LastFiles   *BackupRun `json:"last_files,omitempty"`
+	LastCheck   *BackupRun `json:"last_check,omitempty"`
+	LastDrill   *BackupRun `json:"last_restore_drill,omitempty"`
+	LastOKAgeH  *float64   `json:"last_ok_age_hours,omitempty" jsonschema:"horas desde o último backup do banco concluído com sucesso"`
+	NeverRan    bool       `json:"never_ran"`
+	MaxAgeHours int        `json:"alert_after_hours"`
+}
+
 type StatusOut struct {
 	State          string              `json:"state"`
 	OwnJID         string              `json:"own_jid,omitempty"`
@@ -56,6 +95,9 @@ type StatusOut struct {
 	PairingOpen    bool                `json:"pairing_window_open"`
 	Version        Version             `json:"version"`
 	Warnings       []string            `json:"warnings"`
+	Alerts         []AlertOut          `json:"alerts" jsonschema:"alertas abertos (vazio = tudo bem); cada um tem um código estável"`
+	Disk           DiskOut             `json:"disk"`
+	Backup         BackupOut           `json:"backup"`
 }
 
 func registerStatus(s *mcp.Server, d *Deps) {
@@ -111,6 +153,10 @@ func BuildStatus(ctx context.Context, d *Deps) StatusOut {
 	}
 	if d.KS != nil {
 		out.KillSwitch, _ = d.KS.Get(ctx)
+	}
+	out.Alerts, out.Disk, out.Backup = opsInfo(ctx, d)
+	for _, a := range out.Alerts {
+		out.Warnings = append(out.Warnings, "alert_"+a.Code)
 	}
 	switch snap.State {
 	case "pairing_required":

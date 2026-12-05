@@ -300,11 +300,238 @@
     "outputSchema": {
       "additionalProperties": false,
       "properties": {
+        "backup": {
+          "additionalProperties": false,
+          "properties": {
+            "alert_after_hours": {
+              "type": "integer"
+            },
+            "last_check": {
+              "additionalProperties": false,
+              "properties": {
+                "bytes": {
+                  "type": "integer"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "duration_s": {
+                  "type": "integer"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "snapshot_id": {
+                  "type": "string"
+                },
+                "ts": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "iso": {
+                      "type": "string"
+                    },
+                    "ts_ms": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "ts_ms",
+                    "iso"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "ts",
+                "ok"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
+            "last_db": {
+              "additionalProperties": false,
+              "properties": {
+                "bytes": {
+                  "type": "integer"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "duration_s": {
+                  "type": "integer"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "snapshot_id": {
+                  "type": "string"
+                },
+                "ts": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "iso": {
+                      "type": "string"
+                    },
+                    "ts_ms": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "ts_ms",
+                    "iso"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "ts",
+                "ok"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
+            "last_files": {
+              "additionalProperties": false,
+              "properties": {
+                "bytes": {
+                  "type": "integer"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "duration_s": {
+                  "type": "integer"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "snapshot_id": {
+                  "type": "string"
+                },
+                "ts": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "iso": {
+                      "type": "string"
+                    },
+                    "ts_ms": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "ts_ms",
+                    "iso"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "ts",
+                "ok"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
+            "last_ok_age_hours": {
+              "description": "horas desde o último backup do banco concluído com sucesso",
+              "type": [
+                "null",
+                "number"
+              ]
+            },
+            "last_restore_drill": {
+              "additionalProperties": false,
+              "properties": {
+                "bytes": {
+                  "type": "integer"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "duration_s": {
+                  "type": "integer"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "snapshot_id": {
+                  "type": "string"
+                },
+                "ts": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "iso": {
+                      "type": "string"
+                    },
+                    "ts_ms": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "ts_ms",
+                    "iso"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "ts",
+                "ok"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
+            "never_ran": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "never_ran",
+            "alert_after_hours"
+          ],
+          "type": "object"
+        },
         "chats_total": {
           "type": "integer"
         },
         "contacts_total": {
           "type": "integer"
+        },
+        "disk": {
+          "additionalProperties": false,
+          "properties": {
+            "db_free_gib": {
+              "type": "number"
+            },
+            "db_used_pct": {
+              "type": "number"
+            },
+            "media_free_gib": {
+              "type": "number"
+            },
+            "media_paused_disk_full": {
+              "type": "boolean"
+            },
+            "media_used_pct": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "media_used_pct",
+            "media_free_gib",
+            "db_used_pct",
+            "db_free_gib",
+            "media_paused_disk_full"
+          ],
+          "type": "object"
         },
         "groups_total": {
           "type": "integer"
@@ -386,6 +613,9 @@
             "object"
           ]
         },
+        "open_alerts": {
+          "type": "integer"
+        },
         "per_chat": {
           "additionalProperties": false,
           "properties": {
@@ -457,7 +687,10 @@
         "groups_total",
         "contacts_total",
         "media",
-        "transcriptions"
+        "transcriptions",
+        "disk",
+        "backup",
+        "open_alerts"
       ],
       "type": "object"
     }
@@ -795,6 +1028,72 @@
     "outputSchema": {
       "additionalProperties": false,
       "properties": {
+        "alerts": {
+          "description": "alertas abertos (vazio = tudo bem); cada um tem um código estável",
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer"
+              },
+              "last": {
+                "additionalProperties": false,
+                "properties": {
+                  "iso": {
+                    "type": "string"
+                  },
+                  "ts_ms": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "ts_ms",
+                  "iso"
+                ],
+                "type": "object"
+              },
+              "level": {
+                "description": "AVISO|ALTO|CRÍTICO",
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "since": {
+                "additionalProperties": false,
+                "properties": {
+                  "iso": {
+                    "type": "string"
+                  },
+                  "ts_ms": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "ts_ms",
+                  "iso"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "code",
+              "level",
+              "message",
+              "since",
+              "last",
+              "count"
+            ],
+            "type": "object"
+          },
+          "type": [
+            "null",
+            "array"
+          ]
+        },
         "archive": {
           "additionalProperties": false,
           "properties": {
@@ -874,6 +1173,205 @@
           ],
           "type": "object"
         },
+        "backup": {
+          "additionalProperties": false,
+          "properties": {
+            "alert_after_hours": {
+              "type": "integer"
+            },
+            "last_check": {
+              "additionalProperties": false,
+              "properties": {
+                "bytes": {
+                  "type": "integer"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "duration_s": {
+                  "type": "integer"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "snapshot_id": {
+                  "type": "string"
+                },
+                "ts": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "iso": {
+                      "type": "string"
+                    },
+                    "ts_ms": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "ts_ms",
+                    "iso"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "ts",
+                "ok"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
+            "last_db": {
+              "additionalProperties": false,
+              "properties": {
+                "bytes": {
+                  "type": "integer"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "duration_s": {
+                  "type": "integer"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "snapshot_id": {
+                  "type": "string"
+                },
+                "ts": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "iso": {
+                      "type": "string"
+                    },
+                    "ts_ms": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "ts_ms",
+                    "iso"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "ts",
+                "ok"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
+            "last_files": {
+              "additionalProperties": false,
+              "properties": {
+                "bytes": {
+                  "type": "integer"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "duration_s": {
+                  "type": "integer"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "snapshot_id": {
+                  "type": "string"
+                },
+                "ts": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "iso": {
+                      "type": "string"
+                    },
+                    "ts_ms": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "ts_ms",
+                    "iso"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "ts",
+                "ok"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
+            "last_ok_age_hours": {
+              "description": "horas desde o último backup do banco concluído com sucesso",
+              "type": [
+                "null",
+                "number"
+              ]
+            },
+            "last_restore_drill": {
+              "additionalProperties": false,
+              "properties": {
+                "bytes": {
+                  "type": "integer"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "duration_s": {
+                  "type": "integer"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "snapshot_id": {
+                  "type": "string"
+                },
+                "ts": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "iso": {
+                      "type": "string"
+                    },
+                    "ts_ms": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "ts_ms",
+                    "iso"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "ts",
+                "ok"
+              ],
+              "type": [
+                "null",
+                "object"
+              ]
+            },
+            "never_ran": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "never_ran",
+            "alert_after_hours"
+          ],
+          "type": "object"
+        },
         "connected_since": {
           "additionalProperties": false,
           "properties": {
@@ -895,6 +1393,34 @@
         },
         "device_name": {
           "type": "string"
+        },
+        "disk": {
+          "additionalProperties": false,
+          "properties": {
+            "db_free_gib": {
+              "type": "number"
+            },
+            "db_used_pct": {
+              "type": "number"
+            },
+            "media_free_gib": {
+              "type": "number"
+            },
+            "media_paused_disk_full": {
+              "type": "boolean"
+            },
+            "media_used_pct": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "media_used_pct",
+            "media_free_gib",
+            "db_used_pct",
+            "db_free_gib",
+            "media_paused_disk_full"
+          ],
+          "type": "object"
         },
         "history_sync": {
           "additionalProperties": false,
@@ -1035,7 +1561,10 @@
         "send_enabled",
         "pairing_window_open",
         "version",
-        "warnings"
+        "warnings",
+        "alerts",
+        "disk",
+        "backup"
       ],
       "type": "object"
     }

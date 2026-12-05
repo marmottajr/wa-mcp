@@ -43,6 +43,9 @@ type StatsOut struct {
 	OldestMessageTS *contract.Timestamp `json:"oldest_message_ts,omitempty"`
 	NewestMessageTS *contract.Timestamp `json:"newest_message_ts,omitempty"`
 	PerChat         *PerChat            `json:"per_chat,omitempty"`
+	Disk            DiskOut             `json:"disk"`
+	Backup          BackupOut           `json:"backup"`
+	OpenAlerts      int                 `json:"open_alerts"`
 }
 
 type BackfillIn struct {
@@ -97,6 +100,9 @@ func registerStats(s *mcp.Server, d *Deps) {
 				FROM message_media mm JOIN messages m ON m.id=mm.message_id `+den).Scan(&out.Media.Total, &out.Media.Ready, &out.Media.Pending, &out.Media.Expired,
 				&out.Media.Failed, &out.Media.NotAvailable, &out.Media.Bytes)
 			_ = d.DB.QueryRowContext(ctx, `SELECT count(*) FROM media_text`).Scan(&out.Transcriptions)
+			var al []AlertOut
+			al, out.Disk, out.Backup = opsInfo(ctx, d)
+			out.OpenAlerts = len(al)
 			if in.ChatJID != "" {
 				id, code := chatByJID(ctx, d.DB, in.ChatJID)
 				if code != "" {

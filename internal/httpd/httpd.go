@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"github.com/marmottajr/whatsapp-mcp/internal/alert"
 	"io"
 	"log/slog"
 	"mime"
@@ -113,6 +114,7 @@ func (p *Public) Handler() http.Handler {
 		if rec.code == http.StatusUnauthorized && p.Fails != nil {
 			if p.Fails.Fail(ip) {
 				p.Log.Error("ALERTA: IP bloqueado por falhas de autenticação", "ip", ip)
+				alert.Raise("AVISO", "auth_ip_blocked", "um IP foi bloqueado por falhas de autenticação (ver logs)")
 			}
 		}
 	})

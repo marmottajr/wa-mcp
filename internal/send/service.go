@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/marmottajr/whatsapp-mcp/internal/alert"
 	"log/slog"
 	"math/rand"
 	"regexp"
@@ -440,7 +441,7 @@ func (s *Service) autoGuards(ctx context.Context, lastCode string) {
 		if n >= 10 {
 			s.engage(ctx, "read_only", "tentativas repetidas para destinatários novos acima da quota", "auto:new_recipients")
 		} else if n >= 5 {
-			s.log().Error("ALERTA AVISO: ≥ 5 envios bloqueados por destinatário novo na última hora", "n", n)
+			alert.Raise("AVISO", "new_recipient_blocks", "≥ 5 envios bloqueados por destinatário novo na última hora", "n", n)
 		}
 	}
 }
@@ -448,7 +449,7 @@ func (s *Service) autoGuards(ctx context.Context, lastCode string) {
 func (s *Service) engage(ctx context.Context, mode, reason, by string) {
 	st, err := s.KS.Engage(ctx, mode, reason, by)
 	if err == nil {
-		s.log().Error("ALERTA CRÍTICO: kill switch ativado automaticamente", "state", st.State, "by", by)
+		alert.Raise("CRÍTICO", "kill_switch_auto", "kill switch ativado automaticamente ("+st.State+")", "by", by)
 		if st.State == "halt" && s.OnHalt != nil {
 			s.OnHalt()
 		}

@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/marmottajr/whatsapp-mcp/internal/alert"
 	"log/slog"
 	"strings"
 	"time"
@@ -37,6 +38,11 @@ type Deps struct {
 	Transcribe     func() // acorda o worker de transcrição (nil = transcrição desligada)
 	Backfill       func(ctx context.Context, chatJID string, count int) (anchorRef string, code string)
 	Send           *SendDeps // Etapa 4 (nil = ferramentas de envio não registadas)
+	// Etapa 5 (operação)
+	Alerts        *alert.Hub
+	MediaDir      string
+	DBDir         string
+	BackupMaxAgeH int // alerta se o último backup do banco tiver mais horas (0 = 30)
 }
 
 // ToolNames regista os nomes expostos (usado nos testes de contrato).

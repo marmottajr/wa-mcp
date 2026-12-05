@@ -16,7 +16,7 @@ func TestMigrateAndFTS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v != 5 {
+	if v != 6 {
 		t.Fatalf("versão %d", v)
 	}
 	// idempotente

@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/marmottajr/whatsapp-mcp/internal/alert"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -84,7 +85,7 @@ func (w *Worker) init() {
 			w.Log = slog.Default()
 		}
 		if w.Alert == nil {
-			w.Alert = func(level, msg string, attrs ...any) { w.Log.Error("ALERTA "+level+": "+msg, attrs...) }
+			w.Alert = func(level, msg string, attrs ...any) { alert.Raise(level, "media_paused_disk_full", msg, attrs...) }
 		}
 	})
 }
@@ -129,6 +130,7 @@ func (w *Worker) checkDisk() bool {
 	} else if w.paused.Load() && u < w.ResumeAt {
 		w.paused.Store(false)
 		w.Log.Info("média: espaço recuperado, downloads retomados", "used_pct", int(u*100))
+		alert.Resolve("media_paused_disk_full")
 	}
 	return !w.paused.Load()
 }

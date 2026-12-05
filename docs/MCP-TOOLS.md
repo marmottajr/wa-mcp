@@ -57,7 +57,7 @@ Cobertura do arquivo: totais de mensagens, chats, contactos, média (por estado)
 |---|---|---|---|
 | `chat_jid` | string |  |  |
 
-Resposta: `chats_total`, `contacts_total`, `groups_total`, `media`, `messages_total`, `newest_message_ts`, `oldest_message_ts`, `per_chat`, `transcriptions`.
+Resposta: `backup`, `chats_total`, `contacts_total`, `disk`, `groups_total`, `media`, `messages_total`, `newest_message_ts`, `oldest_message_ts`, `open_alerts`, `per_chat`, `transcriptions`.
 
 ## `get_audit_log`
 
@@ -92,7 +92,7 @@ Estado da ligação ao WhatsApp, do arquivo e das proteções (kill switch, envi
 
 Sem parâmetros.
 
-Resposta: `archive`, `connected_since`, `device_name`, `history_sync`, `kill_switch`, `last_disconnect`, `own_jid`, `pairing_window_open`, `send_enabled`, `state`, `version`, `warnings`.
+Resposta: `alerts`, `archive`, `backup`, `connected_since`, `device_name`, `disk`, `history_sync`, `kill_switch`, `last_disconnect`, `own_jid`, `pairing_window_open`, `send_enabled`, `state`, `version`, `warnings`.
 
 ## `get_contact`
 

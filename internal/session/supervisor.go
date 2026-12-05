@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/marmottajr/whatsapp-mcp/internal/alert"
 	"log/slog"
 	"math/rand/v2"
 	"os"
@@ -86,9 +87,8 @@ func (s *Supervisor) logConn(ctx context.Context, event, detail string) {
 	}
 }
 
-func (s *Supervisor) alert(level, msg string, attrs ...any) {
-	// Etapa 5 liga isto a notificações/webhook de alerta. Por agora: log estruturado ALERTA.
-	s.Log.Error("ALERTA "+level+": "+msg, attrs...)
+func (s *Supervisor) alert(level, code, msg string, attrs ...any) {
+	alert.Raise(level, code, msg, attrs...)
 }
 
 func (s *Supervisor) halt(reason string) {
@@ -145,6 +145,9 @@ func (s *Supervisor) Handle(ctx context.Context, ev wa.Event) error {
 		s.connectedAt = time.Now()
 		s.mu.Unlock()
 		s.State.Connected(s.Adapter.OwnJID())
+		for _, c := range []string{"session_ended", "stream_replaced", "temporary_ban", "client_outdated"} {
+			alert.Resolve(c)
+		}
 		s.logConn(ctx, "connected", "")
 		s.setSync(ctx, "last_connected_ts", strconv.FormatInt(time.Now().UnixMilli(), 10))
 	case wa.EvDisconnected, wa.EvKeepAliveTimeout:
@@ -163,12 +166,12 @@ func (s *Supervisor) Handle(ctx context.Context, ev wa.Event) error {
 		s.State.Disconnected("logged_out", ev.Detail)
 		s.logConn(ctx, "logged_out", ev.Detail)
 		_, _ = s.KS.Engage(ctx, "halt", "WhatsApp: sessão terminada (logged out)", "auto:logged_out")
-		s.alert("CRÍTICO", "sessão terminada pelo WhatsApp; é preciso novo emparelhamento", "detail", ev.Detail)
+		s.alert("CRÍTICO", "session_ended", "sessão terminada pelo WhatsApp; é preciso novo emparelhamento", "detail", ev.Detail)
 	case wa.EvStreamReplaced:
 		s.halt("stream_replaced")
 		s.State.Disconnected("stream_replaced", "outra instância com a mesma sessão")
 		s.logConn(ctx, "stream_replaced", "")
-		s.alert("CRÍTICO", "outra instância ligou-se com a mesma sessão; esta instância parou (nunca duas instâncias)")
+		s.alert("CRÍTICO", "stream_replaced", "outra instância ligou-se com a mesma sessão; esta instância parou (nunca duas instâncias)")
 	case wa.EvTemporaryBan:
 		s.mu.Lock()
 		s.stop, s.stopReason = true, "temp_ban"
@@ -179,7 +182,7 @@ func (s *Supervisor) Handle(ctx context.Context, ev wa.Event) error {
 		s.State.Disconnected("banned", ev.Detail)
 		s.logConn(ctx, "temp_ban", ev.Detail)
 		_, _ = s.KS.Engage(ctx, "halt", "WhatsApp: banimento temporário", "auto:temp_ban")
-		s.alert("CRÍTICO", "banimento temporário", "detail", ev.Detail)
+		s.alert("CRÍTICO", "temporary_ban", "banimento temporário", "detail", ev.Detail)
 	case wa.EvConnectFailure:
 		s.logConn(ctx, "connect_failure", ev.Detail)
 		if ev.IsLogout {
@@ -190,7 +193,7 @@ func (s *Supervisor) Handle(ctx context.Context, ev wa.Event) error {
 		s.State.Disconnected("client_outdated", "405 client outdated")
 		s.logConn(ctx, "client_outdated", "")
 		_, _ = s.KS.Engage(ctx, "read_only", "WhatsApp: cliente desatualizado (atualizar whatsmeow)", "auto:client_outdated")
-		s.alert("ALTO", "WhatsApp recusa a versão do cliente: atualizar whatsmeow (runbook)")
+		s.alert("ALTO", "client_outdated", "WhatsApp recusa a versão do cliente: atualizar whatsmeow (runbook)")
 		s.kick() // continua a tentar com backoff máximo; não é ciclo apertado
 	case wa.EvAppStateError:
 		s.logConn(ctx, "app_state_sync_error", ev.AppStateName)

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/marmottajr/whatsapp-mcp/internal/alert"
 	"log/slog"
 	"net/http"
 	"os"
@@ -93,6 +94,16 @@ func main() {
 		cmdChat(ctx, cfg, args)
 	case "audit":
 		cmdAudit(ctx, cfg, args)
+	case "snapshot":
+		cmdSnapshot(ctx, cfg, args)
+	case "restore":
+		cmdRestore(ctx, cfg, args)
+	case "verify-restore":
+		cmdVerifyRestore(ctx, cfg, args)
+	case "backup-report":
+		cmdBackupReport(ctx, cfg, args)
+	case "alerts":
+		cmdAlerts(ctx, cfg, args)
 	case "pairing-window":
 		cmdPairWindow(cfg, args)
 	case "pair-code":
@@ -183,6 +194,11 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 	ks := &killswitch.KS{DB: db, SentinelPath: filepath.Join(controlDir(cfg), "KILL")}
 	st := state.New(cfg.WA.DeviceName)
 	deps := &mcpserver.Deps{DB: db, State: st, KS: ks, Log: log, SendEnabled: cfg.Send.Enabled, Loc: loc, WarnExpiryDays: cfg.Auth.WarnBeforeExpiryDays}
+	// Etapa 5: alertas persistentes + monitor de saúde
+	hub := &alert.Hub{DB: db, Log: log, File: filepath.Join(controlDir(cfg), "alerts.jsonl")}
+	alert.SetDefault(hub)
+	deps.Alerts, deps.MediaDir, deps.DBDir = hub, cfg.Paths.MediaDir, cfg.Paths.DBDir
+	deps.BackupMaxAgeH = envInt("WA_MCP_BACKUP_MAX_AGE_H", 30, 2, 24*30)
 
 	var sup *session.Supervisor
 	if *stub {
@@ -209,6 +225,7 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 		startSend(ctx, cfg, db, ad, rs, sup, ks, deps, sup.OnSaved, log)
 	}
 	mcpserver.AppVersion = version
+	startHealth(ctx, cfg, hub, st, ks, deps, log)
 	pub := &httpd.Public{DB: db, Keys: keyStore(cfg, db), Fails: auth.NewFailLimiter(cfg.Auth.MaxFailedPerIP10Min), Signer: signer(cfg),
 		MCP: mcpserver.New(deps), Log: log, MediaDir: cfg.Paths.MediaDir, UploadsDir: cfg.Paths.UploadsDir,
 		ProxyHdr: cfg.Server.TrustedProxyHdr, RequireProxy: cfg.Server.RequireProxy, AllowedHosts: cfg.Server.AllowedHosts, MaxMCPBody: 4 << 20}
