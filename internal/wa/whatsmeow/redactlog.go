@@ -25,8 +25,8 @@ type redactLogger struct{ l waLog.Logger }
 // RedactingLogger embrulha um waLog.Logger.
 func RedactingLogger(l waLog.Logger) waLog.Logger { return &redactLogger{l} }
 
-func (r *redactLogger) Errorf(m string, a ...any) { r.l.Errorf("%s", Redact(fmt.Sprintf(m, a...))) }
-func (r *redactLogger) Warnf(m string, a ...any)  { r.l.Warnf("%s", Redact(fmt.Sprintf(m, a...))) }
-func (r *redactLogger) Infof(m string, a ...any)  { r.l.Infof("%s", Redact(fmt.Sprintf(m, a...))) }
-func (r *redactLogger) Debugf(m string, a ...any) { r.l.Debugf("%s", Redact(fmt.Sprintf(m, a...))) }
+func (r *redactLogger) Errorf(m string, a ...any)   { r.l.Errorf("%s", Redact(fmt.Sprintf(m, a...))) }
+func (r *redactLogger) Warnf(m string, a ...any)    { r.l.Warnf("%s", Redact(fmt.Sprintf(m, a...))) }
+func (r *redactLogger) Infof(m string, a ...any)    { r.l.Infof("%s", Redact(fmt.Sprintf(m, a...))) }
+func (r *redactLogger) Debugf(m string, a ...any)   { r.l.Debugf("%s", Redact(fmt.Sprintf(m, a...))) }
 func (r *redactLogger) Sub(mod string) waLog.Logger { return &redactLogger{r.l.Sub(mod)} }
