@@ -8,17 +8,17 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/marmottajr/whatsapp-mcp/internal/alert"
 	"log/slog"
 	"strings"
 	"time"
+	"wa-mcp/internal/alert"
 
 	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/contract"
-	"github.com/marmottajr/whatsapp-mcp/internal/killswitch"
-	"github.com/marmottajr/whatsapp-mcp/internal/state"
+	"wa-mcp/internal/contract"
+	"wa-mcp/internal/killswitch"
+	"wa-mcp/internal/state"
 )
 
 var AppVersion = "dev"
@@ -47,8 +47,6 @@ type Deps struct {
 
 // ToolNames regista os nomes expostos (usado nos testes de contrato).
 var ToolNames []string
-
-func toolError(code string) *mcp.CallToolResult { return toolErrorD(code, nil) }
 
 // errDetail: detalhes opcionais do erro (retry_after_s, details) postos pelo handler via setErr.
 type errDetail struct {

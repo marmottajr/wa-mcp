@@ -13,7 +13,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/marmottajr/whatsapp-mcp/internal/alert"
 	"log/slog"
 	"net/http"
 	"os"
@@ -24,21 +23,22 @@ import (
 	"syscall"
 	"text/tabwriter"
 	"time"
+	"wa-mcp/internal/alert"
 
 	waLog "go.mau.fi/whatsmeow/util/log"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/auth"
-	"github.com/marmottajr/whatsapp-mcp/internal/config"
-	"github.com/marmottajr/whatsapp-mcp/internal/guard"
-	"github.com/marmottajr/whatsapp-mcp/internal/httpd"
-	"github.com/marmottajr/whatsapp-mcp/internal/ingest/raw"
-	"github.com/marmottajr/whatsapp-mcp/internal/killswitch"
-	"github.com/marmottajr/whatsapp-mcp/internal/mcpserver"
-	"github.com/marmottajr/whatsapp-mcp/internal/session"
-	"github.com/marmottajr/whatsapp-mcp/internal/signedurl"
-	"github.com/marmottajr/whatsapp-mcp/internal/state"
-	"github.com/marmottajr/whatsapp-mcp/internal/store/sqlite"
-	wm "github.com/marmottajr/whatsapp-mcp/internal/wa/whatsmeow"
+	"wa-mcp/internal/auth"
+	"wa-mcp/internal/config"
+	"wa-mcp/internal/guard"
+	"wa-mcp/internal/httpd"
+	"wa-mcp/internal/ingest/raw"
+	"wa-mcp/internal/killswitch"
+	"wa-mcp/internal/mcpserver"
+	"wa-mcp/internal/session"
+	"wa-mcp/internal/signedurl"
+	"wa-mcp/internal/state"
+	"wa-mcp/internal/store/sqlite"
+	wm "wa-mcp/internal/wa/whatsmeow"
 )
 
 var version = "dev"
@@ -108,7 +108,7 @@ func main() {
 		cmdPairWindow(cfg, args)
 	case "pair-code":
 		if len(args) != 1 || !strings.HasPrefix(args[0], "+") {
-			die("uso: wa-mcp pair-code +351XXXXXXXXX (exige pairing-window aberta)")
+			die("uso: wa-mcp pair-code +<cc><número> (exige pairing-window aberta)")
 		}
 		writeControl(cfg, "PAIR_PHONE", args[0])
 		fmt.Println("pedido registado; o código aparece em", filepath.Join(cfg.Paths.PairDir, "code.txt"))
@@ -164,7 +164,7 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 	stub := fs.Bool("stub", false, "Etapa 0: sem WhatsApp (estado fictício)")
 	fs.Parse(args)
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	loc, err := time.LoadLocation(cfg.Server.Timezone)
+	loc, err := cfg.Location() // validado em config.Load
 	if err != nil {
 		loc = time.UTC
 	}
@@ -232,7 +232,13 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 		MCP: mcpserver.New(deps), Log: log, MediaDir: cfg.Paths.MediaDir, UploadsDir: cfg.Paths.UploadsDir,
 		ProxyHdr: cfg.Server.TrustedProxyHdr, RequireProxy: cfg.Server.RequireProxy, AllowedHosts: cfg.Server.AllowedHosts, MaxMCPBody: 4 << 20}
 	srv := &http.Server{Addr: cfg.Server.Listen, Handler: pub.Handler(), ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 16 << 10, IdleTimeout: 120 * time.Second}
-	adm := &http.Server{Addr: cfg.Server.AdminListen, Handler: (&httpd.Admin{PairDir: cfg.Paths.PairDir, Status: func(r *http.Request) any { return mcpserver.BuildStatus(r.Context(), deps) }}).Handler(), ReadHeaderTimeout: 5 * time.Second}
+	adminKey, kerr := cfg.ReadSecret(cfg.Server.AdminKeyFile)
+	if kerr != nil {
+		// falha fechada: a porta de administração só serve /healthz (o resto responde 503)
+		log.Error("administração DESATIVADA: chave de administração indisponível (só /healthz responde)", "err", kerr)
+		adminKey = nil
+	}
+	adm := &http.Server{Addr: cfg.Server.AdminListen, Handler: (&httpd.Admin{PairDir: cfg.Paths.PairDir, Key: adminKey, Status: func(r *http.Request) any { return mcpserver.BuildStatus(r.Context(), deps) }}).Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			die("listen: %v", err)
@@ -306,11 +312,20 @@ func healthcheck() {
 
 func cmdStatus(ctx context.Context, cfg *config.Config) {
 	c := &http.Client{Timeout: 3 * time.Second}
-	r, err := c.Get("http://127.0.0.1" + cfg.Server.AdminListen + "/status")
+	key, kerr := cfg.ReadSecret(cfg.Server.AdminKeyFile)
+	if kerr != nil {
+		die("chave de administração indisponível: %v", kerr)
+	}
+	req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1"+cfg.Server.AdminListen+"/status", nil)
+	req.Header.Set("Authorization", "Bearer "+string(key))
+	r, err := c.Do(req)
 	if err != nil {
 		die("serviço não responde: %v", err)
 	}
 	defer r.Body.Close()
+	if r.StatusCode != http.StatusOK {
+		die("administração respondeu HTTP %d", r.StatusCode)
+	}
 	var v any
 	json.NewDecoder(r.Body).Decode(&v)
 	b, _ := json.MarshalIndent(v, "", "  ")
@@ -326,7 +341,7 @@ func cmdKey(ctx context.Context, cfg *config.Config, args []string) {
 	switch args[0] {
 	case "create":
 		fs := flag.NewFlagSet("create", flag.ExitOnError)
-		name := fs.String("name", "", "nome (ex.: donna-prod)")
+		name := fs.String("name", "", "nome (ex.: agent-prod)")
 		scopes := fs.String("scopes", "read media send admin_read", "escopos")
 		exp := fs.Int("expiry-days", cfg.Auth.KeyDefaultExpiryDays, "dias até expirar (0 = sem)")
 		fs.Parse(args[1:])

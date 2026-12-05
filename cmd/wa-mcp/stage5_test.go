@@ -6,11 +6,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/alert"
-	"github.com/marmottajr/whatsapp-mcp/internal/killswitch"
-	"github.com/marmottajr/whatsapp-mcp/internal/mcpserver"
-	"github.com/marmottajr/whatsapp-mcp/internal/state"
-	"github.com/marmottajr/whatsapp-mcp/internal/store/sqlite"
+	"wa-mcp/internal/alert"
+	"wa-mcp/internal/killswitch"
+	"wa-mcp/internal/mcpserver"
+	"wa-mcp/internal/state"
+	"wa-mcp/internal/store/sqlite"
 )
 
 func TestHealthTick(t *testing.T) {

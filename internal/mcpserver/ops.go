@@ -6,7 +6,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/contract"
+	"wa-mcp/internal/contract"
 )
 
 func (d *Deps) backupMaxAge() int {

@@ -22,9 +22,9 @@ func TestListMessagesPerf(t *testing.T) {
 	st, _ := tx.Prepare(`INSERT INTO messages(chat_id,wa_message_id,sender_jid,from_me,ts,type,text,current_text,source,created_ts,updated_ts) VALUES(1,?,?,?,?,'text',?,?,'history_sync',0,0)`)
 	for i := 0; i < 200000; i++ {
 		txt := fmt.Sprintf("mensagem sintética número %d sobre o assunto %d", i, i%97)
-		sender, fm := "5531999990010@s.whatsapp.net", 0
+		sender, fm := "1555999990010@s.whatsapp.net", 0
 		if i%2 == 0 {
-			sender, fm = "5531000000001@s.whatsapp.net", 1
+			sender, fm = "1555000000001@s.whatsapp.net", 1
 		}
 		st.Exec(fmt.Sprintf("P%d", i), sender, fm, int64(1600000000000)+int64(i)*60000, txt, txt)
 	}
@@ -39,7 +39,7 @@ func TestListMessagesPerf(t *testing.T) {
 	var lat []time.Duration
 	cursor := ""
 	for i := 0; i < 60; i++ {
-		args := map[string]any{"chat_jid": "5531999990010@s.whatsapp.net", "limit": 50}
+		args := map[string]any{"chat_jid": "1555999990010@s.whatsapp.net", "limit": 50}
 		if i%3 == 1 {
 			args["types"] = []string{"text"}
 			args["from_me"] = false

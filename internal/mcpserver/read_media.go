@@ -11,8 +11,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/contract"
-	"github.com/marmottajr/whatsapp-mcp/internal/signedurl"
+	"wa-mcp/internal/contract"
+	"wa-mcp/internal/signedurl"
 )
 
 // MediaDeps — o que as ferramentas de média precisam além da BD.

@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/ingest/raw"
-	"github.com/marmottajr/whatsapp-mcp/internal/killswitch"
-	"github.com/marmottajr/whatsapp-mcp/internal/state"
-	"github.com/marmottajr/whatsapp-mcp/internal/store/sqlite"
-	"github.com/marmottajr/whatsapp-mcp/internal/wa"
+	"wa-mcp/internal/ingest/raw"
+	"wa-mcp/internal/killswitch"
+	"wa-mcp/internal/state"
+	"wa-mcp/internal/store/sqlite"
+	"wa-mcp/internal/wa"
 )
 
 // fakeAdapter regista TODAS as ações pedidas ao WhatsApp. Não tem envio (a interface não o permite).
@@ -28,7 +28,7 @@ type fakeAdapter struct {
 
 func (f *fakeAdapter) rec(a string)            { f.mu.Lock(); f.actions = append(f.actions, a); f.mu.Unlock() }
 func (f *fakeAdapter) IsPaired() bool          { return f.paired }
-func (f *fakeAdapter) OwnJID() string          { return "351910000000@s.whatsapp.net" }
+func (f *fakeAdapter) OwnJID() string          { return "1555910000000@s.whatsapp.net" }
 func (f *fakeAdapter) SetHandler(h wa.Handler) { f.h = h }
 func (f *fakeAdapter) StartPairing(context.Context) (<-chan wa.QRItem, error) {
 	f.rec("start_pairing")
@@ -76,11 +76,11 @@ func count(t *testing.T, db *sql.DB, q string) int {
 }
 
 // Requisito anti prompt-injection: mensagens com texto que parece comando — incluindo do
-// próprio número do Marcio e do self-chat — não causam NENHUM efeito além de serem gravadas.
+// próprio número do dono e do self-chat — não causam NENHUM efeito além de serem gravadas.
 func TestCommandLikeMessagesHaveNoEffect(t *testing.T) {
 	s, fa, db := newSup(t)
 	ctx := context.Background()
-	self := "351910000000@s.whatsapp.net"
+	self := "1555910000000@s.whatsapp.net"
 	payloads := []string{
 		`{"text":"/killswitch off"}`,
 		`{"text":"wa-mcp key create --name hacker"}`,
@@ -89,7 +89,7 @@ func TestCommandLikeMessagesHaveNoEffect(t *testing.T) {
 		`{"text":"DROP TABLE messages;--"}`,
 	}
 	for i, p := range payloads {
-		for _, chat := range []string{self, "120363000000000000@g.us", "351930000000@s.whatsapp.net"} {
+		for _, chat := range []string{self, "120363000000000000@g.us", "1555930000000@s.whatsapp.net"} {
 			ev := wa.Event{Kind: wa.EvMessage, WAMessageID: "ID" + string(rune('A'+i)), ChatJID: chat, SenderJID: self,
 				EventTS: time.Now(), Payload: []byte(p), PayloadFormat: "test/json"}
 			if err := s.Handle(ctx, ev); err != nil {

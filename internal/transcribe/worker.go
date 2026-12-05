@@ -23,7 +23,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/ingest/process"
+	"wa-mcp/internal/ingest/process"
 )
 
 type Worker struct {

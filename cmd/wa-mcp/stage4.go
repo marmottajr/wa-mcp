@@ -8,16 +8,16 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/config"
-	"github.com/marmottajr/whatsapp-mcp/internal/httpd"
-	"github.com/marmottajr/whatsapp-mcp/internal/ingest/raw"
-	"github.com/marmottajr/whatsapp-mcp/internal/killswitch"
-	"github.com/marmottajr/whatsapp-mcp/internal/mcpserver"
-	"github.com/marmottajr/whatsapp-mcp/internal/media"
-	"github.com/marmottajr/whatsapp-mcp/internal/send"
-	"github.com/marmottajr/whatsapp-mcp/internal/session"
-	"github.com/marmottajr/whatsapp-mcp/internal/wa"
-	wm "github.com/marmottajr/whatsapp-mcp/internal/wa/whatsmeow"
+	"wa-mcp/internal/config"
+	"wa-mcp/internal/httpd"
+	"wa-mcp/internal/ingest/raw"
+	"wa-mcp/internal/killswitch"
+	"wa-mcp/internal/mcpserver"
+	"wa-mcp/internal/media"
+	"wa-mcp/internal/send"
+	"wa-mcp/internal/session"
+	"wa-mcp/internal/wa"
+	wm "wa-mcp/internal/wa/whatsmeow"
 )
 
 // sendLimits: valores da opção A (config.toml [send] pode apertar/alterar; o resto fica no padrão).

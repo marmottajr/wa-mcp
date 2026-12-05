@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/store/sqlite"
+	"wa-mcp/internal/store/sqlite"
 )
 
 func newStore(t *testing.T) *Store {
@@ -25,7 +25,7 @@ func newStore(t *testing.T) *Store {
 func TestKeyLifecycle(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
-	tok, k, err := s.Create(ctx, "donna-prod", []string{"read media send admin_read"}, 90)
+	tok, k, err := s.Create(ctx, "agent-prod", []string{"read media send admin_read"}, 90)
 	if err != nil {
 		t.Fatal(err)
 	}

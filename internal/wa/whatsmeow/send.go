@@ -13,7 +13,7 @@ import (
 	"go.mau.fi/whatsmeow/types"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/wa"
+	"wa-mcp/internal/wa"
 )
 
 // Envio (Etapa 4). Só chamado por internal/send depois das guardas.

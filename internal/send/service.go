@@ -17,17 +17,17 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/marmottajr/whatsapp-mcp/internal/alert"
 	"log/slog"
 	"math/rand"
 	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"wa-mcp/internal/alert"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/contract"
-	"github.com/marmottajr/whatsapp-mcp/internal/killswitch"
-	"github.com/marmottajr/whatsapp-mcp/internal/wa"
+	"wa-mcp/internal/contract"
+	"wa-mcp/internal/killswitch"
+	"wa-mcp/internal/wa"
 )
 
 type Limits struct {
@@ -47,7 +47,7 @@ type Limits struct {
 	JitterMS       int `json:"jitter_ms"`
 }
 
-// DefaultLimits — opção A do Marcio (Q3) + valores por defeito da §4.6.
+// DefaultLimits — opção A do dono (Q3) + valores por defeito da §4.6.
 func DefaultLimits() Limits {
 	return Limits{PerChatPerMin: 6, PerChatPerHour: 60, GlobalPerHour: 40, GlobalPerDay: 250, VoicePerHour: 10, MediaPerHour: 20,
 		ReactPerHour: 30, EditPerHour: 20, ReadPerHour: 60, NewPerDay: 3, NewPerWeek: 10, SameTextMax24h: 2, MinGapMS: 3000, JitterMS: 2000}
@@ -247,7 +247,7 @@ func (s *Service) resolve(ctx context.Context, to string) (*target, *Err) {
 		}
 	case errors.Is(err, sql.ErrNoRows):
 		if t.Group {
-			return t, E("not_found") // só grupos onde o Marcio está (conhecidos do arquivo)
+			return t, E("not_found") // só grupos onde o dono está (conhecidos do arquivo)
 		}
 	default:
 		return t, E("internal")
@@ -630,7 +630,7 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 	}
 	s.consecFails = 0
 	if !t.Known {
-		_, _ = s.DB.ExecContext(ctx, `INSERT OR IGNORE INTO new_recipients(jid, first_sent_ts, confirmed_by) VALUES(?,?,?)`, t.JID, s.now().UnixMilli(), r.KeyID)
+		_, _ = s.DB.ExecContext(ctx, `INSERT OR IGNORE INTO new_recipients(jid, first_sent_ts, first_sent_by) VALUES(?,?,?)`, t.JID, s.now().UnixMilli(), r.KeyID)
 	}
 	var msgRowID *int64
 	if r.Build != nil {

@@ -26,8 +26,8 @@ import (
 	"strconv"
 	"sync"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/contract"
 	"time"
+	"wa-mcp/internal/contract"
 )
 
 type Worker struct {

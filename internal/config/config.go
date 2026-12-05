@@ -7,6 +7,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
+	_ "time/tzdata" // fusos embebidos: não depende do tzdata do sistema/imagem
 
 	"github.com/BurntSushi/toml"
 )
@@ -15,6 +17,7 @@ type Config struct {
 	Server struct {
 		Listen          string   `toml:"listen"`
 		AdminListen     string   `toml:"admin_listen"`
+		AdminKeyFile    string   `toml:"admin_key_file"` // override: WA_MCP_ADMIN_KEY_FILE; Bearer da porta de administração
 		PublicBaseURL   string   `toml:"public_base_url"`
 		Timezone        string   `toml:"timezone"`
 		TrustedProxyHdr string   `toml:"trusted_proxy_hdr"`
@@ -59,18 +62,17 @@ type Config struct {
 		QRTimeoutSec    int    `toml:"qr_timeout_s"`
 	} `toml:"wa"`
 	Send struct {
-		Enabled                    bool     `toml:"enabled"`
-		MinGapMS                   int      `toml:"min_gap_ms"`
-		JitterMS                   int      `toml:"jitter_ms"`
-		PerChatPerMin              int      `toml:"per_chat_per_min"`
-		PerChatPerHour             int      `toml:"per_chat_per_hour"`
-		GlobalPerHour              int      `toml:"global_per_hour"`
-		GlobalPerDay               int      `toml:"global_per_day"`
-		RequireNewRecipientConfirm bool     `toml:"require_new_recipient_confirm"`
-		MaxTextChars               int      `toml:"max_text_chars"`
-		AllowedChatTypes           []string `toml:"allowed_chat_types"`
-		ExemptSelfChat             bool     `toml:"exempt_self_chat"`
-		ExemptChats                []string `toml:"exempt_chats"` // override: WA_MCP_SEND_EXEMPT_CHATS
+		Enabled          bool     `toml:"enabled"`
+		MinGapMS         int      `toml:"min_gap_ms"`
+		JitterMS         int      `toml:"jitter_ms"`
+		PerChatPerMin    int      `toml:"per_chat_per_min"`
+		PerChatPerHour   int      `toml:"per_chat_per_hour"`
+		GlobalPerHour    int      `toml:"global_per_hour"`
+		GlobalPerDay     int      `toml:"global_per_day"`
+		MaxTextChars     int      `toml:"max_text_chars"`
+		AllowedChatTypes []string `toml:"allowed_chat_types"`
+		ExemptSelfChat   bool     `toml:"exempt_self_chat"`
+		ExemptChats      []string `toml:"exempt_chats"` // override: WA_MCP_SEND_EXEMPT_CHATS
 	} `toml:"send"`
 	Webhook struct {
 		Enabled       bool     `toml:"enabled"`
@@ -95,7 +97,8 @@ func Defaults() *Config {
 	c := &Config{}
 	c.Server.Listen = ":8080"
 	c.Server.AdminListen = ":8081"
-	c.Server.Timezone = "Europe/Lisbon"
+	c.Server.AdminKeyFile = "/run/secrets/admin_api_key"
+	c.Server.Timezone = "UTC" // IANA; sem fuso fixo no código (config.toml [server] timezone ou WA_MCP_TIMEZONE)
 	c.Server.TrustedProxyHdr = "CF-Connecting-IP"
 	c.Paths.DBDir = "/data/db"
 	c.Paths.MediaDir = "/data/media"
@@ -115,7 +118,7 @@ func Defaults() *Config {
 	c.Auth.RequestsPerMinPerKey = 120
 	c.Archive.Ephemeral, c.Archive.ViewOnce, c.Archive.Revoked = true, true, true
 	c.Archive.HistoryDepth = "max"
-	c.WA.DeviceName = "Arquivo Marcio — Mac Mini"
+	c.WA.DeviceName = "wa-mcp (arquivo)"
 	c.WA.PlatformType = "DESKTOP"
 	c.WA.RequireFullSync = true
 	c.WA.QRTimeoutSec = 600
@@ -141,8 +144,21 @@ func Load(path string) (*Config, error) {
 	c := Defaults()
 	if path != "" {
 		if _, err := os.Stat(path); err == nil {
-			if _, err := toml.DecodeFile(path, c); err != nil {
+			md, err := toml.DecodeFile(path, c)
+			if err != nil {
 				return nil, fmt.Errorf("config %s: %w", path, err)
+			}
+			// A antiga opção send.require_new_recipient_confirm nunca teve efeito (não existe passo de
+			// confirmação) e foi removida. Pedi-la como true falha alto, em vez de dar uma proteção aparente.
+			if md.IsDefined("send", "require_new_recipient_confirm") {
+				var v struct {
+					Send struct {
+						V bool `toml:"require_new_recipient_confirm"`
+					} `toml:"send"`
+				}
+				if _, derr := toml.DecodeFile(path, &v); derr == nil && v.Send.V {
+					return nil, fmt.Errorf("config %s: send.require_new_recipient_confirm foi removida (não existe confirmação de envio; a proteção real é a quota de destinatários novos, os limites, a auditoria e o kill switch)", path)
+				}
 			}
 		}
 	}
@@ -161,6 +177,12 @@ func csv(s string) []string {
 }
 
 func applyEnv(c *Config) {
+	if v := os.Getenv("WA_MCP_TIMEZONE"); v != "" {
+		c.Server.Timezone = v
+	}
+	if v := os.Getenv("WA_MCP_ADMIN_KEY_FILE"); v != "" {
+		c.Server.AdminKeyFile = v
+	}
 	if v := os.Getenv("WA_MCP_PUBLIC_BASE_URL"); v != "" {
 		c.Server.PublicBaseURL = v
 	}
@@ -185,9 +207,20 @@ func applyEnv(c *Config) {
 	}
 }
 
+// Location devolve o fuso IANA configurado (vazio = UTC).
+func (c *Config) Location() (*time.Location, error) {
+	if c.Server.Timezone == "" {
+		return time.UTC, nil
+	}
+	return time.LoadLocation(c.Server.Timezone)
+}
+
 func (c *Config) validate() error {
+	if _, err := c.Location(); err != nil {
+		return fmt.Errorf("server.timezone %q inválido (nome IANA, ex.: UTC, Europe/Lisbon): %w", c.Server.Timezone, err)
+	}
 	if c.Archive.Status {
-		return fmt.Errorf("archive.status=true não é permitido: decisão do Marcio (status/stories fora do arquivo)")
+		return fmt.Errorf("archive.status=true não é permitido: decisão do dono (status/stories fora do arquivo)")
 	}
 	for _, t := range c.Send.AllowedChatTypes {
 		if t != "dm" && t != "group" {

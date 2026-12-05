@@ -1,5 +1,5 @@
 -- ============================================================
--- 0002 — Acréscimos de âmbito aprovados pelo Marcio em 05/12/2026
+-- 0002 — Acréscimos de âmbito aprovados pelo dono em 05/12/2026
 --   1) Webhook de saída (outbox persistente, HMAC, retry)        → implementação: Etapa 2c
 --   2) Transcrição automática de áudio recebido (Whisper local)  → implementação: Etapa 2b; MCP get_transcription: Etapa 3
 --   3) Isenção de limites p/ self-chat e allowlist de chats      → implementação: Etapa 4a

@@ -12,7 +12,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/marmottajr/whatsapp-mcp/internal/alert"
 	"log/slog"
 	"mime"
 	"net/http"
@@ -23,8 +22,9 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"wa-mcp/internal/alert"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/wa"
+	"wa-mcp/internal/wa"
 )
 
 type Client interface {

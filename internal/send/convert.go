@@ -20,7 +20,7 @@ import (
 	"golang.org/x/image/draw"
 	"golang.org/x/image/webp"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/media"
+	"wa-mcp/internal/media"
 )
 
 // Conversões de média para envio (§1.9). ffmpeg/ffprobe correm num diretório temporário próprio,

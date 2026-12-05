@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"github.com/marmottajr/whatsapp-mcp/internal/alert"
 	"io"
 	"log/slog"
 	"mime"
@@ -19,13 +18,14 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"wa-mcp/internal/alert"
 
 	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/auth"
-	"github.com/marmottajr/whatsapp-mcp/internal/mcpserver"
-	"github.com/marmottajr/whatsapp-mcp/internal/signedurl"
+	"wa-mcp/internal/auth"
+	"wa-mcp/internal/mcpserver"
+	"wa-mcp/internal/signedurl"
 )
 
 type Public struct {

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/store/migrations"
 	_ "modernc.org/sqlite" // driver "sqlite" (Go puro, FTS5 incluído) — ver docs/SPIKES.md
+	"wa-mcp/internal/store/migrations"
 )
 
 // archivePragmas segue §1.7.

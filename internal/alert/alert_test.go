@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/store/sqlite"
+	"wa-mcp/internal/store/sqlite"
 )
 
 func TestRaiseResolve(t *testing.T) {

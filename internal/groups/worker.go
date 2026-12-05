@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/wa"
+	"wa-mcp/internal/wa"
 )
 
 type Fetcher interface {

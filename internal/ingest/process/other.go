@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/wa"
+	"wa-mcp/internal/wa"
 )
 
 func (t *txn) applyReceipt(r *wa.Receipt) error {

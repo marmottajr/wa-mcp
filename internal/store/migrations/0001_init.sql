@@ -384,7 +384,7 @@ CREATE INDEX ix_feed_ts   ON events_feed(ts);
 CREATE TABLE api_keys (
   id              INTEGER PRIMARY KEY,
   key_id          TEXT NOT NULL UNIQUE,          -- parte pública, ex.: 'k_7f3a9c2e'
-  name            TEXT NOT NULL,                 -- ex.: 'donna-prod'
+  name            TEXT NOT NULL,                 -- ex.: 'agent-prod'
   secret_hmac     BLOB NOT NULL,                 -- HMAC-SHA256(pepper, segredo); o segredo nunca é guardado
   scopes          TEXT NOT NULL,                 -- 'read media send admin_read'
   created_ts      INTEGER NOT NULL,

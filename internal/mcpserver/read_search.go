@@ -9,7 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/contract"
+	"wa-mcp/internal/contract"
 )
 
 // buildFTS converte a sintaxe pedida (palavras = AND, "frase", termo*, OR, -excluir) numa
@@ -312,7 +312,7 @@ func registerSearch(s *mcp.Server, d *Deps) {
 			if !in.IncludeFromMe {
 				q += ` AND NOT (f.kind='message_new' AND COALESCE(m.from_me,0)=1)`
 			}
-			// o last_seq avança também sobre eventos filtrados, para a Donna não os voltar a ler
+			// o last_seq avança também sobre eventos filtrados, para o agente não os voltar a ler
 			q += ` ORDER BY f.seq LIMIT ?`
 			args = append(args, lim+1)
 			rows, err := d.DB.QueryContext(ctx, q, args...)

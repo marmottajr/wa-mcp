@@ -5,15 +5,15 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"github.com/marmottajr/whatsapp-mcp/internal/alert"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"wa-mcp/internal/alert"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/store/sqlite"
-	"github.com/marmottajr/whatsapp-mcp/internal/wa"
+	"wa-mcp/internal/store/sqlite"
+	"wa-mcp/internal/wa"
 )
 
 type fakeClient struct {
@@ -45,8 +45,8 @@ func setup(t *testing.T) (*sql.DB, string) {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
-		`INSERT INTO jids (jid, kind, first_seen_ts, last_seen_ts) VALUES ('351911111111@s.whatsapp.net','pn',0,0)`,
-		`INSERT INTO chats (id, jid, type, updated_ts) VALUES (1,'351911111111@s.whatsapp.net','dm',0)`,
+		`INSERT INTO jids (jid, kind, first_seen_ts, last_seen_ts) VALUES ('1555911111111@s.whatsapp.net','pn',0,0)`,
+		`INSERT INTO chats (id, jid, type, updated_ts) VALUES (1,'1555911111111@s.whatsapp.net','dm',0)`,
 	} {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatal(err)
@@ -58,7 +58,7 @@ func setup(t *testing.T) (*sql.DB, string) {
 func addMedia(t *testing.T, db *sql.DB, id int, kind, dp string, content []byte) {
 	sum := sha256.Sum256(content)
 	if _, err := db.Exec(`INSERT INTO messages (id, chat_id, wa_message_id, sender_jid, from_me, ts, type, source, created_ts, updated_ts)
-		VALUES (?,1,?,'351911111111@s.whatsapp.net',0,?,?, 'live',0,0)`, id, "M"+dp, time.Now().UnixMilli(), kind); err != nil {
+		VALUES (?,1,?,'1555911111111@s.whatsapp.net',0,?,?, 'live',0,0)`, id, "M"+dp, time.Now().UnixMilli(), kind); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO message_media (id, message_id, kind, mimetype, file_sha256, media_key, direct_path) VALUES (?,?,?,?,?,?,?)`,

@@ -15,12 +15,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/mcpserver"
-	"github.com/marmottajr/whatsapp-mcp/internal/send"
-	"github.com/marmottajr/whatsapp-mcp/internal/wa"
+	"wa-mcp/internal/mcpserver"
+	"wa-mcp/internal/send"
+	"wa-mcp/internal/wa"
 )
 
-const ownPN = "5531000000001@s.whatsapp.net"
+const ownPN = "1555000000001@s.whatsapp.net"
 
 type fakeWA struct {
 	mu    sync.Mutex
@@ -72,7 +72,7 @@ func setupSend(t *testing.T) (*env, *fakeWA) {
 func TestSendToolsStage4(t *testing.T) {
 	e, fw := setupSend(t)
 	ctx := context.Background()
-	tok, _, _ := e.keys.Create(ctx, "donna", []string{"read media send admin_read"}, 0)
+	tok, _, _ := e.keys.Create(ctx, "agent", []string{"read media send admin_read"}, 0)
 	s, err := connect(t, e, tok)
 	if err != nil {
 		t.Fatal(err)
@@ -93,30 +93,30 @@ func TestSendToolsStage4(t *testing.T) {
 		t.Fatalf("send_text: %v", out)
 	}
 	expect("send_text", map[string]any{"to": ownPN, "text": strings.Repeat("a", 4097)}, "invalid_argument")
-	expect("send_text", map[string]any{"to": "Mateus Teixeira", "text": "olá"}, "invalid_argument")
+	expect("send_text", map[string]any{"to": "Contacto Exemplo", "text": "olá"}, "invalid_argument")
 	expect("send_text", map[string]any{"to": "status@broadcast", "text": "olá"}, "recipient_not_allowed")
-	expect("send_text", map[string]any{"to": "5531888880000@s.whatsapp.net", "text": "olá"}, "chat_denied")
+	expect("send_text", map[string]any{"to": "1555888880000@s.whatsapp.net", "text": "olá"}, "chat_denied")
 	// idempotência pela ferramenta
 	d := expect("send_text", map[string]any{"to": ownPN, "text": strings.Repeat("a", 4096), "client_request_id": "c1"}, "")
 	if d["duplicate"] != true || fw.count() != 1 {
 		t.Fatalf("duplicado: %v (%d enviadas)", d, fw.count())
 	}
 	// dry_run: nada sai
-	dr := expect("send_text", map[string]any{"to": "5531999990010@s.whatsapp.net", "text": "olá", "dry_run": true}, "")
+	dr := expect("send_text", map[string]any{"to": "1555999990010@s.whatsapp.net", "text": "olá", "dry_run": true}, "")
 	if dr["status"] != "would_send" || dr["recipient_kind"] != "known" || fw.count() != 1 {
 		t.Fatalf("dry_run: %v", dr)
 	}
 	// 7 por minuto ao mesmo chat (com dry_run não conta; usa o adaptador falso)
 	for i := 0; i < 6; i++ {
-		expect("send_text", map[string]any{"to": "5531999990010@s.whatsapp.net", "text": fmt.Sprintf("m%d", i)}, "")
+		expect("send_text", map[string]any{"to": "1555999990010@s.whatsapp.net", "text": fmt.Sprintf("m%d", i)}, "")
 	}
-	rl := expect("send_text", map[string]any{"to": "5531999990010@s.whatsapp.net", "text": "m7"}, "rate_limited")
+	rl := expect("send_text", map[string]any{"to": "1555999990010@s.whatsapp.net", "text": "m7"}, "rate_limited")
 	if rl["retry_after_s"] == nil || rl["details"] == nil {
 		t.Fatalf("rate_limited sem retry_after/details: %v", rl)
 	}
 	// menções só em grupo e com @número no texto
-	expect("send_text", map[string]any{"to": "120363000000000001@g.us", "text": "olá @5521777770000", "mentions": []string{"5521777770000@s.whatsapp.net"}}, "")
-	expect("send_text", map[string]any{"to": "120363000000000001@g.us", "text": "olá", "mentions": []string{"5521777770000@s.whatsapp.net"}}, "invalid_argument")
+	expect("send_text", map[string]any{"to": "120363000000000001@g.us", "text": "olá @1557777770000", "mentions": []string{"1557777770000@s.whatsapp.net"}}, "")
+	expect("send_text", map[string]any{"to": "120363000000000001@g.us", "text": "olá", "mentions": []string{"1557777770000@s.whatsapp.net"}}, "invalid_argument")
 
 	// resposta citada (self-chat não tem mensagens no seed → cita a msg 1 no chat 1, a quota do chat está cheia → rate_limited)
 	expect("reply_to_message", map[string]any{"quoted": map[string]any{"ref": "m_1"}, "text": "ok"}, "rate_limited")
@@ -154,7 +154,7 @@ func TestSendToolsStage4(t *testing.T) {
 	}
 	for _, en := range al["entries"].([]any) {
 		m := en.(map[string]any)
-		if m["chat_jid"] == "5531888880000@s.whatsapp.net" {
+		if m["chat_jid"] == "1555888880000@s.whatsapp.net" {
 			t.Fatal("auditoria mostra chat da lista de exclusão")
 		}
 	}
@@ -184,7 +184,7 @@ func TestSendToolsStage4(t *testing.T) {
 func TestUploadAndMediaTools(t *testing.T) {
 	e, fw := setupSend(t)
 	ctx := context.Background()
-	tok, _, _ := e.keys.Create(ctx, "donna", []string{"read media send admin_read"}, 0)
+	tok, _, _ := e.keys.Create(ctx, "agent", []string{"read media send admin_read"}, 0)
 	s, _ := connect(t, e, tok)
 	defer s.Close()
 	img := image.NewRGBA(image.Rect(0, 0, 64, 48))

@@ -7,7 +7,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/contract"
+	"wa-mcp/internal/contract"
 )
 
 var validTypes = map[string]bool{"text": true, "image": true, "video": true, "gif": true, "ptv": true, "audio": true, "ptt": true, "document": true, "sticker": true,

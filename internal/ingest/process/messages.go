@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/wa"
+	"wa-mcp/internal/wa"
 )
 
 var statusRank = map[string]int{"": 0, "pending": 1, "server_ack": 2, "delivered": 3, "read": 4, "played": 5}

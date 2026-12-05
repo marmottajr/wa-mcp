@@ -14,7 +14,7 @@ import (
 	"golang.org/x/text/transform"
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/contract"
+	"wa-mcp/internal/contract"
 )
 
 // ---------- cursores (opacos, válidos 24 h; os filtros são sempre reaplicados) ----------
@@ -194,5 +194,3 @@ func digits(s string) string {
 	}
 	return b.String()
 }
-
-func boolp(b *bool) bool { return b != nil && *b }

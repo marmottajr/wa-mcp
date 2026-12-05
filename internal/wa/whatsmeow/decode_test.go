@@ -14,7 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-var dec = &Decoder{OwnPN: "351900000000@s.whatsapp.net", OwnLID: "111@lid"}
+var dec = &Decoder{OwnPN: "1555900000000@s.whatsapp.net", OwnLID: "111@lid"}
 
 func live(t *testing.T, info types.MessageInfo, m *waE2E.Message, isEdit bool) []byte {
 	t.Helper()
@@ -28,7 +28,7 @@ func live(t *testing.T, info types.MessageInfo, m *waE2E.Message, isEdit bool) [
 
 func info(id string) types.MessageInfo {
 	return types.MessageInfo{ID: id, Timestamp: time.Unix(1_765_000_000, 0),
-		MessageSource: types.MessageSource{Chat: types.NewJID("351911111111", types.DefaultUserServer), Sender: types.NewADJID("351911111111", 0, 3)}}
+		MessageSource: types.MessageSource{Chat: types.NewJID("1555911111111", types.DefaultUserServer), Sender: types.NewADJID("1555911111111", 0, 3)}}
 }
 
 func TestDecodeTextAndDeviceStripped(t *testing.T) {
@@ -36,7 +36,7 @@ func TestDecodeTextAndDeviceStripped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Msg == nil || p.Msg.Type != "text" || p.Msg.Text != "olá" || p.Info.SenderJID != "351911111111@s.whatsapp.net" {
+	if p.Msg == nil || p.Msg.Type != "text" || p.Msg.Text != "olá" || p.Info.SenderJID != "1555911111111@s.whatsapp.net" {
 		t.Fatalf("%+v %+v", p.Info, p.Msg)
 	}
 }
@@ -54,7 +54,7 @@ func TestDecodeViewOnceImage(t *testing.T) {
 }
 
 func TestDecodeRevokeAndReaction(t *testing.T) {
-	key := &waCommon.MessageKey{RemoteJID: proto.String("351911111111@s.whatsapp.net"), FromMe: proto.Bool(false), ID: proto.String("T1")}
+	key := &waCommon.MessageKey{RemoteJID: proto.String("1555911111111@s.whatsapp.net"), FromMe: proto.Bool(false), ID: proto.String("T1")}
 	p, err := dec.DecodeLive(live(t, info("R1"), &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_REVOKE.Enum(), Key: key}}, false))
 	if err != nil {
 		t.Fatal(err)
@@ -76,8 +76,8 @@ func TestDecodeRevokeAndReaction(t *testing.T) {
 
 func TestDecodeHistory(t *testing.T) {
 	h := &waHistorySync.HistorySync{SyncType: waHistorySync.HistorySync_RECENT.Enum(),
-		PhoneNumberToLidMappings: []*waHistorySync.PhoneNumberToLIDMapping{{PnJID: proto.String("351911111111@s.whatsapp.net"), LidJID: proto.String("222@lid")}},
-		Conversations: []*waHistorySync.Conversation{{ID: proto.String("351911111111@s.whatsapp.net"), Name: proto.String("Ana"),
+		PhoneNumberToLidMappings: []*waHistorySync.PhoneNumberToLIDMapping{{PnJID: proto.String("1555911111111@s.whatsapp.net"), LidJID: proto.String("222@lid")}},
+		Conversations: []*waHistorySync.Conversation{{ID: proto.String("1555911111111@s.whatsapp.net"), Name: proto.String("Ana"),
 			Messages: []*waHistorySync.HistorySyncMsg{
 				{Message: &waWeb.WebMessageInfo{Key: &waCommon.MessageKey{ID: proto.String("H1"), FromMe: proto.Bool(true)}, MessageTimestamp: proto.Uint64(1_700_000_000),
 					Message: &waE2E.Message{Conversation: proto.String("antiga")}, Status: waWeb.WebMessageInfo_READ.Enum()}},
@@ -96,15 +96,15 @@ func TestDecodeHistory(t *testing.T) {
 	if m0.Info.SenderJID != dec.OwnPN || m0.Msg.Status != "read" || m0.Msg.Text != "antiga" {
 		t.Fatalf("m0 %+v %+v", m0.Info, m0.Msg)
 	}
-	if m1.Msg.Type != "revoked" || !m1.Msg.Revoked || m1.Info.SenderJID != "351911111111@s.whatsapp.net" {
+	if m1.Msg.Type != "revoked" || !m1.Msg.Revoked || m1.Info.SenderJID != "1555911111111@s.whatsapp.net" {
 		t.Fatalf("m1 %+v", m1.Msg)
 	}
 }
 
 func TestRedact(t *testing.T) {
-	in := `Updating push name of 5531999998810@s.whatsapp.net from "Fulano" to 'Ciclano'`
+	in := `Updating push name of 1555999998810@s.whatsapp.net from "Fulano" to 'Ciclano'`
 	out := Redact(in)
-	if strings.Contains(out, "Fulano") || strings.Contains(out, "Ciclano") || strings.Contains(out, "553199999") {
+	if strings.Contains(out, "Fulano") || strings.Contains(out, "Ciclano") || strings.Contains(out, "155599999") {
 		t.Fatalf("não mascarou: %s", out)
 	}
 	if !strings.Contains(out, "…8810@s.whatsapp.net") {
@@ -113,7 +113,7 @@ func TestRedact(t *testing.T) {
 }
 
 func TestDecodeSentVia(t *testing.T) {
-	own, _ := types.ParseJID("351900000001@s.whatsapp.net")
+	own, _ := types.ParseJID("1555900000001@s.whatsapp.net")
 	info := types.MessageInfo{MessageSource: types.MessageSource{Chat: own, Sender: own, IsFromMe: true}, ID: "3EB0X", Timestamp: time.Now()}
 	pb, _ := proto.Marshal(&waE2E.Message{Conversation: proto.String("[teste]")})
 	b, _ := json.Marshal(rawMessage{Info: info, Message: pb, SentVia: "wa-mcp"})

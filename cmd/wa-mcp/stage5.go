@@ -11,12 +11,12 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/alert"
-	"github.com/marmottajr/whatsapp-mcp/internal/backup"
-	"github.com/marmottajr/whatsapp-mcp/internal/config"
-	"github.com/marmottajr/whatsapp-mcp/internal/killswitch"
-	"github.com/marmottajr/whatsapp-mcp/internal/mcpserver"
-	"github.com/marmottajr/whatsapp-mcp/internal/state"
+	"wa-mcp/internal/alert"
+	"wa-mcp/internal/backup"
+	"wa-mcp/internal/config"
+	"wa-mcp/internal/killswitch"
+	"wa-mcp/internal/mcpserver"
+	"wa-mcp/internal/state"
 )
 
 func envInt(name string, def, min, max int) int {
@@ -27,7 +27,7 @@ func envInt(name string, def, min, max int) int {
 }
 
 // startHealth (Etapa 5): monitor de saúde de 60 s. Abre/fecha alertas (tabela alerts + control/alerts.jsonl) que
-// o Donna lê por get_connection_status (alerts/warnings) e get_archive_stats. Nunca age sobre o WhatsApp.
+// o agente lê por get_connection_status (alerts/warnings) e get_archive_stats. Nunca age sobre o WhatsApp.
 func startHealth(ctx context.Context, cfg *config.Config, hub *alert.Hub, st *state.State, ks *killswitch.KS, deps *mcpserver.Deps, log *slog.Logger) {
 	started := time.Now()
 	maxAge := deps.BackupMaxAgeH

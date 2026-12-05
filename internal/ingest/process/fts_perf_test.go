@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/store/sqlite"
+	"wa-mcp/internal/store/sqlite"
 )
 
 // Critério §3.9: pesquisa FTS p95 < 150 ms com 500k mensagens. Lento: WA_MCP_PERF=1 go test -run FTSPerf

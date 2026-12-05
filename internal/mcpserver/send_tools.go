@@ -18,10 +18,10 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/contract"
-	"github.com/marmottajr/whatsapp-mcp/internal/send"
-	"github.com/marmottajr/whatsapp-mcp/internal/signedurl"
-	"github.com/marmottajr/whatsapp-mcp/internal/wa"
+	"wa-mcp/internal/contract"
+	"wa-mcp/internal/send"
+	"wa-mcp/internal/signedurl"
+	"wa-mcp/internal/wa"
 )
 
 // Etapa 4 — ferramentas de envio (escopo `send`) e administração (`admin_read`).
@@ -48,7 +48,7 @@ type SendCommon struct {
 }
 
 type SendTextIn struct {
-	To string `json:"to" jsonschema:"JID (DM, grupo ou o próprio número = self-chat) ou telefone E.164 (+351…); nunca um nome"`
+	To string `json:"to" jsonschema:"JID (DM, grupo ou o próprio número = self-chat) ou telefone E.164 (+<cc><número>); nunca um nome"`
 	SendCommon
 	Text        string   `json:"text" jsonschema:"1–4096 caracteres"`
 	Mentions    []string `json:"mentions,omitempty" jsonschema:"só grupos: JIDs mencionados (o texto deve conter @número)"`
@@ -85,7 +85,7 @@ type ReactIn struct {
 type EditIn struct {
 	MessageRefIn
 	SendCommon
-	Text string `json:"text" jsonschema:"novo texto (só mensagens de texto enviadas pelo Marcio há ≤ 15 min)"`
+	Text string `json:"text" jsonschema:"novo texto (só mensagens de texto enviadas pelo dono há ≤ 15 min)"`
 }
 
 type MarkReadIn struct {
@@ -401,7 +401,7 @@ func registerSend(s *mcp.Server, d *Deps) {
 	maxText := 4096
 
 	addTool(s, d, "send_text",
-		"Envia uma mensagem de texto como o Marcio, para UM destinatário (DM, grupo ou self-chat). Só quando o Marcio pediu. Sem confirmação; sujeito a limites, quota de destinatários novos, auditoria e kill switch.",
+		"Envia uma mensagem de texto como o dono, para UM destinatário (DM, grupo ou self-chat). Só quando o dono pediu. Sem confirmação; sujeito a limites, quota de destinatários novos, auditoria e kill switch.",
 		"send", func(ctx context.Context, in SendTextIn) (SendOut, string) {
 			if !validText(in.Text, maxText) || len(in.ClientRequestID) > 64 || !checkMentions(in.To, in.Mentions, in.Text) {
 				return SendOut{}, "invalid_argument"
@@ -469,7 +469,7 @@ func registerSend(s *mcp.Server, d *Deps) {
 		})
 
 	addTool(s, d, "edit_message",
-		"Edita uma mensagem de TEXTO enviada pelo Marcio há no máximo 15 minutos. O arquivo guarda a revisão anterior.",
+		"Edita uma mensagem de TEXTO enviada pelo dono há no máximo 15 minutos. O arquivo guarda a revisão anterior.",
 		"send", func(ctx context.Context, in EditIn) (SendOut, string) {
 			if !validText(in.Text, maxText) || len(in.ClientRequestID) > 64 {
 				return SendOut{}, "invalid_argument"
@@ -825,7 +825,7 @@ func registerSend(s *mcp.Server, d *Deps) {
 		})
 
 	addTool(s, d, "engage_kill_switch",
-		"ATIVA o kill switch (bloqueia todos os envios imediatamente). Só ativa: desativar é local, feito pelo Marcio. mode=halt também desliga do WhatsApp.",
+		"ATIVA o kill switch (bloqueia todos os envios imediatamente). Só ativa: desativar é local, feito pelo dono. mode=halt também desliga do WhatsApp.",
 		"send", func(ctx context.Context, in KillIn) (KillOut, string) {
 			mode := in.Mode
 			if mode == "" {

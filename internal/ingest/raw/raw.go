@@ -16,7 +16,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/wa"
+	"wa-mcp/internal/wa"
 )
 
 const ParserVersion = 1
@@ -36,7 +36,7 @@ func New(db *sql.DB, rawDir string, newsletters bool) (*Store, error) {
 	return &Store{DB: db, RawDir: rawDir, Newsletters: newsletters, enc: enc}, nil
 }
 
-// Excluded: status/stories NUNCA entram no arquivo (decisão do Marcio); newsletters por config.
+// Excluded: status/stories NUNCA entram no arquivo (decisão do dono); newsletters por config.
 func (s *Store) Excluded(chatJID string) bool {
 	if chatJID == "status@broadcast" {
 		return true

@@ -1,0 +1,112 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func write(t *testing.T, body string) string {
+	p := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestTimezoneDefaultsToUTC(t *testing.T) {
+	t.Setenv("WA_MCP_TIMEZONE", "")
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Server.Timezone != "UTC" {
+		t.Fatalf("omissão = %q, esperado UTC (sem fuso fixo no código)", c.Server.Timezone)
+	}
+	loc, _ := c.Location()
+	if loc.String() != "UTC" {
+		t.Fatal(loc)
+	}
+}
+
+func TestTimezoneFromTOMLAndEnvOverride(t *testing.T) {
+	t.Setenv("WA_MCP_TIMEZONE", "")
+	p := write(t, "[server]\ntimezone = \"Europe/Lisbon\"\n")
+	c, err := Load(p)
+	if err != nil || c.Server.Timezone != "Europe/Lisbon" {
+		t.Fatalf("%v %q", err, c.Server.Timezone)
+	}
+	t.Setenv("WA_MCP_TIMEZONE", "America/Sao_Paulo")
+	c, err = Load(p)
+	if err != nil || c.Server.Timezone != "America/Sao_Paulo" {
+		t.Fatalf("env não sobrepõe: %v %q", err, c.Server.Timezone)
+	}
+	loc, err := c.Location()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// o fuso configurado é de facto usado ao formatar (Sao_Paulo = UTC-3 em dezembro)
+	if got := time.Date(2026, 12, 5, 15, 0, 0, 0, time.UTC).In(loc).Format("15:04 -0700"); got != "12:00 -0300" {
+		t.Fatalf("conversão = %s", got)
+	}
+}
+
+func TestTimezoneInvalidRejected(t *testing.T) {
+	t.Setenv("WA_MCP_TIMEZONE", "Marte/Olympus")
+	if _, err := Load(""); err == nil || !strings.Contains(err.Error(), "server.timezone") {
+		t.Fatalf("fuso inválido devia falhar com mensagem clara: %v", err)
+	}
+	t.Setenv("WA_MCP_TIMEZONE", "")
+	p := write(t, "[server]\ntimezone = \"nao-existe\"\n")
+	if _, err := Load(p); err == nil {
+		t.Fatal("TOML com fuso inválido aceite")
+	}
+}
+
+func TestAdminKeyFileDefaultAndEnv(t *testing.T) {
+	t.Setenv("WA_MCP_ADMIN_KEY_FILE", "")
+	c, _ := Load("")
+	if c.Server.AdminKeyFile != "/run/secrets/admin_api_key" {
+		t.Fatalf("omissão = %q", c.Server.AdminKeyFile)
+	}
+	t.Setenv("WA_MCP_ADMIN_KEY_FILE", "/tmp/outra")
+	c, _ = Load("")
+	if c.Server.AdminKeyFile != "/tmp/outra" {
+		t.Fatal("env não sobrepõe")
+	}
+}
+
+func TestReadSecretNeverShortOrMissing(t *testing.T) {
+	c := Defaults()
+	dir := t.TempDir()
+	c.Paths.SecretsDir = dir
+	if _, err := c.ReadSecret("nao-existe"); err == nil {
+		t.Fatal("ficheiro em falta aceite")
+	}
+	_ = os.WriteFile(filepath.Join(dir, "curta"), []byte("abc\n"), 0o600)
+	if _, err := c.ReadSecret("curta"); err == nil {
+		t.Fatal("segredo curto aceite")
+	}
+	_ = os.WriteFile(filepath.Join(dir, "ok"), []byte(strings.Repeat("a", 40)+"\n"), 0o600)
+	b, err := c.ReadSecret("ok")
+	if err != nil || len(b) != 40 {
+		t.Fatalf("%v %d", err, len(b))
+	}
+}
+
+// A opção send.require_new_recipient_confirm nunca protegeu nada (não existe passo de confirmação).
+// Pedi-la como true tem de falhar alto; false/ausente é aceite.
+func TestRemovedConfirmationOptionFailsLoud(t *testing.T) {
+	t.Setenv("WA_MCP_TIMEZONE", "")
+	if _, err := Load(write(t, "[send]\nrequire_new_recipient_confirm = true\n")); err == nil || !strings.Contains(err.Error(), "removida") {
+		t.Fatalf("true devia falhar com mensagem clara: %v", err)
+	}
+	if _, err := Load(write(t, "[send]\nrequire_new_recipient_confirm = false\n")); err != nil {
+		t.Fatalf("false (config antiga) devia continuar a carregar: %v", err)
+	}
+	if _, err := Load(write(t, "[send]\nenabled = true\n")); err != nil {
+		t.Fatal(err)
+	}
+}

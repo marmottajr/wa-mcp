@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/contract"
+	"wa-mcp/internal/contract"
 )
 
 // nameOfJID: nome conhecido para um JID (conteúdo não confiável — vai sempre para untrusted_content).

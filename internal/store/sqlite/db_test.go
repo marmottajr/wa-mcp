@@ -16,11 +16,11 @@ func TestMigrateAndFTS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v != 6 {
+	if v != 7 {
 		t.Fatalf("versão %d", v)
 	}
 	// idempotente
-	if v2, err := Migrate(context.Background(), db); err != nil || v2 != 6 {
+	if v2, err := Migrate(context.Background(), db); err != nil || v2 != 7 {
 		t.Fatalf("re-migrate: %v %d", err, v2)
 	}
 	var mode string

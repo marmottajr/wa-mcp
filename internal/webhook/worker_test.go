@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/contract"
-	"github.com/marmottajr/whatsapp-mcp/internal/store/sqlite"
+	"wa-mcp/internal/contract"
+	"wa-mcp/internal/store/sqlite"
 )
 
 func TestSignVerify(t *testing.T) {

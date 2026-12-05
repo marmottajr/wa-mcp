@@ -11,18 +11,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/killswitch"
-	"github.com/marmottajr/whatsapp-mcp/internal/store/sqlite"
-	"github.com/marmottajr/whatsapp-mcp/internal/wa"
+	"wa-mcp/internal/killswitch"
+	"wa-mcp/internal/store/sqlite"
+	"wa-mcp/internal/wa"
 )
 
 const (
-	ownPN  = "351900000001@s.whatsapp.net"
+	ownPN  = "1555900000001@s.whatsapp.net"
 	ownLID = "99900000001@lid"
 	group  = "120363000000000001@g.us"
 )
 
-func known(i int) string { return fmt.Sprintf("3519110000%02d@s.whatsapp.net", i) }
+func known(i int) string { return fmt.Sprintf("15559110000%02d@s.whatsapp.net", i) }
 
 // fakeClient — adaptador falso: nunca toca no WhatsApp.
 type fakeClient struct {
@@ -108,8 +108,8 @@ func setup(t *testing.T) *tenv {
 		addChat(known(i), "pn", "dm", true)
 	}
 	addChat(group, "group", "group", false)
-	addChat("351922222222@s.whatsapp.net", "pn", "dm", true)
-	exec(`UPDATE chats SET send_blocked=1 WHERE jid='351922222222@s.whatsapp.net'`)
+	addChat("1555922222222@s.whatsapp.net", "pn", "dm", true)
+	exec(`UPDATE chats SET send_blocked=1 WHERE jid='1555922222222@s.whatsapp.net'`)
 	e := &tenv{db: db, fc: &fakeClient{connected: true}, clock: time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC), dir: dir}
 	e.ks = &killswitch.KS{DB: db, SentinelPath: filepath.Join(dir, "KILL")}
 	e.svc = &Service{DB: db, KS: e.ks, Client: e.fc, Cfg: Config{Enabled: true, Limits: DefaultLimits(), ExemptSelf: true, AllowMarkRead: true},
@@ -238,16 +238,16 @@ func TestNewRecipientQuota(t *testing.T) {
 	e.svc.Cfg.Limits.SameTextMax24h = 0
 	ctx := context.Background()
 	for i := 1; i <= 3; i++ {
-		r, err := e.svc.Execute(ctx, textReq(fmt.Sprintf("+35193000000%d", i), "olá", ""))
+		r, err := e.svc.Execute(ctx, textReq(fmt.Sprintf("+155593000000%d", i), "olá", ""))
 		if err != nil || r.RecipientKind != "new" {
 			t.Fatalf("novo %d: %+v %v", i, r, err)
 		}
 	}
-	if _, err := e.svc.Execute(ctx, textReq("+351930000004", "olá", "")); code(err) != "new_recipient_blocked" {
+	if _, err := e.svc.Execute(ctx, textReq("+1555930000004", "olá", "")); code(err) != "new_recipient_blocked" {
 		t.Fatalf("4.º novo no dia: %v", err)
 	}
 	// já conhecido depois do 1.º envio → passa sem gastar quota
-	if r, err := e.svc.Execute(ctx, textReq("+351930000001", "de novo", "")); err != nil || r.RecipientKind != "known" {
+	if r, err := e.svc.Execute(ctx, textReq("+1555930000001", "de novo", "")); err != nil || r.RecipientKind != "known" {
 		t.Fatalf("repetido: %+v %v", r, err)
 	}
 	// semana: 10
@@ -256,13 +256,13 @@ func TestNewRecipientQuota(t *testing.T) {
 		e.advance(25 * time.Hour)
 		for k := 0; k < 3 && n < 10; k++ {
 			n++
-			if _, err := e.svc.Execute(ctx, textReq(fmt.Sprintf("+3519400000%02d", n), "olá", "")); err != nil {
+			if _, err := e.svc.Execute(ctx, textReq(fmt.Sprintf("+15559400000%02d", n), "olá", "")); err != nil {
 				t.Fatalf("novo %d (dia %d): %v", n, d, err)
 			}
 		}
 	}
 	e.advance(25 * time.Hour)
-	if _, err := e.svc.Execute(ctx, textReq("+351950000011", "olá", "")); code(err) != "new_recipient_blocked" {
+	if _, err := e.svc.Execute(ctx, textReq("+1555950000011", "olá", "")); code(err) != "new_recipient_blocked" {
 		t.Fatalf("11.º na semana: %v", err)
 	}
 }
@@ -271,14 +271,14 @@ func TestValidationAndChatTypes(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	cases := map[string]string{
-		"Mateus Teixeira":                "invalid_argument",
-		"351911000000":                   "invalid_argument",
-		"351911000000:12@s.whatsapp.net": "invalid_argument",
-		"status@broadcast":               "recipient_not_allowed",
-		"12345678@broadcast":             "recipient_not_allowed",
-		"1203630000@newsletter":          "recipient_not_allowed",
-		"351922222222@s.whatsapp.net":    "recipient_not_allowed", // send_blocked
-		"120363999999999999@g.us":        "not_found",             // grupo desconhecido
+		"Contacto Exemplo":                "invalid_argument",
+		"1555911000000":                   "invalid_argument",
+		"1555911000000:12@s.whatsapp.net": "invalid_argument",
+		"status@broadcast":                "recipient_not_allowed",
+		"12345678@broadcast":              "recipient_not_allowed",
+		"1203630000@newsletter":           "recipient_not_allowed",
+		"1555922222222@s.whatsapp.net":    "recipient_not_allowed", // send_blocked
+		"120363999999999999@g.us":         "not_found",             // grupo desconhecido
 	}
 	for to, want := range cases {
 		if _, err := e.svc.Execute(ctx, textReq(to, "x", "")); code(err) != want {

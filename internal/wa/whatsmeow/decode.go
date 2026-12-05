@@ -14,13 +14,13 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/wa"
+	"wa-mcp/internal/wa"
 )
 
 // Decoder converte os payloads brutos (raw_events / blobs de history sync) em tipos canónicos.
 // Puro (sem rede): o mesmo bruto produz sempre o mesmo resultado → `reprocess` reproduz as tabelas.
 type Decoder struct {
-	OwnPN  string // 351…@s.whatsapp.net
+	OwnPN  string // <número>@s.whatsapp.net
 	OwnLID string // …@lid (pode estar vazio)
 }
 

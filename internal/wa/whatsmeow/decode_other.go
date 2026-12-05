@@ -5,7 +5,7 @@ import (
 
 	"go.mau.fi/whatsmeow/types/events"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/wa"
+	"wa-mcp/internal/wa"
 )
 
 // DecodeOther descodifica os raw_events "other:<Tipo>" úteis à ingestão. Tipos desconhecidos → nil.

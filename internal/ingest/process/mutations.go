@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/wa"
+	"wa-mcp/internal/wa"
 )
 
 // applyMutation: edição, apagar-para-todos, reação. Se a mensagem alvo ainda não existe, guarda

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/contract"
-	"github.com/marmottajr/whatsapp-mcp/internal/wa"
+	"wa-mcp/internal/contract"
+	"wa-mcp/internal/wa"
 )
 
 // enqueueWebhook escreve o evento na webhook_outbox NA MESMA transação da mensagem (outbox

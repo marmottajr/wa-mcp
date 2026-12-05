@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/store/sqlite"
+	"wa-mcp/internal/store/sqlite"
 )
 
 // Spike (b): sqlstore do whatsmeow sobre modernc.org/sqlite (dialeto "sqlite") com FK ligadas.

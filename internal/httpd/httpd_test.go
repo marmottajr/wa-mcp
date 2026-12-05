@@ -17,13 +17,13 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/auth"
-	"github.com/marmottajr/whatsapp-mcp/internal/contract"
-	"github.com/marmottajr/whatsapp-mcp/internal/killswitch"
-	"github.com/marmottajr/whatsapp-mcp/internal/mcpserver"
-	"github.com/marmottajr/whatsapp-mcp/internal/signedurl"
-	"github.com/marmottajr/whatsapp-mcp/internal/state"
-	"github.com/marmottajr/whatsapp-mcp/internal/store/sqlite"
+	"wa-mcp/internal/auth"
+	"wa-mcp/internal/contract"
+	"wa-mcp/internal/killswitch"
+	"wa-mcp/internal/mcpserver"
+	"wa-mcp/internal/signedurl"
+	"wa-mcp/internal/state"
+	"wa-mcp/internal/store/sqlite"
 )
 
 type env struct {
@@ -75,7 +75,7 @@ func (h hdrRT) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func connect(t *testing.T, e *env, tok string) (*mcp.ClientSession, error) {
-	c := mcp.NewClient(&mcp.Implementation{Name: "donna-test", Version: "1"}, nil)
+	c := mcp.NewClient(&mcp.Implementation{Name: "agent-test", Version: "1"}, nil)
 	return c.Connect(context.Background(), &mcp.StreamableClientTransport{Endpoint: e.ts.URL + "/mcp", HTTPClient: &http.Client{Transport: hdrRT{tok: tok, ip: "203.0.113.7"}}}, nil)
 }
 
@@ -98,7 +98,7 @@ func rawPost(t *testing.T, e *env, tok string) int {
 func TestMCPContract(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	tok, k, _ := e.keys.Create(ctx, "donna", []string{"read media send admin_read"}, 90)
+	tok, k, _ := e.keys.Create(ctx, "agent", []string{"read media send admin_read"}, 90)
 	s, err := connect(t, e, tok)
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +151,7 @@ func TestMCPContract(t *testing.T) {
 func TestMCPAuth401AndRevocation(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	tok, k, _ := e.keys.Create(ctx, "donna", []string{"read"}, 90)
+	tok, k, _ := e.keys.Create(ctx, "agent", []string{"read"}, 90)
 	if c := rawPost(t, e, ""); c != 401 {
 		t.Fatalf("sem chave: %d", c)
 	}
@@ -211,7 +211,7 @@ func writeCAS(t *testing.T, dir string, content []byte) string {
 func TestSignedMedia(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	_, k, _ := e.keys.Create(ctx, "donna", []string{"media"}, 0)
+	_, k, _ := e.keys.Create(ctx, "agent", []string{"media"}, 0)
 	content := []byte(strings.Repeat("0123456789", 1000))
 	sha := writeCAS(t, e.pub.MediaDir, content)
 	tok, _, _ := e.signer.Sign(signedurl.Claims{Kind: "m", KeyID: k.KeyID, Ref: sha}, time.Minute)

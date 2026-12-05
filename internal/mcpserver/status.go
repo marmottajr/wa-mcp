@@ -7,8 +7,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/contract"
-	"github.com/marmottajr/whatsapp-mcp/internal/killswitch"
+	"wa-mcp/internal/contract"
+	"wa-mcp/internal/killswitch"
 )
 
 type StatusIn struct{}

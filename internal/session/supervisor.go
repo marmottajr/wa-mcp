@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/marmottajr/whatsapp-mcp/internal/alert"
 	"log/slog"
 	"math/rand/v2"
 	"os"
@@ -18,13 +17,14 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"wa-mcp/internal/alert"
 
 	qrcode "github.com/skip2/go-qrcode"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/ingest/raw"
-	"github.com/marmottajr/whatsapp-mcp/internal/killswitch"
-	"github.com/marmottajr/whatsapp-mcp/internal/state"
-	"github.com/marmottajr/whatsapp-mcp/internal/wa"
+	"wa-mcp/internal/ingest/raw"
+	"wa-mcp/internal/killswitch"
+	"wa-mcp/internal/state"
+	"wa-mcp/internal/wa"
 )
 
 type Backoff struct {

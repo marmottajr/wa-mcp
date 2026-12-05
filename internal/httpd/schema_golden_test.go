@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/marmottajr/whatsapp-mcp/internal/contract"
+	"wa-mcp/internal/contract"
 )
 
 // TestToolSchemasGolden: os schemas JSON das ferramentas são estáveis (critério 4 da Etapa 3).

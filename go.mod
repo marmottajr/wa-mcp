@@ -1,4 +1,4 @@
-module github.com/marmottajr/whatsapp-mcp
+module wa-mcp
 
 go 1.26.0
 
