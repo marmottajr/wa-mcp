@@ -138,3 +138,18 @@
     As notificações vieram da sincronização completa inicial (12:48→13:40 BRT, 119 lotes) interrompida e
     retomada a cada reinício/teste meu (13:06–13:26) e das reconexões dos deploys. Para reduzir pedidos ao
     telemóvel, o *media retry* passou a 7 dias / 1 pedido por 2 min. Ver `SYNC_NOTIF.txt` no relatório.
+
+## Registo de 05/12/2026 (fim da tarde) — fecho da Etapa 2 e Etapa 3
+
+31. **Média antiga:** o *media retry* automático fica em ≤ 7 dias; `redownload_media` (pedido explícito, prioridade 0)
+    ignora esse limite (30/h). Cobertura dos 90 dias (30,8 %) aguarda decisão do Marcio (STAGE-REPORT-2).
+32. **Transcrição a pedido:** `get_transcription` enfileira áudios ainda sem transcrição (incluindo histórico), 60/h,
+    `wait_seconds` ≤ 60. A automática continua só para áudios recebidos ao vivo/offline.
+33. **`request_history_backfill` desligado** salvo `WA_MCP_BACKFILL_ENABLED=true` (gera atividade no telemóvel); 1/min, 20/dia.
+34. **Lista de exclusão por CLI:** `wa-mcp chat deny|allow|denied`, efeito imediato (as consultas leem `mcp_denied` a cada pedido).
+35. **Contrato de leitura:** `notice` no topo e `untrusted_content` por item com todo o texto livre; refs `m_<id>`;
+    cursores opacos (24 h); datas sem fuso são rejeitadas (`invalid_argument`).
+36. **Reprocess** corre num contentor à parte e escreve no volume `wa_db` (não no *bind mount* de snapshots, lento no
+    macOS); `ResetDerived` com `foreign_keys=OFF` na cópia. Nota: `messages.quoted_message_id` sem índice (fusões raras).
+37. **Logs:** saída do whatsmeow sempre redigida (texto entre aspas e números longos) e nível WARN; `query` redigida em `tool_calls`.
+38. **Schemas estáveis:** golden test + `docs/MCP-TOOLS.md` gerado (`UPDATE_GOLDEN=1`).

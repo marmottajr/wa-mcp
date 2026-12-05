@@ -13,9 +13,9 @@ e é portável para qualquer máquina com Docker.
 | Etapa | Conteúdo | Estado |
 |---|---|---|
 | 0 | Fundação, Docker, túnel, MCP com autenticação, URLs assinadas | ✅ implementada |
-| 1 | Sessão WhatsApp (whatsmeow), gravação do bruto, supervisor, kill switch automático | ✅ implementada — **à espera do emparelhamento (QR)** |
-| 2 | Ingestão (mensagens, edições, revogações, reações, LID↔PN, FTS5) e média · **2b** transcrição · **2c** webhook | por fazer |
-| 3 | Ferramentas MCP de leitura e média, lista de exclusão, `get_transcription` | por fazer |
+| 1 | Sessão WhatsApp (whatsmeow), gravação do bruto, supervisor, kill switch automático | ✅ em produção (emparelhada) |
+| 2 | Ingestão (mensagens, edições, revogações, reações, LID↔PN, FTS5) e média · **2b** transcrição · **2c** webhook | ✅ em produção — [relatório](docs/STAGE-REPORT-2.md) (webhook desligado até haver URL) |
+| 3 | Ferramentas MCP de leitura e média, lista de exclusão, `get_transcription` | ✅ em produção — [relatório](docs/STAGE-REPORT-3.md) |
 | 4 | Envio com guardas (4a texto/ações; 4b média). Notas de voz/TTS → **fase 2** | por fazer |
 | 5 | Operação: backups locais, alertas, runbooks | por fazer |
 
@@ -129,15 +129,18 @@ CLI (dentro do contentor: `docker compose exec wa-mcp /wa-mcp …`):
 
 ## Ferramentas MCP
 
+Referência completa gerada dos schemas: [docs/MCP-TOOLS.md](docs/MCP-TOOLS.md). Lista de exclusão: `docker compose exec wa-mcp /wa-mcp chat deny|allow <jid>` / `chat denied` (efeito imediato).
+
 Todas as respostas seguem o contrato `untrusted_content` acima. Escopo entre parênteses.
 
 | Ferramenta | Etapa | Estado |
 |---|---|---|
 | `get_connection_status` (read) | 0/1 | ✅ disponível |
-| `list_chats`, `get_chat`, `search_contacts`, `get_contact`, `list_groups`, `get_group_info` (read) | 3 | planeada |
-| `list_messages`, `get_message`, `get_message_context`, `search_messages`, `get_updates`, `request_history_backfill`, `get_archive_stats` (read) | 3 | planeada |
-| `get_transcription(message_id)` (read) — acréscimo de âmbito | 3 (dados da 2b) | planeada |
-| `get_media`, `redownload_media`, `create_upload` (media) | 3 / 4b | planeada |
+| `list_chats`, `get_chat`, `search_contacts`, `get_contact`, `list_groups`, `get_group_info` (read) | 3 | ✅ disponível |
+| `list_messages`, `get_message`, `get_message_context`, `search_messages`, `get_updates`, `request_history_backfill`, `get_archive_stats` (read) | 3 | ✅ disponível (backfill desligado por defeito) |
+| `get_transcription(message_id)` (read) — acréscimo de âmbito | 3 (dados da 2b) | ✅ disponível (também a pedido) |
+| `get_media`, `redownload_media` (media) | 3 | ✅ disponível |
+| `create_upload` (media) | 4b | planeada |
 | `send_text` (DM, **grupos** e **self-chat**), `reply_to_message`, `react_to_message`, `edit_message`, `mark_as_read` (send) | 4a | planeada |
 | `get_send_quota`, `get_audit_log` (admin_read), `engage_kill_switch` (send, só ativa) | 4a | planeada |
 | `send_media` (send) | 4b | planeada |
