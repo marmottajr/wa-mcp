@@ -33,6 +33,8 @@ type Deps struct {
 	WarnExpiryDays int
 	WebhookEnabled bool
 	MediaPaused    func() bool
+	Media          *MediaDeps
+	Backfill       func(ctx context.Context, chatJID string, count int) (anchorRef string, code string)
 }
 
 // ToolNames regista os nomes expostos (usado nos testes de contrato).
@@ -98,7 +100,7 @@ func addTool[In, Out any](s *mcp.Server, d *Deps, name, desc, scope string, h fu
 		if !has(scopes, scope) {
 			code = "forbidden"
 		} else {
-			out, code = h(ctx, in)
+			out, code = h(context.WithValue(ctx, ctxKeyID{}, keyID), in)
 		}
 		if d.DB != nil {
 			_, _ = d.DB.ExecContext(context.Background(), `INSERT INTO tool_calls(ts,key_id,remote_ip,tool,args_redacted,ok,error_code,latency_ms) VALUES(?,?,?,?,?,?,?,?)`,
@@ -131,10 +133,27 @@ func New(d *Deps) *mcp.Server {
 		Instructions: contract.ServerInstructions,
 	})
 	registerStatus(s, d)
+	if d.DB != nil {
+		registerStats(s, d)
+		registerChats(s, d)
+		registerContacts(s, d)
+		registerMessages(s, d)
+		registerSearch(s, d)
+		registerMedia(s, d)
+		registerBackfill(s, d)
+	}
 	return s
 }
 
 // TokenInfo é o que o middleware de autenticação coloca no contexto.
 func TokenInfo(keyID string, scopes []string, ip string, exp time.Time) *mcpauth.TokenInfo {
 	return &mcpauth.TokenInfo{UserID: keyID, Scopes: scopes, Expiration: exp, Extra: map[string]any{"ip": ip}}
+}
+
+type ctxKeyID struct{}
+
+// keyIDFrom: key_id da chamada atual (posto no contexto por addTool).
+func keyIDFrom(ctx context.Context) string {
+	v, _ := ctx.Value(ctxKeyID{}).(string)
+	return v
 }

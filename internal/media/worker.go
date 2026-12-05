@@ -178,6 +178,7 @@ type job struct {
 	fromMe                              bool
 	retrySent                           bool
 	msgTS                               int64
+	explicit                            bool // priority 0 = pedido explícito (redownload_media)
 }
 
 var claimMu sync.Mutex
@@ -198,15 +199,15 @@ func (w *Worker) claim(ctx context.Context) (*job, error) {
 	defer claimMu.Unlock()
 	now := time.Now().UnixMilli()
 	var j job
-	var fromMe int
+	var fromMe, prio int
 	var retrySent sql.NullInt64
 	var mt, dp, fs, es sql.NullString
 	var fl sql.NullInt64
-	err := w.DB.QueryRowContext(ctx, `SELECT dj.id, dj.attempts, dj.media_retry_sent_ts, mm.id, mm.message_id, mm.kind, mm.mimetype, mm.direct_path, mm.file_sha256, mm.file_enc_sha256,
+	err := w.DB.QueryRowContext(ctx, `SELECT dj.id, dj.attempts, dj.priority, dj.media_retry_sent_ts, mm.id, mm.message_id, mm.kind, mm.mimetype, mm.direct_path, mm.file_sha256, mm.file_enc_sha256,
 		mm.media_key, mm.file_length, c.jid, m.sender_jid, m.wa_message_id, m.from_me, m.ts
 		FROM download_jobs dj JOIN message_media mm ON mm.id=dj.message_media_id JOIN messages m ON m.id=mm.message_id JOIN chats c ON c.id=m.chat_id
 		WHERE dj.state IN ('queued','retry_wait') AND dj.next_attempt_ts <= ? ORDER BY dj.priority, dj.next_attempt_ts, dj.id LIMIT 1`, now).Scan(
-		&j.id, &j.attempts, &retrySent, &j.mmID, &j.msgID, &j.kind, &mt, &dp, &fs, &es, &j.mediaKey, &fl, &j.chatJID, &j.sender, &j.waID, &fromMe, &j.msgTS)
+		&j.id, &j.attempts, &prio, &retrySent, &j.mmID, &j.msgID, &j.kind, &mt, &dp, &fs, &es, &j.mediaKey, &fl, &j.chatJID, &j.sender, &j.waID, &fromMe, &j.msgTS)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -214,6 +215,7 @@ func (w *Worker) claim(ctx context.Context) (*job, error) {
 		return nil, err
 	}
 	j.mimetype, j.directPath, j.fileSHA, j.encSHA, j.fileLen, j.fromMe, j.retrySent = mt.String, dp.String, fs.String, es.String, fl.Int64, fromMe == 1, retrySent.Valid
+	j.explicit = prio == 0
 	_, err = w.DB.ExecContext(ctx, `UPDATE download_jobs SET state='running', attempts=attempts+1, lease_until_ts=?, updated_ts=? WHERE id=?`, now+10*60*1000, now, j.id)
 	return &j, err
 }
@@ -267,14 +269,15 @@ func (w *Worker) process(ctx context.Context, j *job) {
 			w.OnDone()
 		}
 	case errors.Is(err, wa.ErrMediaGone):
+		recent := j.explicit || time.Since(time.UnixMilli(j.msgTS)) <= w.RetryMaxAge
 		// CDN já não tem: pedir ao telemóvel que volte a carregar (uma vez, só para média recente e
 		// a ritmo baixo — milhares de pedidos ao telemóvel seriam anormais)
-		if !j.retrySent && time.Since(time.UnixMilli(j.msgTS)) <= w.RetryMaxAge && !w.retryAllowed() {
+		if !j.retrySent && recent && !w.retryAllowed() {
 			_, _ = w.DB.ExecContext(ctx, `UPDATE download_jobs SET state='retry_wait', next_attempt_ts=?, last_error='media_gone', lease_until_ts=NULL, updated_ts=? WHERE id=?`,
 				now+w.RetryInterval.Milliseconds(), now, j.id)
 			return
 		}
-		if j.retrySent || time.Since(time.UnixMilli(j.msgTS)) > w.RetryMaxAge {
+		if j.retrySent || !recent {
 			_, _ = w.DB.ExecContext(ctx, `UPDATE download_jobs SET state='expired', last_error='media_gone', lease_until_ts=NULL, updated_ts=? WHERE id=?`, now, j.id)
 			_, _ = w.DB.ExecContext(ctx, `UPDATE message_media SET download_state='expired' WHERE id=?`, j.mmID)
 			return
@@ -482,4 +485,31 @@ func (w *Worker) ExpireStaleRetries(ctx context.Context) {
 	now := time.Now().UnixMilli()
 	_, _ = w.DB.ExecContext(ctx, `UPDATE message_media SET download_state='expired' WHERE id IN (SELECT message_media_id FROM download_jobs WHERE state='retry_requested' AND next_attempt_ts <= ?)`, now)
 	_, _ = w.DB.ExecContext(ctx, `UPDATE download_jobs SET state='expired', updated_ts=? WHERE state='retry_requested' AND next_attempt_ts <= ?`, now, now)
+}
+
+// Requeue: pedido explícito (ferramenta redownload_media). Volta a pôr a média na fila com
+// prioridade máxima (0); se o CDN já não a tiver, pode pedir media retry ao telemóvel mesmo que seja
+// antiga (o limite de ritmo de pedidos mantém-se). Devolve "already_ready" ou "queued".
+func Requeue(ctx context.Context, db *sql.DB, messageMediaID int64) (string, error) {
+	var state string
+	if err := db.QueryRowContext(ctx, `SELECT download_state FROM message_media WHERE id=?`, messageMediaID).Scan(&state); err != nil {
+		return "", err
+	}
+	if state == "done" {
+		return "already_ready", nil
+	}
+	now := time.Now().UnixMilli()
+	r, err := db.ExecContext(ctx, `UPDATE download_jobs SET state='queued', priority=0, attempts=0, next_attempt_ts=?, media_retry_sent_ts=NULL, lease_until_ts=NULL, updated_ts=?
+		WHERE message_media_id=? AND state<>'running'`, now, now, messageMediaID)
+	if err != nil {
+		return "", err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		if _, err := db.ExecContext(ctx, `INSERT OR IGNORE INTO download_jobs (message_media_id, state, priority, next_attempt_ts, created_ts, updated_ts) VALUES (?, 'queued', 0, ?, ?, ?)`,
+			messageMediaID, now, now, now); err != nil {
+			return "", err
+		}
+	}
+	_, err = db.ExecContext(ctx, `UPDATE message_media SET download_state='pending' WHERE id=? AND download_state IN ('expired','failed')`, messageMediaID)
+	return "queued", err
 }

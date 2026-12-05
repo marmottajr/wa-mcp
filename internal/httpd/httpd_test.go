@@ -32,6 +32,7 @@ type env struct {
 	signer *signedurl.Signer
 	pub    *Public
 	dir    string
+	deps   *mcpserver.Deps
 }
 
 func setup(t *testing.T) *env {
@@ -54,7 +55,7 @@ func setup(t *testing.T) *env {
 		MediaDir: filepath.Join(dir, "media"), UploadsDir: filepath.Join(dir, "uploads"), ProxyHdr: "CF-Connecting-IP", MaxMCPBody: 4 << 20}
 	ts := httptest.NewServer(p.Handler())
 	t.Cleanup(ts.Close)
-	return &env{ts: ts, keys: keys, signer: sg, pub: p, dir: dir}
+	return &env{ts: ts, keys: keys, signer: sg, pub: p, dir: dir, deps: deps}
 }
 
 type hdrRT struct {

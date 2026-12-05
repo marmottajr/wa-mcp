@@ -16,6 +16,7 @@ import (
 
 	"github.com/marmottajr/whatsapp-mcp/internal/config"
 	"github.com/marmottajr/whatsapp-mcp/internal/groups"
+	"github.com/marmottajr/whatsapp-mcp/internal/httpd"
 	"github.com/marmottajr/whatsapp-mcp/internal/ingest/process"
 	"github.com/marmottajr/whatsapp-mcp/internal/ingest/raw"
 	"github.com/marmottajr/whatsapp-mcp/internal/mcpserver"
@@ -75,6 +76,29 @@ func startStage2(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Ada
 		mw.OnDone = tr.Wake
 	}
 	deps.MediaPaused = mw.Paused
+	deps.Media = &mcpserver.MediaDeps{Signer: signer(cfg), PublicBaseURL: cfg.Server.PublicBaseURL, InlineMax: cfg.MCP.InlineMaxBytes, MaxDownload: 100 << 20,
+		CASPath: func(sha string) string { return httpd.CASPath(cfg.Paths.MediaDir, sha) },
+		Requeue: func(ctx context.Context, id int64) (string, error) { return media.Requeue(ctx, db, id) }, Wake: mw.Wake}
+	// request_history_backfill: pede histórico ao telemóvel → desligada por defeito (notificações no telemóvel)
+	if os.Getenv("WA_MCP_BACKFILL_ENABLED") == "true" {
+		deps.Backfill = func(ctx context.Context, chatJID string, count int) (string, string) {
+			if !online() {
+				return "", "not_connected"
+			}
+			var id, ts int64
+			var waID, sender string
+			var fromMe int
+			err := db.QueryRowContext(ctx, `SELECT m.id, m.wa_message_id, m.sender_jid, m.from_me, m.ts FROM messages m JOIN chats c ON c.id=m.chat_id
+				WHERE c.jid=? ORDER BY m.ts, m.id LIMIT 1`, chatJID).Scan(&id, &waID, &sender, &fromMe, &ts)
+			if err != nil {
+				return "", "not_found"
+			}
+			if err := ad.RequestHistory(ctx, chatJID, waID, sender, fromMe == 1, ts, count); err != nil {
+				return "", "internal"
+			}
+			return fmt.Sprintf("m_%d", id), ""
+		}
+	}
 
 	proc := &process.Processor{DB: db, RawDir: cfg.Paths.RawDir, DecodeReceipt: wm.DecodeReceipt, DecodeOther: wm.DecodeOther, Log: log,
 		Opt: process.Options{WebhookEnabled: whk != nil, WebhookTypes: cfg.Webhook.Types, WebhookIncludeFromMe: cfg.Webhook.IncludeFromMe,

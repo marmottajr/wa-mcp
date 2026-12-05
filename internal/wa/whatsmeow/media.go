@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/types"
@@ -98,4 +99,20 @@ func (a *Adapter) GroupInfo(ctx context.Context, jid string) (*wa.GroupMeta, err
 		out.Participants = append(out.Participants, wa.Participant{JID: js(p.JID), Role: role})
 	}
 	return out, nil
+}
+
+// RequestHistory pede ao telemóvel `count` mensagens anteriores à âncora (history sync on demand).
+// Só é chamado pela ferramenta request_history_backfill (desligada por defeito).
+func (a *Adapter) RequestHistory(ctx context.Context, chatJID, anchorID, anchorSender string, anchorFromMe bool, anchorTS int64, count int) error {
+	chat, err := types.ParseJID(chatJID)
+	if err != nil {
+		return err
+	}
+	info := &types.MessageInfo{ID: anchorID, Timestamp: time.UnixMilli(anchorTS),
+		MessageSource: types.MessageSource{Chat: chat, IsFromMe: anchorFromMe, IsGroup: chat.Server == types.GroupServer}}
+	if s, err := types.ParseJID(anchorSender); err == nil {
+		info.Sender = s
+	}
+	_, err = a.cli.SendPeerMessage(ctx, a.cli.BuildHistorySyncRequest(info, count))
+	return err
 }

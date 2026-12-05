@@ -12,7 +12,7 @@ import (
 // Dump "natural": as mesmas tabelas, mas com ids internos substituídos por chaves naturais
 // (jid do chat, id WhatsApp + remetente, jid mínimo da identidade). Assim a comparação vivo vs
 // reprocess não depende da ordem em que as linhas foram criadas (ids autoincrementais).
-const mk = `(SELECT c.jid||'|'||m.wa_message_id||'|'||m.sender_jid FROM messages m JOIN chats c ON c.id=m.chat_id WHERE m.id=%s)`
+const mk = `(SELECT cq.jid||'|'||mq.wa_message_id||'|'||mq.sender_jid FROM messages mq JOIN chats cq ON cq.id=mq.chat_id WHERE mq.id=%s)`
 const ik = `(SELECT min(jx.jid) FROM jids jx WHERE jx.identity_id=%s)`
 
 func k(tpl, col string) string { return fmt.Sprintf(tpl, col) }
