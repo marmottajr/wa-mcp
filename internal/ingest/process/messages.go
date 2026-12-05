@@ -45,21 +45,22 @@ func (t *txn) learnAlt(i wa.MsgInfo) {
 }
 
 type existing struct {
-	id      int64
-	typ     string
-	revoked bool
-	status  string
+	id          int64
+	typ         string
+	revoked     bool
+	status      string
+	placeholder bool // criada a partir de uma edição sem original
 }
 
 func (t *txn) findMessage(chatID int64, waID string) (*existing, error) {
 	var e existing
-	var rv, st *string
+	var st, sys *string
 	var rts *int64
-	err := t.QueryRow(`SELECT id, type, revoked_ts, status FROM messages WHERE chat_id=? AND wa_message_id=? ORDER BY id LIMIT 1`, chatID, waID).Scan(&e.id, &e.typ, &rts, &st)
+	err := t.QueryRow(`SELECT id, type, revoked_ts, status, system_event_json FROM messages WHERE chat_id=? AND wa_message_id=? ORDER BY id LIMIT 1`, chatID, waID).Scan(&e.id, &e.typ, &rts, &st, &sys)
 	if err != nil {
 		return nil, nil //nolint:nilerr // sem linhas
 	}
-	_ = rv
+	e.placeholder = sys != nil && *sys == placeholderJSON
 	e.revoked = rts != nil
 	if st != nil {
 		e.status = *st
@@ -220,7 +221,22 @@ func (t *txn) insertChildren(id, chatID int64, chatJID, sender string, info wa.M
 // mergeMessage: a mesma mensagem chegou outra vez (ao vivo + histórico, reentrega, placeholder).
 func (t *txn) mergeMessage(ex *existing, info wa.MsgInfo, m *wa.Message, source string, tsMS int64) error {
 	t.p.Metrics.add(func(x *Metrics) { x.MsgUpdated++ })
-	if (ex.typ == "revoked" || ex.typ == "undecryptable") && m.Type != "revoked" && m.Type != "undecryptable" {
+	if ex.placeholder && m.Type != "revoked" && m.Type != "undecryptable" {
+		// chegou o original de uma edição: texto original + tipo + média; o texto atual mantém-se
+		if _, err := t.Exec(`UPDATE messages SET type=?, text=?, caption=COALESCE(caption, ?), system_event_json=NULL, ts=?, is_view_once=?, is_forwarded=?,
+			quoted_wa_id=COALESCE(quoted_wa_id, ?), updated_ts=? WHERE id=?`, m.Type, nz(m.Text), nz(m.Caption), tsMS, b2i(m.IsViewOnce), b2i(m.IsForwarded),
+			nz(m.QuotedID), t.now, ex.id); err != nil {
+			return err
+		}
+		if _, err := t.Exec(`UPDATE message_revisions SET text=?, caption=?, edited_ts=? WHERE message_id=? AND rev_no=0`, nz(m.Text), nz(m.Caption), tsMS, ex.id); err != nil {
+			return err
+		}
+		mm := *m
+		mm.Reactions = nil
+		if err := t.insertChildrenNoHooks(ex.id, &mm, source, tsMS); err != nil {
+			return err
+		}
+	} else if (ex.typ == "revoked" || ex.typ == "undecryptable") && m.Type != "revoked" && m.Type != "undecryptable" {
 		// o conteúdo chegou depois do placeholder (ex.: histórico só tinha o stub)
 		if _, err := t.Exec(`UPDATE messages SET type=?, text=?, current_text=COALESCE(current_text, ?), caption=?, link_preview_json=?, system_event_json=?,
 			is_view_once=?, is_forwarded=?, updated_ts=? WHERE id=?`, m.Type, nz(m.Text), nz(m.Text), nz(m.Caption), nz(m.LinkPreviewJSON), nz(m.SystemEventJSON),

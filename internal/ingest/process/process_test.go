@@ -443,3 +443,26 @@ func TestDMReactionTargetChat(t *testing.T) {
 		t.Fatalf("emoji=%s", v)
 	}
 }
+
+func TestHistoryEditWithoutOriginal(t *testing.T) {
+	e := newEnv(t, Options{})
+	edit := wa.Parsed{Info: wa.MsgInfo{ChatJID: ana, SenderJID: ana, WAMessageID: "EDX", TS: t0.Add(time.Minute)}, EditTS: t0.Add(time.Minute),
+		Mut: &wa.Mutation{Kind: "edit", TargetID: "ORIG", TargetSender: ana, Text: "texto novo"}}
+	e.history(wa.HistoryBatch{SyncType: "RECENT", Conversations: []wa.HistoryConversation{{ChatJID: ana, Messages: []wa.Parsed{edit}}}})
+	e.run()
+	if v := e.one(`SELECT coalesce(text,'∅') || '|' || current_text || '|' || (edited_ts IS NOT NULL) || '|' || (system_event_json IS NOT NULL) FROM messages WHERE wa_message_id='ORIG'`); v != "∅|texto novo|1|1" {
+		t.Fatalf("placeholder=%s", v)
+	}
+	if v := e.one(`SELECT count(*) FROM pending_mutations`); v != "0" {
+		t.Fatal("ficou pendente")
+	}
+	// o original aparece num lote posterior
+	e.history(wa.HistoryBatch{SyncType: "FULL", Conversations: []wa.HistoryConversation{{ChatJID: ana, Messages: []wa.Parsed{msg(ana, ana, "ORIG", "texto antigo", t0, false), edit}}}})
+	e.run()
+	if v := e.one(`SELECT text || '|' || current_text || '|' || (system_event_json IS NULL) || '|' || count(*) FROM messages WHERE wa_message_id='ORIG'`); v != "texto antigo|texto novo|1|1" {
+		t.Fatalf("fundida=%s", v)
+	}
+	if v := e.one(`SELECT text FROM message_revisions WHERE rev_no=0`); v != "texto antigo" {
+		t.Fatalf("rev0=%s", v)
+	}
+}

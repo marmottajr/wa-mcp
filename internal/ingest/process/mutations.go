@@ -44,6 +44,16 @@ func (t *txn) applyMutation(pm *wa.Parsed) error {
 		return err
 	}
 	ex, _ := t.findMessage(chatID, mu.TargetID)
+	if ex == nil && mu.Kind == "edit" && pm.Info.FromHistory {
+		// O history sync traz muitas edições SEM a mensagem original (confirmado nos blobs). Guarda-se a
+		// mensagem com o id original, o texto atual e marcada como "original indisponível"; se o original
+		// chegar depois, funde-se (mergeMessage preenche o texto original e a média).
+		id, err := t.editPlaceholder(chatID, pm)
+		if err != nil {
+			return err
+		}
+		return t.mutate(id, chatID, pm)
+	}
 	if ex == nil {
 		b, _ := json.Marshal(pm)
 		var rawID any
@@ -239,4 +249,37 @@ func (p *Processor) RetryPending(ctx context.Context) (applied int, err error) {
 	var after int
 	_ = p.DB.QueryRowContext(ctx, `SELECT count(*) FROM pending_mutations`).Scan(&after)
 	return before - after, nil
+}
+
+const placeholderJSON = `{"placeholder":"edit_without_original"}`
+
+func (t *txn) editPlaceholder(chatID int64, pm *wa.Parsed) (int64, error) {
+	mu := pm.Mut
+	sender := mu.TargetSender
+	fromMe := mu.TargetFromMe
+	if fromMe || sender == "" {
+		if fromMe {
+			sender = t.p.OwnPN
+		} else {
+			sender = pm.Info.SenderJID
+		}
+	}
+	sender = t.canon(sender)
+	if _, err := t.ensureJID(sender); err != nil {
+		return 0, err
+	}
+	typ := "text"
+	if mu.Text == "" {
+		typ = "unknown" // edição de legenda: o tipo de média original não veio
+	}
+	ts := pm.Info.TS.UnixMilli()
+	r, err := t.Exec(`INSERT INTO messages (chat_id, wa_message_id, sender_jid, from_me, ts, type, system_event_json, source, created_ts, updated_ts)
+		VALUES (?,?,?,?,?,?,?, 'history_sync', ?, ?)`, chatID, mu.TargetID, sender, b2i(fromMe), ts, typ, placeholderJSON, t.now, t.now)
+	if err != nil {
+		return 0, err
+	}
+	id, _ := r.LastInsertId()
+	t.p.Metrics.add(func(x *Metrics) { x.MsgInserted++ })
+	_, err = t.Exec(`UPDATE chats SET last_message_ts=?, last_message_id=? WHERE id=? AND (last_message_ts IS NULL OR last_message_ts <= ?)`, ts, id, chatID, ts)
+	return id, err
 }
