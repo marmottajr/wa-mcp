@@ -5,7 +5,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
-set -a; . ./.env; set +a
+set -a; . "${WA_MCP_ENV_FILE:-./.env}"; set +a
 : "${DATA_DIR:?DATA_DIR em falta no .env}"
 : "${BACKUP_DIR:?BACKUP_DIR em falta no .env}"
 case "$BACKUP_DIR" in /Volumes/Dock/wa-mcp-backup) ;; *) echo "ERRO: BACKUP_DIR tem de ser /Volumes/Dock/wa-mcp-backup (decisão do Marcio: só esse disco, sem nuvem)" >&2; exit 78 ;; esac

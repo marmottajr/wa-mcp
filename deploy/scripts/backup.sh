@@ -25,7 +25,7 @@ do_db() {
   local j id added
   j="$(rrdata backup --json --tag db --host wa-mcp --exclude '*.db' --exclude '*.db-*' --exclude '.tmp-*' --exclude '*.part' /data/snapshots /cfg/config.toml 2>>"$LOG")" \
     || { report db 0 "restic backup (db) falhou" 0 "" 0; fail "restic backup (db) falhou"; }
-  id="$(echo "$j" | json_field snapshot_id)"; added="$(echo "$j" | json_field data_added)"
+  id="$(echo "$j" | json_field snapshot_id)"; id="${id:0:8}"; added="$(echo "$j" | json_field data_added)"
   log "restic db: snapshot ${id:-?}, +${added:-0} bytes"
   report db 1 "restic db ok" "${added:-0}" "${id:-}" $(( ($(date +%s) - s0) * 1000 ))
   rrdata forget --tag db --group-by host,tags $RET --prune >>"$LOG" 2>&1 || log "aviso: forget/prune (db) falhou"
@@ -34,7 +34,7 @@ do_files() {
   local s0=$(date +%s) j id added
   j="$(rrdata backup --json --tag files --host wa-mcp /data/media /data/raw 2>>"$LOG")" \
     || { report files 0 "restic backup (files) falhou" 0 "" 0; fail "restic backup (files) falhou"; }
-  id="$(echo "$j" | json_field snapshot_id)"; added="$(echo "$j" | json_field data_added)"
+  id="$(echo "$j" | json_field snapshot_id)"; id="${id:0:8}"; added="$(echo "$j" | json_field data_added)"
   log "restic files: snapshot ${id:-?}, +${added:-0} bytes"
   report files 1 "restic files ok" "${added:-0}" "${id:-}" $(( ($(date +%s) - s0) * 1000 ))
   rrdata forget --tag files --group-by host,tags --keep-hourly 24 $RET --prune >>"$LOG" 2>&1 || log "aviso: forget/prune (files) falhou"

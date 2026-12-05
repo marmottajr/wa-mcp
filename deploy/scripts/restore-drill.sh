@@ -35,7 +35,13 @@ RS restore "$DB_SNAP" --target "/b/$DRILL_REL/db" >>"$LOG" 2>&1 || fail "restic 
 RS restore "$FILES_SNAP" --target "/b/$DRILL_REL/files" >>"$LOG" 2>&1 || fail "restic restore (files) falhou"
 
 # contagem de ficheiros: snapshot vs restaurado
-SNAP_N="$(restic_plain stats "$FILES_SNAP" --mode restore-size --json 2>>"$LOG" | python3 -c 'import json,sys;print(json.load(sys.stdin)["total_file_count"])')"
+SNAP_N="$(restic_plain ls "$FILES_SNAP" --json 2>>"$LOG" | python3 -c 'import json,sys
+n=0
+for l in sys.stdin:
+    try: d=json.loads(l)
+    except Exception: continue
+    if d.get("type")=="file": n+=1
+print(n)')"
 REST_N="$(rr --mount "$D,ro" --entrypoint sh "$RESTIC_IMAGE" -c "find /b/$DRILL_REL/files -type f | wc -l" | tr -d ' ')"
 log "ficheiros (média+bruto): snapshot=$SNAP_N restaurados=$REST_N"
 [ "$SNAP_N" = "$REST_N" ] || fail "contagem de ficheiros difere ($SNAP_N != $REST_N)"

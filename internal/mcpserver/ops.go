@@ -67,5 +67,5 @@ func DiskUsage(path string) (usedPct, freeGiB float64) {
 		return 0, 0
 	}
 	used := 1 - float64(s.Bavail)/float64(s.Blocks)
-	return float64(int(used*1000)) / 10, float64(int(float64(s.Bavail)*float64(s.Bsize)/(1<<30)*10)) / 10
+	return float64(int(used*1000)) / 10, float64(int(freeBytes(&s)/(1<<30)*10)) / 10
 }

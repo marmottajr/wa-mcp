@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"github.com/marmottajr/whatsapp-mcp/internal/alert"
 	"os"
 	"path/filepath"
 	"strings"
@@ -162,5 +163,36 @@ func TestSniff(t *testing.T) {
 	}
 	if Ext("application/x-evil/../", "document") != "bin" {
 		t.Fatal("ext")
+	}
+}
+
+// Etapa 5: a pausa por disco cheio abre um alerta persistente e fecha-o ao retomar; os jobs ficam em fila (não falham).
+func TestDiskFullAlertLifecycle(t *testing.T) {
+	db, dir := setup(t)
+	addMedia(t, db, 1, "image", "/a", []byte("x"))
+	hub := &alert.Hub{DB: db}
+	alert.SetDefault(hub)
+	defer alert.SetDefault(nil)
+	used := 0.96
+	w := &Worker{DB: db, MediaDir: dir, Client: &fakeClient{data: map[string][]byte{"/a": []byte("x")}}, DiskUsage: func(string) (float64, error) { return used, nil }}
+	w.init()
+	if w.checkDisk() {
+		t.Fatal("devia pausar")
+	}
+	al := hub.OpenAlerts(context.Background())
+	if len(al) != 1 || al[0].Code != "media_paused_disk_full" || al[0].Level != "ALTO" {
+		t.Fatalf("%+v", al)
+	}
+	var queued int
+	_ = db.QueryRow(`SELECT count(*) FROM download_jobs WHERE state='queued'`).Scan(&queued)
+	if queued != 1 {
+		t.Fatalf("jobs em fila=%d", queued)
+	}
+	used = 0.50
+	if !w.checkDisk() {
+		t.Fatal("devia retomar")
+	}
+	if al = hub.OpenAlerts(context.Background()); len(al) != 0 {
+		t.Fatalf("alerta ficou aberto: %+v", al)
 	}
 }
