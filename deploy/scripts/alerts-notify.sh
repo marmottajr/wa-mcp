@@ -4,7 +4,7 @@
 # duas execuções seguidas, avisa uma vez. Corre de 5 em 5 min por launchd (install-launchd.sh).
 set -uo pipefail
 export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:$PATH"
-ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; . "$ROOT/deploy/scripts/lib-admin.sh"
+. "$(dirname "$0")/lib-admin.sh"
 STATE="$HOME/.wa-mcp-alerts-seen"; FAILS="$HOME/.wa-mcp-alerts-fails"; LOG="$HOME/Library/Logs/wa-mcp-alerts.log"
 mkdir -p "$(dirname "$LOG")"
 notify() { osascript -e "display notification \"$2\" with title \"wa-mcp: $1\"" >/dev/null 2>&1 || true; }
