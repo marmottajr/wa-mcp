@@ -98,6 +98,9 @@ func (s *Supervisor) halt(reason string) {
 // IMPORTANTE: o conteúdo das mensagens NÃO é inspecionado aqui; nenhuma mensagem recebida
 // (nem do próprio número, nem do self-chat) dispara qualquer ação — só é gravada.
 func (s *Supervisor) Handle(ctx context.Context, ev wa.Event) error {
+	if ev.Kind != wa.EvMessage && ev.Kind != wa.EvReceipt && ev.Kind != wa.EvUndecryptable { // nunca o conteúdo
+		s.Log.Info("wa event", "kind", ev.Kind, "subtype", ev.Subtype, "detail", ev.Detail)
+	}
 	switch ev.Kind {
 	case wa.EvMessage, wa.EvUndecryptable, wa.EvReceipt, wa.EvOther:
 		_, err := s.Raw.SaveEvent(ctx, ev)
@@ -293,6 +296,7 @@ func (s *Supervisor) connectLoop(ctx context.Context) error {
 		err := s.Adapter.Connect(cctx)
 		cancel()
 		if err != nil && !strings.Contains(err.Error(), "already connected") {
+			s.Log.Warn("connect error", "err", err)
 			s.logConn(ctx, "connect_error", err.Error())
 			s.State.Disconnected("offline", "connect error")
 		}

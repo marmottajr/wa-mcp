@@ -24,6 +24,8 @@ import (
 	"text/tabwriter"
 	"time"
 
+	waLog "go.mau.fi/whatsmeow/util/log"
+
 	"github.com/marmottajr/whatsapp-mcp/internal/auth"
 	"github.com/marmottajr/whatsapp-mcp/internal/config"
 	"github.com/marmottajr/whatsapp-mcp/internal/httpd"
@@ -160,7 +162,7 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 			die("%v", err)
 		}
 		_ = os.Chmod(filepath.Join(cfg.Paths.DBDir, "session.db"), 0o600)
-		ad, err := wm.New(ctx, sdb, wm.Options{DeviceName: cfg.WA.DeviceName, PlatformType: cfg.WA.PlatformType, RequireFullSync: cfg.WA.RequireFullSync})
+		ad, err := wm.New(ctx, sdb, wm.Options{DeviceName: cfg.WA.DeviceName, PlatformType: cfg.WA.PlatformType, RequireFullSync: cfg.WA.RequireFullSync, Log: waLogger()})
 		if err != nil {
 			die("whatsmeow: %v", err)
 		}
@@ -201,6 +203,16 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 	defer c()
 	_ = srv.Shutdown(sctx)
 	_ = adm.Shutdown(sctx)
+}
+
+// waLogger: logs da biblioteca (WARN por defeito; WA_MCP_WA_LOG=INFO|DEBUG para diagnóstico).
+// Nunca usar DEBUG de forma permanente: pode incluir metadados de stanzas.
+func waLogger() waLog.Logger {
+	lvl := os.Getenv("WA_MCP_WA_LOG")
+	if lvl == "" {
+		lvl = "WARN"
+	}
+	return waLog.Stdout("wa", lvl, false)
 }
 
 func controlDir(cfg *config.Config) string {
