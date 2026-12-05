@@ -405,12 +405,26 @@ func TestReprocessDeterministic(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	natBefore, natLinesBefore, err := NaturalDump(context.Background(), e.db)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := ResetDerived(context.Background(), e.db); err != nil {
 		t.Fatal(err)
 	}
 	e.p.Replay = true
 	e.run()
 	after, _ := Dump(context.Background(), e.db)
+	natAfter, natLinesAfter, err := NaturalDump(context.Background(), e.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range natBefore {
+		oa, ob := DiffCounts(natLinesBefore[natBefore[i].Table], natLinesAfter[natAfter[i].Table])
+		if natBefore[i] != natAfter[i] || oa != 0 || ob != 0 {
+			t.Errorf("natural %s: %+v != %+v (%d/%d)", natBefore[i].Table, natBefore[i], natAfter[i], oa, ob)
+		}
+	}
 	for i := range before {
 		if before[i] != after[i] {
 			t.Errorf("%s: %+v != %+v", before[i].Table, before[i], after[i])

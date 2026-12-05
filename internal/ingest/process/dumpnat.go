@@ -23,9 +23,9 @@ var NaturalDumpSpec = []struct{ table, query string }{
 	{"lid_pn_map", `SELECT lid_jid, pn_jid FROM lid_pn_map ORDER BY 1,2`},
 	{"contact_names", `SELECT ` + k(ik, "n.identity_id") + `, source, name FROM contact_names n ORDER BY 1,2,3`},
 	{"chats", `SELECT jid, type, name, description, ephemeral_seconds, is_archived, is_pinned, last_message_ts FROM chats ORDER BY 1`},
-	{"chat_participants", `SELECT c.jid, p.jid, role, joined_ts, left_ts FROM chat_participants p JOIN chats c ON c.id=p.chat_id ORDER BY 1,2,4`},
-	{"messages", `SELECT c.jid, m.wa_message_id, m.sender_jid, from_me, ts, type, text, current_text, caption, quoted_wa_id, ` + k(mk, "m.quoted_message_id") +
-		`, is_forwarded, is_view_once, m.ephemeral_seconds, status, edited_ts, revoked_ts, starred, source FROM messages m JOIN chats c ON c.id=m.chat_id ORDER BY 1,2,3`},
+	{"chat_participants", `SELECT c.jid, p.jid, p.role, p.joined_ts, p.left_ts FROM chat_participants p JOIN chats c ON c.id=p.chat_id ORDER BY 1,2,4`},
+	{"messages", `SELECT c.jid, m.wa_message_id, m.sender_jid, m.from_me, m.ts, m.type, m.text, m.current_text, m.caption, m.quoted_wa_id, ` + k(mk, "m.quoted_message_id") +
+		`, m.is_forwarded, m.is_view_once, m.ephemeral_seconds, m.status, m.edited_ts, m.revoked_ts, m.starred, m.source FROM messages m JOIN chats c ON c.id=m.chat_id ORDER BY 1,2,3`},
 	{"message_revisions", `SELECT ` + k(mk, "r.message_id") + `, rev_no, text, caption, edited_ts FROM message_revisions r ORDER BY 1,2`},
 	{"reactions", `SELECT ` + k(mk, "r.message_id") + `, reactor_jid, emoji, ts FROM reactions r ORDER BY 1,2`},
 	{"receipts", `SELECT ` + k(mk, "r.message_id") + `, jid, type, ts FROM receipts r ORDER BY 1,2,3`},
