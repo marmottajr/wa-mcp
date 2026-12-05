@@ -89,6 +89,8 @@ func main() {
 		cmdKey(ctx, cfg, args)
 	case "killswitch":
 		cmdKill(ctx, cfg, args)
+	case "chat":
+		cmdChat(ctx, cfg, args)
 	case "pairing-window":
 		cmdPairWindow(cfg, args)
 	case "pair-code":
@@ -385,6 +387,50 @@ func cmdKill(ctx context.Context, cfg *config.Config, args []string) {
 		s, _ := ks.Get(ctx)
 		b, _ := json.Marshal(s)
 		fmt.Println(string(b))
+	}
+}
+
+// cmdChat: lista de exclusão do MCP (chats.mcp_denied) — efeito imediato, sem reiniciar.
+// Uso: wa-mcp chat deny <jid> | allow <jid> | denied
+func cmdChat(ctx context.Context, cfg *config.Config, args []string) {
+	db := openArchive(ctx, cfg)
+	defer db.Close()
+	if len(args) == 0 {
+		args = []string{"denied"}
+	}
+	switch args[0] {
+	case "deny", "allow":
+		if len(args) != 2 {
+			die("uso: wa-mcp chat %s <jid>", args[0])
+		}
+		v := 0
+		if args[0] == "deny" {
+			v = 1
+		}
+		r, err := db.ExecContext(ctx, `UPDATE chats SET mcp_denied=? WHERE jid=?`, v, args[1])
+		if err != nil {
+			die("%v", err)
+		}
+		if n, _ := r.RowsAffected(); n == 0 {
+			die("chat %s não existe no arquivo", args[1])
+		}
+		fmt.Printf("%s: mcp_denied=%d\n", args[1], v)
+	case "denied":
+		rows, err := db.QueryContext(ctx, `SELECT jid, type FROM chats WHERE mcp_denied=1 ORDER BY jid`)
+		if err != nil {
+			die("%v", err)
+		}
+		defer rows.Close()
+		n := 0
+		for rows.Next() {
+			var j, t string
+			rows.Scan(&j, &t)
+			fmt.Println(j, t)
+			n++
+		}
+		fmt.Printf("%d chat(s) na lista de exclusão\n", n)
+	default:
+		die("uso: wa-mcp chat deny <jid> | allow <jid> | denied")
 	}
 }
 

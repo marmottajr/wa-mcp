@@ -77,7 +77,7 @@ func redact(in any) string {
 	for k, v := range m {
 		if s, ok := v.(string); ok {
 			lk := strings.ToLower(k)
-			if strings.Contains(lk, "text") || strings.Contains(lk, "caption") || strings.Contains(lk, "base64") || strings.Contains(lk, "reason") {
+			if strings.Contains(lk, "text") || strings.Contains(lk, "caption") || strings.Contains(lk, "base64") || strings.Contains(lk, "reason") || lk == "query" {
 				m[k] = fmt.Sprintf("<%d chars>", len([]rune(s)))
 			} else if len(s) > 120 {
 				m[k] = s[:120]
