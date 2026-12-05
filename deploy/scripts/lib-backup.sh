@@ -11,8 +11,8 @@ set -a; . "${WA_MCP_ENV_FILE:-./.env}"; set +a
 case "$BACKUP_DIR" in /Volumes/Dock/wa-mcp-backup) ;; *) echo "ERRO: BACKUP_DIR tem de ser /Volumes/Dock/wa-mcp-backup (decisão do Marcio: só esse disco, sem nuvem)" >&2; exit 78 ;; esac
 RESTIC_IMAGE="${RESTIC_IMAGE:-restic/restic:0.20.0}"
 APP_IMAGE="wa-mcp:${TAG:-dev}"
-REPO_SUB="restic-repo"            # $BACKUP_DIR/restic-repo
-PWFILE="$ROOT/secrets/restic_password"
+REPO_SUB="${REPO_SUB:-restic-repo}"   # $BACKUP_DIR/restic-repo (REPO_SUB só se altera em ensaios)
+PWFILE="${PWFILE:-$ROOT/secrets/restic_password}"
 LOG="${WA_MCP_BACKUP_LOG:-$HOME/Library/Logs/wa-mcp-backup.log}"
 mkdir -p "$(dirname "$LOG")"
 

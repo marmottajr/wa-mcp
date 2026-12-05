@@ -184,3 +184,26 @@
     determinístico no *reprocess*; a média enviada vai para o CAS (`media_files`).
 49. **`edit_message`:** só texto próprio, ≤ 15 min (`details.rule` `only_own_text` / `edit_window_15min`).
     `reply_to_message`: a citação tem de ser do mesmo chat. `mark_as_read`: por defeito até à última recebida (≤ 7 dias).
+
+## Registo de 05/12/2026 (noite) — Etapa 5 (operação e endurecimento)
+
+50. **Backup = `wa-mcp snapshot` + restic em contentor.** O banco nunca é copiado vivo: `VACUUM INTO` → `integrity_check` → contagens por tabela →
+    zstd → manifesto (sha256, contagens, `events_feed` max seq) em `$DATA_DIR/snapshots/` (14 mais recentes; só `archive-*.db.zst`). O restic
+    (`restic/restic:0.20.0`, sem rede, `--mount` para nunca criar pastas no disco interno) copia snapshots + `config.toml` (tag `db`) e média + bruto
+    (tag `files`) para `/Volumes/Dock/wa-mcp-backup/restic-repo`. Fora do backup: `session.db`, `secrets/`, `uploads/`, `pair/`, `control/`.
+    O restic corre em Docker (e não via Homebrew) porque o Docker já é obrigatório, já tem acesso ao Dock e o launchd não precisa de ler `/Volumes/Dock`.
+51. **Retenção:** tag `db` 7 diários/8 semanais/24 mensais/5 anuais; `files` + 24 horários; `forget --prune` em cada execução; `restic check
+    --read-data-subset=5%` no dia 1. Agendamento: LaunchAgents do utilizador (`gui/<uid>`): diário 04:00, média de hora a hora (:17, ≈ 3 s), drill mensal (dia 2, 05:30; a spec dizia trimestral, é barato), vigilante 5 min.
+52. **Restore drill completo e isolado** (`restore-drill.sh`): restaura tudo do restic para uma pasta temporária no Dock, repõe o banco num volume Docker
+    novo num contentor sem rede e verifica integridade, sha256, contagem de TODAS as tabelas, FTS5, `events_feed`, 200 hashes de média, contagem de ficheiros e `migrate`.
+    `restore.sh` (real) nunca apaga: move o `archive.db` antigo para `replaced-<data>` e repõe só a média em falta (`--overwrite never`).
+53. **Alertas sem canal externo (por agora):** tabela `alerts` (um aberto por código, persiste entre reinícios) + `control/alerts.jsonl` + log, expostos em
+    `get_connection_status` (`alerts`, `warnings: alert_<código>`, `disk`, `backup`) e `get_archive_stats`. Monitor de 60 s no serviço (offline > 10 min,
+    kill switch, disco, backup atrasado/falhado, drill falhado, telemóvel sem eventos 10 dias, webhook). No Mac, vigilante `alerts-notify.sh` (5 min) com
+    notificação macOS e deteção de "serviço sem resposta". Textos fixos: nunca conteúdo de mensagens. **Canal proposto:** a Donna (watchdog) lê o estado e avisa o
+    Marcio no WhatsApp/Telegram; e opcionalmente um *dead-man's switch* tipo healthchecks.io (único destino externo, só um ping — exige URL; a spec previa-o como opcional).
+54. **Pausa de média por disco** (já existia na Etapa 2) ganhou alerta persistente e teste do ciclo: ≥ 95 % pausa (jobs ficam em fila, texto continua), retoma < 93 %; `WA_MCP_MEDIA_PAUSE_PCT`.
+55. **Índice `ix_msg_quoted_id`** (migração 0006) — fecha o pendente de `messages.quoted_message_id` sem índice.
+56. **Registo de execuções** em `backup_runs` via `wa-mcp backup-report` (os scripts reportam por `docker compose exec`); o alerta `backup_stale` conta 30 h desde o último `db` ok
+    (graça de 30 h desde o arranque se nunca houve backup).
+57. **Docker Desktop auto-start e montagem automática do Dock: NÃO ativados** (restrição do Marcio); ficam documentados como recomendação em RUNBOOK §10.

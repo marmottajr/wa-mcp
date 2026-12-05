@@ -17,7 +17,7 @@ e é portável para qualquer máquina com Docker.
 | 2 | Ingestão (mensagens, edições, revogações, reações, LID↔PN, FTS5) e média · **2b** transcrição · **2c** webhook | ✅ em produção — [relatório](docs/STAGE-REPORT-2.md) (webhook desligado até haver URL) |
 | 3 | Ferramentas MCP de leitura e média, lista de exclusão, `get_transcription` | ✅ em produção — [relatório](docs/STAGE-REPORT-3.md) |
 | 4 | Envio com guardas (4a texto/ações; 4b média e nota de voz a partir de ficheiro, sem TTS) | ✅ em produção — [relatório](docs/STAGE-REPORT-4.md) |
-| 5 | Operação: backups locais, alertas, runbooks | por fazer |
+| 5 | Operação: backups restic locais + restauro testado, alertas, pausa de média por disco, rotação de chaves, runbooks | ✅ em produção — [relatório](docs/STAGE-REPORT-5.md) · [runbook](docs/RUNBOOK.md) |
 
 ## Arquitetura
 
@@ -89,7 +89,22 @@ O token vai para `secrets/cf_tunnel_token` (600) e entra no contentor como Docke
 
 CLI (dentro do contentor: `docker compose exec wa-mcp /wa-mcp …`):
 `status` · `key create|rotate|revoke|list` · `killswitch on|off|status` · `pairing-window <dur>` ·
-`pair-code <+E164>` · `migrate` · `selftest-url` · `selftest-upload` · `version`.
+`pair-code <+E164>` · `migrate` · `selftest-url` · `selftest-upload` · `version` ·
+`audit` · `alerts [resolve <código>]` · `snapshot` · `restore` · `verify-restore` · `backup-report` (estes dois últimos usados pelos scripts).
+
+## Runbook (resumo — completo em [docs/RUNBOOK.md](docs/RUNBOOK.md))
+
+Comandos a partir de `~/wa-mcp` no Mac Mini; `CLI` = `docker compose exec -T wa-mcp /wa-mcp`.
+
+* **Estado e alertas:** `curl -s 127.0.0.1:8081/status` · `CLI alerts`. A Donna pode ler `get_connection_status` (`alerts`, `warnings`, `disk`, `backup`) e `get_archive_stats`. Códigos de alerta e ação: RUNBOOK §1.
+* **Reparear (QR/código):** `CLI pairing-window 15m` → QR em `$DATA_DIR/pair/qr.png` ou `http://127.0.0.1:8081/pair`; código: `CLI pair-code +351…`. Depois de `logged_out` (kill switch em `halt`): com a ligação online, `CLI killswitch off` e `rm $DATA_DIR/control/KILL`. O `archive.db` nunca se apaga.
+* **Kill switch:** ativar `CLI killswitch on [read_only|halt]` (ou `touch $DATA_DIR/control/KILL`; a Donna só pode ativar, por `engage_kill_switch`); ver `CLI killswitch status`; **desativar só no Mac:** `CLI killswitch off` + `rm $DATA_DIR/control/KILL`, depois de ler `CLI audit`.
+* **Exclusão de um chat:** `CLI chat deny <jid>` (desaparece de todas as ferramentas e o envio devolve `chat_denied`; efeito imediato; as mensagens continuam arquivadas) · `chat allow <jid>` · `chat denied`.
+* **Backups (restic, só `/Volumes/Dock/wa-mcp-backup`, sem nuvem):** diário 04:00 (banco por `wa-mcp snapshot` = `VACUUM INTO`, nunca o WAL vivo; + média e bruto), média de hora a hora, `restic check` mensal, **teste de restauro completo mensal** — tudo por LaunchAgents do utilizador (`deploy/scripts/install-launchd.sh install --hourly-files`). Retenção 7 diários / 8 semanais / 24 mensais / 5 anuais. À mão: `deploy/scripts/backup.sh [full|files|check]`, `deploy/scripts/restic.sh snapshots`. A senha está em `secrets/restic_password` — **guardá-la também no cofre/papel**: sem ela o backup não abre.
+* **Restauro:** ensaio sem risco `deploy/scripts/restore-drill.sh`; real: `docker compose stop wa-mcp cloudflared` → `deploy/scripts/restore.sh --apply` (move o `archive.db` antigo para `replaced-<data>`, repõe só a média em falta, verifica) → `deploy/scripts/up.sh`. `session.db` não está no backup: em máquina nova é preciso reparear.
+* **Rotação de chaves/segredos:** RUNBOOK §8 (chave da Donna com sobreposição de 7 dias: `CLI key rotate <id>`; webhook/URLs assinados/pepper/túnel/restic).
+* **Disco cheio:** ≥ 95 % a média pausa sozinha (o texto continua), retoma abaixo de 93 %; ver RUNBOOK §7.
+* **Teste de "compose up" do zero:** `deploy/scripts/fresh-up-test.sh` (clone do commit atual, projeto `wa-fresh` isolado, sem tocar na produção).
 
 ## Segurança
 

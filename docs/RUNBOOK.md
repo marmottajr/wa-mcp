@@ -1,21 +1,143 @@
-# Runbook (Etapas 0–1)
+# Runbook — operação do wa-mcp (Mac Mini)
 
-Todos os comandos a partir de `~/wa-mcp` no Mac Mini.
+Todos os comandos a partir de `~/wa-mcp` no Mac Mini, salvo indicação. `docker compose exec -T wa-mcp /wa-mcp <cmd>` = **CLI** abaixo.
+Horas no Mac: Europe/Lisbon (WET no inverno). Nada aqui exige mexer em energia, segurança, FileVault ou TCC.
 
-| Situação | Ação |
+## 0. Primeiro socorro (30 segundos)
+
+| Quero… | Faço… |
 |---|---|
-| Ver estado | `docker compose exec wa-mcp /wa-mcp status` ou `curl -s 127.0.0.1:8081/status` |
-| Emparelhar | `docker compose exec wa-mcp /wa-mcp pairing-window 15m` → `~/wa-mcp-data/pair/qr.png` ou `http://127.0.0.1:8081/pair` |
-| Código em vez de QR | `docker compose exec wa-mcp /wa-mcp pair-code +351…` (com janela aberta) → `~/wa-mcp-data/pair/code.txt` |
-| Nova chave para a Donna | `docker compose exec -T wa-mcp /wa-mcp key create --name donna-prod > secrets/donna_api_key && chmod 600 secrets/donna_api_key` |
-| Rodar chave | `docker compose exec -T wa-mcp /wa-mcp key rotate <key_id> > secrets/donna_api_key.new` (a antiga vale mais 7 dias) |
-| Revogar (fuga) | `docker compose exec wa-mcp /wa-mcp key revoke <key_id> "motivo"` (efeito imediato) e `killswitch on halt` |
-| Kill switch | ativar: `… /wa-mcp killswitch on [read_only|halt]` ou `touch ~/wa-mcp-data/control/KILL`; desativar (só local): `… /wa-mcp killswitch off` e apagar `control/KILL` |
-| `logged_out` | o serviço para de reconectar e ativa `halt`; abrir nova janela de emparelhamento e emparelhar; depois `killswitch off` |
-| `stream_replaced` | há outra instância com a mesma sessão: parar a outra; `docker compose restart wa-mcp` |
-| `client_outdated` | atualizar whatsmeow (`go get go.mau.fi/whatsmeow@latest`, testes, rebuild); kill switch fica `read_only` até `off` |
-| `temp_ban` | não fazer nada até expirar; o serviço espera sozinho; rever envios em `send_audit` |
+| Ver tudo | `curl -s 127.0.0.1:8081/status` (ou a Donna: `get_connection_status` → `state`, `alerts`, `warnings`, `disk`, `backup`) |
+| Ver alertas abertos | CLI `alerts` (ou `alerts resolve <código>` para fechar à mão um alerta já tratado) |
+| Parar já qualquer envio | CLI `killswitch on read_only` · parar também a ligação: `killswitch on halt` · ficheiro `touch $DATA_DIR/control/KILL` |
 | Logs | `docker compose logs -f wa-mcp` (sem conteúdo de mensagens nem segredos) |
-| Atualizar | `git pull && docker compose build && docker compose up -d` |
-| Túnel responde "Host não configurado" | É o Worker catch-all `mz-router` da zona: confirmar que existe a rota sem script `<hostname>/*` (Cloudflare → Workers Routes) |
-| Disco de dados (`/Volumes/Dock`) | Arranque: `deploy/scripts/up.sh` (recusa se o disco/sentinela faltar). Se o disco desmontar, o contentor termina (exit 78) e não volta até o disco estar montado: montar o Dock e `deploy/scripts/up.sh`. Nunca criar `/Volumes/Dock/...` à mão com o disco ausente. |
+| Auditoria de envios | CLI `audit --n 20` (sem conteúdo; `--preview` mostra ≤ 80 car.) |
+
+## 1. Alertas (como o serviço avisa)
+
+Para já **não há canal externo** (decisão: ficheiro/estado). Os alertas ficam:
+* na tabela `alerts` (persistem entre reinícios) e em `$DATA_DIR/control/alerts.jsonl` (eventos *raised/resolved*);
+* em `get_connection_status` (`alerts[]` com código estável + `warnings: ["alert_<código>"]`) e `get_archive_stats` (`open_alerts`, `disk`, `backup`);
+* no log do contentor (`ALERTA <nível>: …`);
+* no Mac, pelo vigilante `pt.motta.wa-mcp-alerts` (de 5 em 5 min; notificação macOS por alerta novo e se o serviço não responder; log em `~/Library/Logs/wa-mcp-alerts.log`).
+
+A Donna deve ler `get_connection_status` no arranque de cada sessão e de hora a hora (watchdog) e avisar o Marcio se `alerts` não estiver vazio.
+
+| Código | Nível | Significa | Ação |
+|---|---|---|---|
+| `session_ended` | CRÍTICO | WhatsApp terminou a sessão (`logged_out`); `halt` ativo | §5 Reparear; depois `killswitch off` |
+| `stream_replaced` | CRÍTICO | outra instância usa a mesma sessão | parar a outra; `docker compose restart wa-mcp` |
+| `temporary_ban` | CRÍTICO | banimento temporário | esperar; rever `audit`; só `killswitch off` com o Marcio a autorizar |
+| `client_outdated` | ALTO | WhatsApp recusa a versão do cliente | §9 atualizar whatsmeow |
+| `offline_10min` | ALTO | sem ligação > 10 min | ver `status`/logs; Docker/rede/telemóvel; resolve sozinho ao ligar |
+| `kill_switch_on` / `kill_switch_auto` | ALTO / CRÍTICO | envio bloqueado (manual ou automático) | perceber a causa em `audit`/logs; `killswitch off` só na máquina |
+| `new_recipient_blocks` | AVISO | ≥ 5 envios a contactos novos bloqueados em 1 h | rever `audit`; ≥ 10 ativa o kill switch |
+| `media_paused_disk_full` | ALTO | disco de dados ≥ 95 %: downloads de média em pausa (**o texto continua**) | §7 disco; retoma sozinho abaixo de 93 % |
+| `disk_media_high` / `disk_media_full` | AVISO / CRÍTICO | Dock ≥ 90 % / ≥ 95 % | §7 |
+| `disk_db_high` / `disk_db_full` | AVISO / CRÍTICO | disco do volume `wa_db` ≥ 90 % / ≥ 97 % | §7 |
+| `backup_stale` | ALTO | sem backup do banco concluído há > 30 h | §2 (Docker aberto? Dock montado? sessão iniciada?) |
+| `backup_failed` | ALTO | a última execução falhou | `tail ~/Library/Logs/wa-mcp-backup.log`; corrigir e `deploy/scripts/backup.sh` |
+| `restore_drill_failed` | ALTO | o último teste de restauro falhou | `tail ~/Library/Logs/wa-mcp-backup.log`; **o backup pode não ser restaurável** |
+| `no_events_10d` | AVISO | sem eventos do WhatsApp há 10 dias | usar o telemóvel principal (aos 14 dias o WhatsApp desliga os vinculados) |
+| `webhook_failed` | AVISO | entregas de webhook esgotaram as tentativas | ver o recetor da Donna; `webhook_outbox` guarda as falhadas |
+| `auth_ip_blocked` | AVISO | um IP foi bloqueado por falhas de autenticação | ver logs; se for ataque, rodar a chave (§8) |
+
+## 2. Backups (restic local, só `/Volumes/Dock/wa-mcp-backup`, sem nuvem)
+
+**O que entra:** `archive.db` (snapshot consistente `wa-mcp snapshot` = `VACUUM INTO` + `integrity_check` + zstd + manifesto com contagens/sha256 — nunca cópia do WAL vivo), `config.toml`, `media/` (CAS) e `raw/` (bruto + blobs de history sync).
+**O que NÃO entra (de propósito):** `session.db` (equivale à conta), `secrets/`, `uploads/`, `pair/`, `control/`.
+
+| Quando | O quê | Como |
+|---|---|---|
+| diário 04:00 | snapshot do banco + restic (db, média, bruto) + retenção | LaunchAgent `pt.motta.wa-mcp-backup` → `backup.sh full` |
+| de hora a hora (:17) | só média e bruto (imutáveis, incremental ≈ 3 s) | `pt.motta.wa-mcp-backup-files` → `backup.sh files` |
+| dia 1 de cada mês | `restic check --read-data-subset=5%` | dentro do `full` |
+| dia 2 de cada mês, 05:30 | **teste de restauro completo** (ver §3) | `pt.motta.wa-mcp-restore-drill` |
+| de 5 em 5 min | vigilante de alertas | `pt.motta.wa-mcp-alerts` |
+
+**Retenção:** tag `db`: 7 diários, 8 semanais, 24 mensais, 5 anuais; tag `files`: + 24 horários; `forget --prune` a cada execução. O banco tem ainda os últimos 14 snapshots locais em `$DATA_DIR/snapshots/` (só `archive-*.db.zst`; nada mais é apagado).
+**Objetivos:** RPO banco ≤ 24 h (+ `wa-mcp snapshot` à mão quando quiser), média ≤ 1 h; RTO ≈ minutos para o volume atual (centenas de MB), a medir com o drill.
+
+**Instalar/remover agendamentos** (LaunchAgents do utilizador, sem sudo): `deploy/scripts/install-launchd.sh install --hourly-files` · `status` · `uninstall`. Só correm com a sessão do Marcio iniciada (como o Docker Desktop); se o Mac estava a dormir às 04:00, correm ao acordar. **Docker Desktop tem de estar aberto** (ver §10).
+
+**Senha do restic:** `secrets/restic_password` (600, só no disco interno). **Sem ela os backups são irrecuperáveis** e ela *não* está no Dock. O Marcio deve copiá-la **uma vez** para o gestor de palavras-passe/papel (`cat ~/wa-mcp/secrets/restic_password` na máquina; nunca por chat/e-mail).
+
+**Estado:** `deploy/scripts/restic.sh snapshots`, `restic.sh stats`; log em `~/Library/Logs/wa-mcp-backup.log`; no MCP: `get_connection_status.backup` (`last_db`, `last_files`, `last_check`, `last_restore_drill`, `last_ok_age_hours`).
+**À mão:** `deploy/scripts/backup.sh [full|files|check]`.
+
+## 3. Restauro
+
+### 3.1 Ensaio (o que o drill faz todos os meses, e pode correr quando quiser)
+`deploy/scripts/restore-drill.sh` — restaura o último snapshot `db` + `files` do restic para uma pasta temporária no Dock, repõe o banco num **volume Docker novo** num **contentor à parte** (sem rede, mesmo endurecimento da produção; nunca toca no `wa_db`), e verifica: `integrity_check`, sha256 do manifesto, contagem de **todas** as tabelas = manifesto, FTS5 (`integrity-check` + 20 pesquisas), `events_feed`, 200 ficheiros de média por SHA-256, nº de ficheiros restaurados = snapshot, e que o binário atual abre o banco (`migrate`). Limpa tudo o que criou. Resultado em `get_connection_status.backup.last_restore_drill`.
+
+### 3.2 Restauro real (`archive.db` perdido/corrompido, ou máquina nova)
+1. **Parar:** `docker compose stop wa-mcp cloudflared`.
+2. **Repor:** `deploy/scripts/restore.sh --apply [--db-snapshot ID] [--files-snapshot ID]` (IDs em `restic.sh snapshots`).
+   * O `archive.db` existente é **movido** (não apagado) para `<volume>/replaced-<data>/`; a média/bruto só se repõem **se faltarem** (`--overwrite never`).
+   * Verifica o restaurado (como no drill) antes de acabar. Nota: o restic pode repor as permissões da pasta `$DATA_DIR`; confirmar com `ls -ld $DATA_DIR`.
+3. **Subir:** `deploy/scripts/up.sh` → `docker compose exec wa-mcp /wa-mcp status`.
+4. **Máquina nova / volume novo:** o `session.db` **não** está no backup → emparelhar outra vez (§5); o `archive.db` continua válido e o history sync repetido é idempotente. Refazer `secrets/` (chave da Donna: `key create`; túnel: token novo no Cloudflare), instalar o restic password a partir do cofre, `install-launchd.sh install`.
+5. Se o Dock se perdeu: o `archive.db` vivo está no volume interno `wa_db`; a média só existe no Dock/backup — repor com `restore.sh` (se o backup também estava no Dock, a média perdeu-se: ver §10, segundo suporte).
+
+**Limite honesto:** repõe o **arquivo** (consultar/exportar). Não repõe conversas dentro da conta do WhatsApp.
+
+## 4. Kill switch
+
+* Ativar (qualquer momento): CLI `killswitch on [read_only|halt]`; `touch $DATA_DIR/control/KILL`; ou a Donna por `engage_kill_switch` (**só ativa**; nunca desativa). Modos: `read_only` = nenhum envio, leitura e arquivo continuam; `halt` = também fecha o socket do WhatsApp e não reconecta.
+* Ver: CLI `killswitch status`.
+* **Desativar (só local):** CLI `killswitch off` **e** `rm $DATA_DIR/control/KILL`. Antes, ler `audit` e os alertas para perceber a causa.
+* Automático (read_only): 3 falhas de envio seguidas; > 2× o limite horário em 10 min; ≥ 10 bloqueios de contacto novo/h. Automático (halt): `logged_out`, `temp_ban`.
+
+## 5. Reparear o WhatsApp (QR ou código)
+
+```bash
+docker compose exec wa-mcp /wa-mcp pairing-window 15m          # abre a janela (máx. 1 h)
+# QR: $DATA_DIR/pair/qr.png ou http://127.0.0.1:8081/pair   (a Donna leva a imagem ao Marcio)
+docker compose exec wa-mcp /wa-mcp pair-code +351XXXXXXXXX     # alternativa: código de 8 caracteres em $DATA_DIR/pair/code.txt
+```
+No telemóvel: WhatsApp → Dispositivos conectados → Conectar dispositivo. Depois do `logged_out` o kill switch está em `halt`: com a ligação **online**, `killswitch off` + `rm $DATA_DIR/control/KILL`. O `archive.db` **nunca** se apaga. Cada novo emparelhamento reenvia history sync: o arquivo deduplica.
+Se suspeitar de comprometimento: no telemóvel *Dispositivos conectados → terminar sessão* (gera `logged_out` → `halt`), `killswitch on halt`, revogar chaves (§8).
+
+## 6. Exclusão de chats (lista de exclusão da Donna)
+
+* `docker compose exec wa-mcp /wa-mcp chat deny <jid>` — o chat deixa de aparecer em **todas** as ferramentas (leitura, pesquisa, estatísticas, envio → `chat_denied`), efeito imediato; as mensagens continuam arquivadas (e no backup).
+* `chat allow <jid>` reverte; `chat denied` lista.
+* Para apagar de facto dados de um chat é preciso uma operação à parte (não existe ferramenta, de propósito): pedir ao DevForge; implica também apagar dos backups (restic `forget` dos snapshots que o contêm).
+
+## 7. Disco cheio
+
+* **Dock (média, bruto, backups):** ≥ 90 % alerta; ≥ 95 % os downloads de média **param sozinhos** (os jobs ficam em fila; o texto continua a ser arquivado; retoma abaixo de 93 %). Limiar: `WA_MCP_MEDIA_PAUSE_PCT` (50–99, por defeito 95).
+  Libertar: apagar as cópias antigas listadas no relatório (decisão do Marcio); reduzir retenção (`backup.sh` → `RET`); mover as gravações do print-kombat. **Não** correr `docker prune` sem ver o que apaga.
+* **Volume `wa_db` (interno):** ≥ 90 % alerta, ≥ 97 % crítico: `docker system df`, imagens/caches de build antigos (`docker builder prune`) — a Donna faz as limpezas aprovadas.
+* O backup falha de forma segura sem espaço (alerta `backup_failed`); nunca escreve no disco interno por engano (usa `--mount`, que não cria pastas).
+
+## 8. Rotação de chaves e segredos
+
+Segredos: ficheiros 600 em `~/wa-mcp/secrets/`. **Nunca** em chat, e-mail, repositório ou logs; só se comunica o caminho.
+
+| Segredo | Quando rodar | Como | Efeito / reinício |
+|---|---|---|---|
+| **Chave da Donna** (`donna_api_key`) | 90 dias (expira; `warnings: api_key_expiring_soon` 14 dias antes) ou suspeita de fuga | `docker compose exec -T wa-mcp /wa-mcp key rotate <key_id> > secrets/donna_api_key.new && chmod 600 secrets/donna_api_key.new`; a Donna passa a usar o ficheiro novo; confirmar com `get_connection_status`; `mv` por cima do antigo. A antiga vale mais **7 dias** (sobreposição) ou revoga-se já: `key revoke <key_id> "motivo"` (efeito imediato, invalida também os URLs assinados dela) | sem reinício |
+| **Fuga da chave** | já | `key revoke <id>` + `killswitch on read_only` + `audit` + criar nova (`key create --name donna-prod`) | sem reinício |
+| **webhook_secret** | 12 meses ou fuga | `openssl rand -base64 48 \| tr -d '\n' > secrets/webhook_secret && chmod 600 …`; dar à Donna o caminho; ela atualiza o recetor; `docker compose up -d wa-mcp` | reinício (entregas pendentes ficam na fila e repetem) — agrupar com outro reinício |
+| **url_signing_key** | 12 meses ou fuga | mesmo processo, ficheiro `secrets/url_signing_key` | reinício; URLs assinados em circulação (≤ 15 min) deixam de valer |
+| **api_key_pepper** | só se vazar (invalida **todas** as chaves) | novo ficheiro, reinício, **recriar** todas as chaves (`key create`) e entregá-las | reinício + a Donna fica sem acesso até receber a nova |
+| **cf_tunnel_token** | fuga | Cloudflare → Zero Trust → Tunnels → rodar token; escrever em `secrets/cf_tunnel_token`; `docker compose up -d cloudflared` | só reinicia o túnel (wa-mcp não) |
+| **restic_password** | fuga ou 24 meses | `openssl rand -base64 36 \| tr -d '\n' > secrets/restic_password.new && chmod 600 …`; `NEWPW=secrets/restic_password.new deploy/scripts/restic.sh key add --new-password-file /run/new_password`; `mv secrets/restic_password secrets/restic_password.old && mv secrets/restic_password.new secrets/restic_password`; confirmar `deploy/scripts/restic.sh snapshots`; `restic.sh key list` e `restic.sh key remove <id da chave antiga, a que não tem *>`; guardar a nova no cofre/papel e só então apagar `.old` | sem reinício |
+| **Sessão do WhatsApp** | suspeita | terminar sessão no telemóvel e reparear (§5) | `logged_out` → halt |
+| **Cloudflare Access** (opcional, v1.1) | — | não ativado; ver README | — |
+
+## 9. Atualizar o whatsmeow / a app
+
+1. Branch/bump: `go get go.mau.fi/whatsmeow@latest && go mod tidy`, `go vet ./... && go test -race ./...`, `govulncheck ./...`.
+2. `git pull && docker compose build wa-mcp` (a imagem anterior fica `wa-mcp:dev` até ao próximo build — para voltar atrás: `git checkout <commit> && docker compose build && deploy/scripts/up.sh`).
+3. Fazer um `backup.sh full` **antes** de reiniciar; `deploy/scripts/up.sh` (um reinício); `status`; `deploy/scripts/e2e-read.py`; se tudo bem, `e2e-send.py` (só self-chat).
+4. `client_outdated`: o kill switch fica `read_only` até haver versão nova e `killswitch off`.
+
+## 10. Recomendações — decisão do Marcio (NÃO aplicadas)
+
+1. **Docker Desktop a iniciar no login** (Settings → General → *Start Docker Desktop when you sign in*): sem isto, depois de um reinício o serviço e os backups só voltam quando o Docker for aberto à mão. Recomendado. Não foi ativado.
+2. **Montagem automática do Dock** e login automático: o Dock monta ao ligar o disco; com FileVault ligado, o Mac só chega ao login depois de o Marcio introduzir a palavra-passe, e os LaunchAgents/Docker só arrancam depois disso. Auto-login enfraquece o FileVault: **não recomendado**; alternativa: aceitar que após um reinício o Marcio tem de iniciar sessão (o alerta `offline_10min` e o vigilante avisam a Donna).
+3. **Segundo suporte para a média/backup:** hoje a média viva e o repositório restic estão no **mesmo disco físico** (Dock): uma falha do Dock perde as duas. O banco está a salvo (vive no disco interno e o restic guarda-o no Dock). Opções: segundo repositório restic noutro disco/Mac, ou aceitar o risco. O Marcio pediu só o Dock; não foi alterado.
+4. **Cópias antigas** (ver lista no relatório da Etapa 5): apagar quando o Marcio quiser. `~/wa-mcp-premigration` e `~/wa-mcp-prestage2` contêm um `session.db` (= acesso à conta) — recomenda-se apagá-las depois de decidir.
+5. **Cópia em papel** da `restic_password` (ver §2).

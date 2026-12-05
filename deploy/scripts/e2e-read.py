@@ -76,7 +76,10 @@ res, ms, _ = rpc("tools/list")
 names = sorted(t["name"] for t in res["result"]["tools"])
 print(f"tools/list: {len(names)} ferramentas ({ms:.0f} ms): {', '.join(names)}")
 
-call("get_connection_status")
+st = call("get_connection_status")
+for k in ("alerts", "disk", "backup"):  # Etapa 5: operação lida pelo Donna
+    if k not in (st or {}):
+        fails.append("get_connection_status sem o campo " + k)
 call("get_archive_stats")
 chats = call("list_chats", {"limit": 100})
 call("list_chats", {"type": "group", "limit": 5})
