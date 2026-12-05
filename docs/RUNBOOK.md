@@ -17,3 +17,4 @@ Todos os comandos a partir de `~/wa-mcp` no Mac Mini.
 | `temp_ban` | não fazer nada até expirar; o serviço espera sozinho; rever envios em `send_audit` |
 | Logs | `docker compose logs -f wa-mcp` (sem conteúdo de mensagens nem segredos) |
 | Atualizar | `git pull && docker compose build && docker compose up -d` |
+| Túnel responde "Host não configurado" | É o Worker catch-all `mz-router` da zona: confirmar que existe a rota sem script `<hostname>/*` (Cloudflare → Workers Routes) |

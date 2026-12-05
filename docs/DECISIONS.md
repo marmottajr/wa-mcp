@@ -58,7 +58,14 @@
 
 | Spike | Resultado |
 |---|---|
-| (a) go-sdk v1.9.0 com o cliente MCP real da Donna | Contract test go-sdk ↔ go-sdk ✅; E2E pelo túnel feito com `curl` (initialize/tools/list/tools/call). Falta a Donna ligar o cliente dela com a chave. |
+| (a) go-sdk v1.9.0 com o cliente MCP real da Donna | Contract test go-sdk ↔ go-sdk ✅; E2E pelo túnel com `curl` ✅ (initialize negociou `2025-06-18`; tools/list; tools/call). Falta só a Donna ligar o cliente dela com a chave. |
 | (b) `mattn` vs `modernc` com FTS5 + `sqlstore.NewWithDB` | `modernc` ✅ (ver acima). `mattn` não testado: só seria preciso se `modernc` falhar no desempenho. |
 | (c) Piper → ffmpeg → ogg/opus | **Não feito** — TTS adiado para a fase 2 por decisão do Marcio. |
 | (d) SQLite WAL em volume nomeado vs *bind mount* | Regra mantida (volume nomeado); teste de carga comparativo fica para a Etapa 2 (com dados reais). |
+
+12. **Worker catch-all na zona `marmottajr.com.br`:** a zona tem a rota `*/*` → Worker `mz-router`, que
+    respondia "Host não configurado" ao hostname do túnel. Foi criada uma rota **sem script** só para
+    `wa-ri80wkgs6b.marmottajr.com.br/*` (o mesmo padrão já usado para zelda/quantorende/…), para o tráfego ir
+    direto ao túnel. Se o hostname mudar, repetir a exclusão.
+13. **Horas nos ficheiros de emparelhamento** (`qr.json`) em UTC (RFC 3339 com `Z`): a imagem distroless não
+    traz tzdata; o fuso de apresentação (Europe/Lisbon) entra nas respostas MCP a partir da Etapa 3.
