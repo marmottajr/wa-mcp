@@ -64,6 +64,12 @@ func main() {
 		healthcheck()
 		return
 	}
+	if cmd == "run" { // a guarda do disco de dados vem antes de qualquer outra coisa
+		if err := guard.FromEnv().Check(); err != nil {
+			fmt.Fprintln(os.Stderr, "wa-mcp: a recusar arrancar:", err)
+			os.Exit(78)
+		}
+	}
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		die("%v", err)
