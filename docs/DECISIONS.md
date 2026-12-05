@@ -111,7 +111,7 @@
 23. **Temporárias, ver-uma-vez e apagadas** são guardadas e marcadas (`ephemeral_seconds`, `is_view_once`,
     `revoked_ts` com o texto original preservado). **Status/stories nunca** (nem `status@broadcast` nem
     lotes `INITIAL_STATUS_V3`).
-24. **Transações curtas**: blocos de 200 eventos e lotes de histórico partidos em ~2000 mensagens por
+24. **Transações curtas**: blocos de 100 eventos e lotes de histórico partidos em ~500 mensagens por
     transação, para o bruto ao vivo nunca ficar à espera do escritor; a gravação do bruto tem retry em
     `SQLITE_BUSY`.
 25. **Média** (`internal/media`): CAS `media/ab/cd/<sha256>.<ext>` no Dock, tmp→fsync→rename, sha256

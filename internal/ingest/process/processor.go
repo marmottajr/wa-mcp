@@ -158,7 +158,7 @@ func (p *Processor) ProcessPending(ctx context.Context, limit int) (int, error) 
 		if hID.Valid {
 			maxTS = hTS.Int64
 		}
-		n, err := p.processRawBlock(ctx, maxTS, 200)
+		n, err := p.processRawBlock(ctx, maxTS, 100)
 		if err != nil {
 			return done, err
 		}
@@ -301,16 +301,17 @@ func (p *Processor) processBatch(ctx context.Context, id int64) error {
 	if err != nil {
 		return mark("pb: " + err.Error())
 	}
-	// Transações curtas (~2000 mensagens) para não prender o escritor do SQLite: o bruto ao vivo
+	// Transações curtas (~500 mensagens) para não prender o escritor do SQLite: o bruto ao vivo
 	// tem de conseguir gravar sempre. Se o processo morrer a meio, o lote volta a ser aplicado do
 	// início — idempotente (upsert pela chave natural).
-	chunks := chunkConversations(hb, 2000)
+	chunks := chunkConversations(hb, 500)
 	for i, ch := range chunks {
 		tx, err := p.begin(ctx)
 		if err != nil {
 			return err
 		}
 		tx.now = recv
+		t0 := time.Now()
 		if err := tx.applyHistory(ch); err != nil {
 			tx.rollback()
 			return err
@@ -323,6 +324,9 @@ func (p *Processor) processBatch(ctx context.Context, id int64) error {
 		}
 		if err := tx.commit(); err != nil {
 			return err
+		}
+		if d := time.Since(t0); d > 2*time.Second {
+			p.Log.Warn("transação de histórico lenta", "ms", d.Milliseconds(), "conversas", len(ch.Conversations))
 		}
 	}
 	p.Metrics.add(func(m *Metrics) { m.BatchesProcessed++ })
