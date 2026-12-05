@@ -36,13 +36,32 @@ type Deps struct {
 	Media          *MediaDeps
 	Transcribe     func() // acorda o worker de transcrição (nil = transcrição desligada)
 	Backfill       func(ctx context.Context, chatJID string, count int) (anchorRef string, code string)
+	Send           *SendDeps // Etapa 4 (nil = ferramentas de envio não registadas)
 }
 
 // ToolNames regista os nomes expostos (usado nos testes de contrato).
 var ToolNames []string
 
-func toolError(code string) *mcp.CallToolResult {
+func toolError(code string) *mcp.CallToolResult { return toolErrorD(code, nil) }
+
+// errDetail: detalhes opcionais do erro (retry_after_s, details) postos pelo handler via setErr.
+type errDetail struct {
+	retry   int
+	details any
+}
+type ctxErrKey struct{}
+
+func setErr(ctx context.Context, retry int, details any) {
+	if d, ok := ctx.Value(ctxErrKey{}).(*errDetail); ok {
+		d.retry, d.details = retry, details
+	}
+}
+
+func toolErrorD(code string, d *errDetail) *mcp.CallToolResult {
 	e := contract.NewError(code)
+	if d != nil {
+		e.RetryAfter, e.Details = d.retry, d.details
+	}
 	b, _ := json.Marshal(e)
 	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}, StructuredContent: e}
 }
@@ -97,18 +116,20 @@ func addTool[In, Out any](s *mcp.Server, d *Deps, name, desc, scope string, h fu
 		var zero Out
 		keyID, ip, scopes := keyFrom(req)
 		code := ""
+		ed := &errDetail{}
 		var out Out
 		if !has(scopes, scope) {
 			code = "forbidden"
 		} else {
-			out, code = h(context.WithValue(ctx, ctxKeyID{}, keyID), in)
+			hctx := context.WithValue(context.WithValue(ctx, ctxKeyID{}, keyID), ctxErrKey{}, ed)
+			out, code = h(context.WithValue(hctx, ctxIP{}, ip), in)
 		}
 		if d.DB != nil {
 			_, _ = d.DB.ExecContext(context.Background(), `INSERT INTO tool_calls(ts,key_id,remote_ip,tool,args_redacted,ok,error_code,latency_ms) VALUES(?,?,?,?,?,?,?,?)`,
 				start.UnixMilli(), keyID, ip, name, redact(in), boolInt(code == ""), nullStr(code), time.Since(start).Milliseconds())
 		}
 		if code != "" {
-			return toolError(code), zero, nil
+			return toolErrorD(code, ed), zero, nil
 		}
 		return nil, out, nil
 	})
@@ -142,6 +163,9 @@ func New(d *Deps) *mcp.Server {
 		registerSearch(s, d)
 		registerMedia(s, d)
 		registerBackfill(s, d)
+		if d.Send != nil {
+			registerSend(s, d)
+		}
 	}
 	return s
 }
@@ -152,6 +176,9 @@ func TokenInfo(keyID string, scopes []string, ip string, exp time.Time) *mcpauth
 }
 
 type ctxKeyID struct{}
+type ctxIP struct{}
+
+func ipFrom(ctx context.Context) string { v, _ := ctx.Value(ctxIP{}).(string); return v }
 
 // keyIDFrom: key_id da chamada atual (posto no contexto por addTool).
 func keyIDFrom(ctx context.Context) string {

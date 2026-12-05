@@ -91,6 +91,8 @@ func main() {
 		cmdKill(ctx, cfg, args)
 	case "chat":
 		cmdChat(ctx, cfg, args)
+	case "audit":
+		cmdAudit(ctx, cfg, args)
 	case "pairing-window":
 		cmdPairWindow(cfg, args)
 	case "pair-code":
@@ -204,6 +206,7 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 		}
 		sup = &session.Supervisor{Adapter: ad, DB: db, Raw: rs, KS: ks, State: st, Log: log, ControlDir: controlDir(cfg), PairDir: cfg.Paths.PairDir}
 		startStage2(ctx, cfg, db, ad, rs, sup, st, deps, log)
+		startSend(ctx, cfg, db, ad, rs, sup, ks, deps, sup.OnSaved, log)
 	}
 	mcpserver.AppVersion = version
 	pub := &httpd.Public{DB: db, Keys: keyStore(cfg, db), Fails: auth.NewFailLimiter(cfg.Auth.MaxFailedPerIP10Min), Signer: signer(cfg),
@@ -482,4 +485,36 @@ func cmdSelftestUpload(ctx context.Context, cfg *config.Config, args []string) {
 	}
 	tok, exp, _ := signer(cfg).Sign(signedurl.Claims{Kind: "u", KeyID: *keyID, Ref: id, MaxBytes: *size, MIME: *mimeT}, 15*time.Minute)
 	fmt.Printf("%s/u/%s?t=%s\nexpires=%s\n", strings.TrimRight(cfg.Server.PublicBaseURL, "/"), id, tok, exp.Format(time.RFC3339))
+}
+
+// cmdAudit: últimas tentativas de envio (send_audit). Por defeito sem pré-visualização do conteúdo.
+// Uso: wa-mcp audit [--n 20] [--preview]
+func cmdAudit(ctx context.Context, cfg *config.Config, args []string) {
+	fs := flag.NewFlagSet("audit", flag.ExitOnError)
+	n := fs.Int("n", 20, "linhas")
+	prev := fs.Bool("preview", false, "mostrar a pré-visualização (≤ 80 car.)")
+	fs.Parse(args)
+	db := openArchive(ctx, cfg)
+	defer db.Close()
+	rows, err := db.QueryContext(ctx, `SELECT id, ts, key_id, tool, to_jid, recipient_kind, content_kind, outcome, COALESCE(block_reason,''), COALESCE(limit_exempt,''), COALESCE(latency_ms,0), COALESCE(content_preview,'')
+		FROM send_audit ORDER BY id DESC LIMIT ?`, *n)
+	if err != nil {
+		die("%v", err)
+	}
+	defer rows.Close()
+	tw := tabwriter.NewWriter(os.Stdout, 2, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tTS\tKEY\tTOOL\tTO\tKIND\tCONTENT\tOUTCOME\tREASON\tEXEMPT\tMS\tPREVIEW")
+	for rows.Next() {
+		var id, ts, lat int64
+		var key, tool, to, rk, ck, out, reason, ex, pv string
+		_ = rows.Scan(&id, &ts, &key, &tool, &to, &rk, &ck, &out, &reason, &ex, &lat, &pv)
+		if !*prev {
+			pv = fmt.Sprintf("<%d car.>", len([]rune(pv)))
+		}
+		if len(to) > 8 { // nunca o número completo no terminal/logs
+			to = "…" + to[len(to)-8:]
+		}
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n", id, time.UnixMilli(ts).Format("2006-01-02 15:04:05"), key, tool, to, rk, ck, out, reason, ex, lat, pv)
+	}
+	tw.Flush()
 }

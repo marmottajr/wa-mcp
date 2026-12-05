@@ -199,7 +199,7 @@ func (p *Public) serveMedia(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Public) serveUpload(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPut {
+	if r.Method != http.MethodPut && r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
@@ -217,34 +217,69 @@ func (p *Public) serveUpload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if ct == "" || !strings.EqualFold(ct, mimeT) || !strings.EqualFold(ct, c.MIME) {
-		http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
-		return
-	}
 	limit := expected
 	if c.MaxBytes > 0 && c.MaxBytes < limit {
 		limit = c.MaxBytes
 	}
-	if r.ContentLength > limit {
-		http.Error(w, "request entity too large", http.StatusRequestEntityTooLarge)
-		return
+	var body io.Reader
+	declaredSHA := ""
+	if r.Method == http.MethodPut {
+		ct, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if ct == "" || !strings.EqualFold(ct, mimeT) || !strings.EqualFold(ct, c.MIME) {
+			http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
+			return
+		}
+		if r.ContentLength > limit {
+			http.Error(w, "request entity too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		body = http.MaxBytesReader(w, r.Body, limit)
+	} else {
+		// multipart/form-data: campo "file" (+ "sha256" opcional, antes do ficheiro)
+		r.Body = http.MaxBytesReader(w, r.Body, limit+64<<10)
+		mr, err := r.MultipartReader()
+		if err != nil {
+			http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
+			return
+		}
+		for {
+			part, err := mr.NextPart()
+			if err != nil {
+				http.Error(w, "bad request", http.StatusBadRequest)
+				return
+			}
+			if part.FormName() == "sha256" {
+				b, _ := io.ReadAll(io.LimitReader(part, 128))
+				declaredSHA = strings.TrimSpace(string(b))
+				continue
+			}
+			if part.FormName() == "file" {
+				pct, _, _ := mime.ParseMediaType(part.Header.Get("Content-Type"))
+				if pct != "" && pct != "application/octet-stream" && !strings.EqualFold(pct, mimeT) {
+					http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
+					return
+				}
+				body = io.LimitReader(part, limit+1)
+				break
+			}
+		}
 	}
 	if err := os.MkdirAll(p.UploadsDir, 0o750); err != nil {
 		http.Error(w, "internal", 500)
 		return
 	}
 	tmp := filepath.Join(p.UploadsDir, id+".part")
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o640)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o640)
 	if err != nil {
-		http.Error(w, "internal", 500)
+		http.Error(w, "conflict", http.StatusConflict)
 		return
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), http.MaxBytesReader(w, r.Body, limit))
+	head := &headBuf{max: 512}
+	n, err := io.Copy(io.MultiWriter(f, h, head), body)
 	f.Close()
 	var mbe *http.MaxBytesError
-	if errors.As(err, &mbe) {
+	if errors.As(err, &mbe) || n > limit {
 		os.Remove(tmp)
 		http.Error(w, "request entity too large", http.StatusRequestEntityTooLarge)
 		return
@@ -255,9 +290,17 @@ func (p *Public) serveUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sum := hex.EncodeToString(h.Sum(nil))
-	if expSHA.Valid && expSHA.String != "" && !strings.EqualFold(expSHA.String, sum) {
+	for _, want := range []string{expSHA.String, declaredSHA} {
+		if want != "" && !strings.EqualFold(want, sum) {
+			os.Remove(tmp)
+			http.Error(w, "checksum mismatch", http.StatusBadRequest)
+			return
+		}
+	}
+	// sniffing: o conteúdo real tem de corresponder ao tipo declarado (§4.7)
+	if !MimeMatches(mimeT, head.b) {
 		os.Remove(tmp)
-		http.Error(w, "checksum mismatch", http.StatusBadRequest)
+		http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
 		return
 	}
 	final := filepath.Join(p.UploadsDir, id)
@@ -267,4 +310,52 @@ func (p *Public) serveUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _ = p.DB.ExecContext(r.Context(), `UPDATE uploads SET state='uploaded', tmp_path=? WHERE upload_id=? AND state='reserved'`, final, id)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type headBuf struct {
+	b   []byte
+	max int
+}
+
+func (h *headBuf) Write(p []byte) (int, error) {
+	if rem := h.max - len(h.b); rem > 0 {
+		if len(p) < rem {
+			rem = len(p)
+		}
+		h.b = append(h.b, p[:rem]...)
+	}
+	return len(p), nil
+}
+
+// MimeMatches: o tipo detetado pelos magic bytes é compatível com o declarado. Conteúdo
+// genérico (texto/binário sem assinatura) só é aceite para documentos/áudio sem assinatura forte.
+func MimeMatches(declared string, head []byte) bool {
+	d := http.DetectContentType(head)
+	if i := strings.Index(d, ";"); i > 0 {
+		d = d[:i]
+	}
+	decl := strings.ToLower(declared)
+	fam := func(m string) string { return strings.SplitN(m, "/", 2)[0] }
+	switch {
+	case d == decl:
+		return true
+	case d == "application/octet-stream" || d == "text/plain":
+		// sem assinatura reconhecida: aceitável para documentos/áudio (ex. m4a/aac/amr), nunca para imagem
+		return fam(decl) != "image" && fam(decl) != "video"
+	case decl == "audio/ogg" && (d == "application/ogg" || d == "audio/ogg"):
+		return true
+	case (decl == "audio/mp4" || decl == "audio/x-m4a" || decl == "audio/m4a" || decl == "audio/aac") && d == "video/mp4":
+		return true
+	case decl == "video/quicktime" && d == "video/mp4":
+		return true
+	case decl == "audio/wav" || decl == "audio/x-wav" || decl == "audio/wave":
+		return d == "audio/wave"
+	case decl == "audio/mp3" && d == "audio/mpeg":
+		return true
+	case d == "application/zip" && fam(decl) == "application":
+		return true // docx/xlsx/pptx são zip
+	case d == "application/pdf" || fam(d) == "image" || fam(d) == "video" || fam(d) == "audio":
+		return false // assinatura forte diferente do declarado → falsificação
+	}
+	return fam(decl) == "application" || fam(decl) == "text"
 }

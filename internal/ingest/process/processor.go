@@ -252,6 +252,9 @@ func (p *Processor) applyRaw(tx *txn, r rawRow) error {
 		if !pm.Info.TS.IsZero() && r.receivedTS-pm.Info.TS.UnixMilli() > 120_000 {
 			src = "offline" // entregue depois de estarmos desligados (fila do servidor)
 		}
+		if pm.Info.SentVia == "wa-mcp" {
+			src = "sent"
+		}
 		return tx.applyParsed(pm, src)
 	case r.kind == "receipt":
 		rc, err := p.DecodeReceipt(payload)

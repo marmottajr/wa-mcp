@@ -35,7 +35,7 @@ platform_type     = "DESKTOP"        # validar na Etapa 1 se entrega mais histó
 require_full_sync = true
 
 [send]                               # Etapa 4a. Marcio: envio liberado desde o início, sem confirmação
-enabled                       = false   # liga-se quando a Etapa 4a estiver implementada e testada
+enabled                       = true    # Etapa 4 implementada; env WA_MCP_SEND_ENABLED sobrepõe
 require_new_recipient_confirm = false   # decisão do Marcio: sem confirmação, nem para contacto novo
 min_gap_ms        = 3000
 jitter_ms         = 2000

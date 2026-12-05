@@ -111,3 +111,14 @@ func TestRedact(t *testing.T) {
 		t.Fatalf("esperava os 4 últimos dígitos: %s", out)
 	}
 }
+
+func TestDecodeSentVia(t *testing.T) {
+	own, _ := types.ParseJID("351900000001@s.whatsapp.net")
+	info := types.MessageInfo{MessageSource: types.MessageSource{Chat: own, Sender: own, IsFromMe: true}, ID: "3EB0X", Timestamp: time.Now()}
+	pb, _ := proto.Marshal(&waE2E.Message{Conversation: proto.String("[teste]")})
+	b, _ := json.Marshal(rawMessage{Info: info, Message: pb, SentVia: "wa-mcp"})
+	p, err := (&Decoder{OwnPN: own.String()}).DecodeLive(b)
+	if err != nil || p.Info.SentVia != "wa-mcp" || !p.Info.FromMe || p.Msg == nil || p.Msg.Text != "[teste]" {
+		t.Fatalf("%+v %v", p, err)
+	}
+}

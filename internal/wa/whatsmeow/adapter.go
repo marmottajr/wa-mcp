@@ -161,6 +161,7 @@ type rawMessage struct {
 	Message    []byte            `json:"message_pb"`
 	IsEdit     bool              `json:"is_edit,omitempty"`
 	RetryCount int               `json:"retry_count,omitempty"`
+	SentVia    string            `json:"sent_via,omitempty"` // "wa-mcp": enviada por este serviço (Etapa 4)
 }
 
 func (a *Adapter) emit(ev wa.Event) {

@@ -22,6 +22,7 @@ type MsgInfo struct {
 	PushName     string // não confiável
 	SenderDevice int    // 0 = telemóvel principal
 	FromHistory  bool   // definido pela ingestão para itens do history sync
+	SentVia      string // "wa-mcp" se foi enviada por este serviço (Etapa 4)
 }
 
 // Media — referência para descarregar (media_key é sensível; nunca sai pelo MCP).

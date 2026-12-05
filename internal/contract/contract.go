@@ -224,6 +224,7 @@ type ToolError struct {
 	Code       string `json:"code"`
 	Message    string `json:"message"`
 	RetryAfter int    `json:"retry_after_s,omitempty"`
+	Details    any    `json:"details,omitempty"` // só metadados (ex.: {"rule":"per_chat_per_min"}, estado do kill switch)
 }
 
 var errorMessages = map[string]string{

@@ -210,6 +210,13 @@ func (s *Supervisor) Handle(ctx context.Context, ev wa.Event) error {
 	return nil
 }
 
+// Kick acorda o ciclo de ligação (ex.: kill switch 'halt' acabado de ativar → desliga já).
+func (s *Supervisor) Kick() {
+	if s.reconnectCh != nil {
+		s.kick()
+	}
+}
+
 func (s *Supervisor) kick() {
 	select {
 	case s.reconnectCh <- struct{}{}:
@@ -259,6 +266,25 @@ func (s *Supervisor) Run(ctx context.Context) error {
 func (s *Supervisor) connectLoop(ctx context.Context) error {
 	attemptNow := true
 	for {
+		// kill switch 'halt' (ferramenta, CLI ou automático): zero tráfego até `wa-mcp killswitch off`
+		if s.KS != nil {
+			if ks, err := s.KS.Get(ctx); err == nil && ks.State == "halt" {
+				if s.Adapter.IsConnected() {
+					s.Log.Warn("kill switch halt: a desligar do WhatsApp")
+					s.logConn(ctx, "halt", ks.SetBy)
+					s.Adapter.Disconnect()
+				}
+				s.State.SetState("offline")
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-s.reconnectCh:
+				case <-time.After(5 * time.Second):
+				}
+				attemptNow = true
+				continue
+			}
+		}
 		s.mu.Lock()
 		stop, banUntil := s.stop, s.banUntil
 		connectedAt := s.connectedAt

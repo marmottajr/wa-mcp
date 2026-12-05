@@ -15,7 +15,11 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 RUN mkdir -p /out/data/db /out/data/media /out/data/raw /out/data/snapshots /out/data/uploads /out/data/pair /out/data/control \
     && chown -R 10001:10001 /out/data && chmod 0700 /out/data/db
 
+# Etapa 4b: ffmpeg/ffprobe estáticos (libopus, libx264, aac) para notas de voz, vídeo e miniaturas.
+FROM mwader/static-ffmpeg:7.1 AS ffmpeg
+
 FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=ffmpeg /ffmpeg /ffprobe /usr/local/bin/
 COPY --from=build /out/wa-mcp /wa-mcp
 COPY --from=build --chown=10001:10001 /out/data /data
 USER 10001:10001

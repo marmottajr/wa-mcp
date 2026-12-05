@@ -254,3 +254,35 @@ func TestLockfile(t *testing.T) {
 	}
 	l.Release()
 }
+
+// Kill switch 'halt' (ex.: engage_kill_switch mode=halt): fecha o socket já e não reconecta até `killswitch off`.
+func TestHaltDisconnectsAndStaysOff(t *testing.T) {
+	s, fa, _ := newSup(t)
+	s.backoff = Backoff{Min: 10 * time.Millisecond, Max: 50 * time.Millisecond, StableReset: time.Hour}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	go s.connectLoop(ctx)
+	time.Sleep(100 * time.Millisecond)
+	if !fa.IsConnected() {
+		t.Fatal("devia estar ligado")
+	}
+	t0 := time.Now()
+	s.KS.Engage(ctx, "halt", "teste", "key:k")
+	s.Kick()
+	for fa.IsConnected() && time.Since(t0) < time.Second {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if fa.IsConnected() {
+		t.Fatal("halt não desligou em < 1 s")
+	}
+	time.Sleep(300 * time.Millisecond)
+	if fa.IsConnected() {
+		t.Fatal("reconectou com halt ativo")
+	}
+	s.KS.Off(ctx)
+	s.Kick()
+	time.Sleep(300 * time.Millisecond)
+	if !fa.IsConnected() {
+		t.Fatal("não voltou a ligar depois de killswitch off")
+	}
+}

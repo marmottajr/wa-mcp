@@ -69,6 +69,7 @@ func (d *Decoder) DecodeLive(payload []byte) (*wa.Parsed, error) {
 		ChatJID: js(rm.Info.Chat), SenderJID: js(rm.Info.Sender), SenderAltJID: js(rm.Info.SenderAlt),
 		FromMe: rm.Info.IsFromMe, IsGroup: rm.Info.IsGroup, IsBroadcast: rm.Info.Chat.Server == types.BroadcastServer,
 		WAMessageID: rm.Info.ID, TS: rm.Info.Timestamp, PushName: rm.Info.PushName, SenderDevice: int(rm.Info.Sender.Device),
+		SentVia: rm.SentVia,
 	}
 	if !rm.Info.IsGroup {
 		info.ChatAltJID = js(rm.Info.RecipientAlt)

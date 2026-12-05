@@ -99,6 +99,9 @@ func (t *txn) upsertMessage(info wa.MsgInfo, m *wa.Message, source string) (int6
 		if info.SenderDevice > 0 {
 			sentVia = "other_device"
 		}
+		if info.SentVia != "" {
+			sentVia = info.SentVia
+		}
 	}
 	var quotedID, quotedSnap any
 	if m.QuotedID != "" {

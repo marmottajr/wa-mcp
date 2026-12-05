@@ -480,3 +480,16 @@ func TestHistoryEditWithoutOriginal(t *testing.T) {
 		t.Fatalf("rev0=%s", v)
 	}
 }
+
+// Etapa 4: mensagem enviada por este serviço entra no arquivo com source='sent' e sent_via='wa-mcp'.
+func TestSentMessageIngested(t *testing.T) {
+	e := newEnv(t, Options{})
+	p := msg(me, me, "3EB0SENT1", "[teste wa-mcp] olá", time.UnixMilli(e.ts), true)
+	p.Info.SentVia = "wa-mcp"
+	p.Info.SenderDevice = 7
+	e.raw("message", p)
+	e.run()
+	if got := e.one(`SELECT source || '|' || sent_via || '|' || from_me FROM messages WHERE wa_message_id='3EB0SENT1'`); got != "sent|wa-mcp|1" {
+		t.Fatalf("mensagem enviada: %s", got)
+	}
+}

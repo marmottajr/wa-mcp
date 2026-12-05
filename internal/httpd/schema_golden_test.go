@@ -16,8 +16,7 @@ import (
 // Para atualizar de propósito: UPDATE_GOLDEN=1 go test ./internal/httpd -run Golden
 // (regenera testdata/tools.golden.json e docs/MCP-TOOLS.md).
 func TestToolSchemasGolden(t *testing.T) {
-	e := setup(t)
-	seed(t, e)
+	e, _ := setupSend(t) // inclui as ferramentas de envio (Etapa 4)
 	ctx := context.Background()
 	tok, _, _ := e.keys.Create(ctx, "golden", []string{"read"}, 0)
 	s, err := connect(t, e, tok)
