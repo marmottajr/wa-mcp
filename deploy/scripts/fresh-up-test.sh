@@ -41,7 +41,7 @@ def rpc(m, p=None, i=1):
 rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "fresh", "version": "1"}})
 n = len(rpc("tools/list")["result"]["tools"])
 st = rpc("tools/call", {"name": "get_connection_status", "arguments": {}}, 3)["result"]["structuredContent"]
-assert n >= 20, n
+assert n >= 17, n  # modo --stub: só as ferramentas de leitura (o envio exige WhatsApp)
 print(f"MCP autenticado ✔ ({n} ferramentas; estado={st['state']}; alerts={len(st['alerts'])}; backup.never_ran={st['backup']['never_ran']})")
 PY
 echo "== snapshot → restore → verify (volume separado)"
