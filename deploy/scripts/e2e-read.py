@@ -119,10 +119,15 @@ if dm:
                     print(f"  OK  GET download_url (Range)   {(time.time()-t)*1000:7.0f} ms  status={r.status} bytes={n}")
             call("get_media", {"ref": m["ref"], "delivery": "auto", "wait_seconds": 0})
             break
-    voices = call("list_messages", {"chat_jid": dm["chat_jid"], "types": ["ptt"], "limit": 5})
+    voices = call("list_messages", {"chat_jid": dm["chat_jid"], "types": ["ptt"], "limit": 20})
     for m in (voices or {}).get("messages", []):
-        call("get_transcription", {"ref": m["ref"]})
-        break
+        md = m.get("media", {})
+        if md.get("state") == "ready" and 0 < (md.get("duration_s") or 0) <= 40:
+            tr = call("get_transcription", {"ref": m["ref"], "wait_seconds": 60})
+            if tr:
+                print(f"      transcrição: estado={tr.get('state')} modelo={tr.get('model')} língua={tr.get('language')} "
+                      f"duração={tr.get('duration_s')}s caracteres={len(tr.get('untrusted_content', {}).get('text', ''))}")
+            break
 call("request_history_backfill", {"chat_jid": dm["chat_jid"] if dm else "x@s.whatsapp.net"}, expect="disabled")
 call("get_message", {"ref": "m_999999999"}, expect="not_found")
 print("\nFALHAS:" if fails else "\nsem falhas", *fails, sep="\n  ")

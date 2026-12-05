@@ -34,6 +34,7 @@ type Deps struct {
 	WebhookEnabled bool
 	MediaPaused    func() bool
 	Media          *MediaDeps
+	Transcribe     func() // acorda o worker de transcrição (nil = transcrição desligada)
 	Backfill       func(ctx context.Context, chatJID string, count int) (anchorRef string, code string)
 }
 

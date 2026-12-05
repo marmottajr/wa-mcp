@@ -74,6 +74,7 @@ func startStage2(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Ada
 	}
 	if tr != nil {
 		mw.OnDone = tr.Wake
+		deps.Transcribe = tr.Wake
 	}
 	deps.MediaPaused = mw.Paused
 	deps.Media = &mcpserver.MediaDeps{Signer: signer(cfg), PublicBaseURL: cfg.Server.PublicBaseURL, InlineMax: cfg.MCP.InlineMaxBytes, MaxDownload: 100 << 20,
@@ -142,6 +143,9 @@ func startStage2(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Ada
 		}
 		proc.Run(ctx)
 	}()
+	if n, err := media.RequeueStoreFailures(ctx, db); err == nil && n > 0 {
+		log.Info("média: falhas de gravação de novo na fila", "n", n)
+	}
 	go mw.Run(ctx)
 	go func() {
 		t := time.NewTicker(time.Hour)

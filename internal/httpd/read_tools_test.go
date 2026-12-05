@@ -330,6 +330,20 @@ func TestReadToolsStage3(t *testing.T) {
 	if out["data_base64"] == "" || out["untrusted_content"].(map[string]any)["file_name"] != "foto.png" {
 		t.Fatalf("inline: %v", out)
 	}
+	// transcrição a pedido (áudio sem transcrição): fica na fila; sem conteúdo inventado
+	woke := 0
+	e.deps.Transcribe = func() { woke++ }
+	e.pub.DB.Exec(`INSERT INTO media_files(sha256,size_bytes,mimetype,ext,rel_path,stored_ts) VALUES('` + strings.Repeat("b", 64) + `',10,'audio/ogg','ogg','z',0)`)
+	e.pub.DB.Exec(`INSERT INTO messages(id,chat_id,wa_message_id,sender_jid,from_me,ts,type,source,created_ts,updated_ts) VALUES(8,1,'A8','5531999990010@s.whatsapp.net',0,1,'ptt','history_sync',0,0)`)
+	e.pub.DB.Exec(`INSERT INTO message_media(message_id,kind,mimetype,file_length,media_sha256,download_state) VALUES(8,'ptt','audio/ogg',10,'` + strings.Repeat("b", 64) + `','done')`)
+	out, _ = call(t, s, "get_transcription", map[string]any{"ref": "m_8"})
+	if out["state"] != "queued" || woke != 1 {
+		t.Fatalf("transcrição a pedido: %v woke=%d", out, woke)
+	}
+	out, _ = call(t, s, "get_transcription", map[string]any{"ref": "m_8", "request_if_missing": false})
+	if out["state"] != "queued" {
+		t.Fatalf("segunda chamada: %v", out)
+	}
 	if _, code := call(t, s, "request_history_backfill", map[string]any{"chat_jid": "5531999990010@s.whatsapp.net"}); code != "disabled" {
 		t.Fatalf("backfill devia estar desligado: %q", code)
 	}

@@ -258,7 +258,7 @@ func (w *Worker) process(ctx context.Context, j *job) {
 	switch {
 	case err == nil:
 		if err := w.store(ctx, j, data); err != nil {
-			w.fail(ctx, j, "store: "+err.Error(), false)
+			w.fail(ctx, j, "store: "+err.Error(), true) // ex. SQLITE_BUSY: tentar de novo
 			return
 		}
 		w.stats.Lock()
@@ -490,6 +490,17 @@ func (w *Worker) ExpireStaleRetries(ctx context.Context) {
 // Requeue: pedido explícito (ferramenta redownload_media). Volta a pôr a média na fila com
 // prioridade máxima (0); se o CDN já não a tiver, pode pedir media retry ao telemóvel mesmo que seja
 // antiga (o limite de ritmo de pedidos mantém-se). Devolve "already_ready" ou "queued".
+// RequeueStoreFailures: jobs que falharam só por erro ao gravar (ex. BD ocupada) voltam à fila.
+func RequeueStoreFailures(ctx context.Context, db *sql.DB) (int64, error) {
+	now := time.Now().UnixMilli()
+	r, err := db.ExecContext(ctx, `UPDATE download_jobs SET state='queued', attempts=0, next_attempt_ts=?, updated_ts=? WHERE state='failed' AND last_error LIKE 'store:%'`, now, now)
+	if err != nil {
+		return 0, err
+	}
+	_, _ = db.ExecContext(ctx, `UPDATE message_media SET download_state='pending' WHERE download_state='failed' AND id IN (SELECT message_media_id FROM download_jobs WHERE state='queued')`)
+	return r.RowsAffected()
+}
+
 func Requeue(ctx context.Context, db *sql.DB, messageMediaID int64) (string, error) {
 	var state string
 	if err := db.QueryRowContext(ctx, `SELECT download_state FROM message_media WHERE id=?`, messageMediaID).Scan(&state); err != nil {

@@ -64,6 +64,8 @@ type RedownloadOut struct {
 
 type TranscriptionIn struct {
 	MessageRefIn
+	RequestIfMissing *bool `json:"request_if_missing,omitempty" jsonschema:"padrão true: se o áudio ainda não tiver transcrição (ex. histórico ou enviado por mim), põe-no na fila (limite 60/h)"`
+	WaitSeconds      int   `json:"wait_seconds,omitempty" jsonschema:"0–60, padrão 0: espera pela transcrição"`
 }
 
 type TranscriptionOut struct {
@@ -103,6 +105,7 @@ func (h *hourLimiter) allow() (bool, int) {
 }
 
 var redownloadLimit = &hourLimiter{max: 30}
+var transcribeLimit = &hourLimiter{max: 60}
 
 func registerMedia(s *mcp.Server, d *Deps) {
 	addTool(s, d, "get_media",
@@ -269,18 +272,49 @@ func registerMedia(s *mcp.Server, d *Deps) {
 				out.State = "not_audio"
 				return out, ""
 			}
-			var model, lang sql.NullString
-			var text string
-			if sha.Valid && d.DB.QueryRowContext(ctx, `SELECT text, model, language FROM media_text WHERE media_sha256=? ORDER BY created_ts LIMIT 1`, sha.String).Scan(&text, &model, &lang) == nil {
-				out.State, out.Model, out.Language = "done", model.String, lang.String
-				out.Untrusted.Text = text
-			} else {
+			if in.WaitSeconds < 0 || in.WaitSeconds > 60 {
+				return out, "invalid_argument"
+			}
+			read := func() {
+				var model, lang sql.NullString
+				var text string
 				var st string
-				if err := d.DB.QueryRowContext(ctx, `SELECT state, model, language FROM transcription_jobs WHERE message_id=?`, id).Scan(&st, &model, &lang); err == nil {
+				if sha.Valid && d.DB.QueryRowContext(ctx, `SELECT text, model, language FROM media_text WHERE media_sha256=? ORDER BY created_ts LIMIT 1`, sha.String).Scan(&text, &model, &lang) == nil {
+					out.State, out.Model, out.Language = "done", model.String, lang.String
+					out.Untrusted.Text = text
+				} else if err := d.DB.QueryRowContext(ctx, `SELECT state, model, language FROM transcription_jobs WHERE message_id=?`, id).Scan(&st, &model, &lang); err == nil {
 					out.State, out.Model, out.Language = st, model.String, lang.String
 				} else {
-					out.State = "none" // ex.: áudio enviado por mim ou do histórico (só os recebidos ao vivo são transcritos)
+					out.State = "none"
 				}
+			}
+			read()
+			if out.State == "none" && (in.RequestIfMissing == nil || *in.RequestIfMissing) && d.Transcribe != nil {
+				if ok, _ := transcribeLimit.allow(); !ok {
+					return out, "rate_limited"
+				}
+				now := time.Now().UnixMilli()
+				state := "waiting_media"
+				var dl string
+				_ = d.DB.QueryRowContext(ctx, `SELECT download_state FROM message_media WHERE message_id=?`, id).Scan(&dl)
+				if dl == "done" && sha.Valid {
+					state = "queued"
+				}
+				if _, err := d.DB.ExecContext(ctx, `INSERT OR IGNORE INTO transcription_jobs (message_id, media_sha256, state, next_attempt_ts, created_ts, updated_ts) VALUES (?,?,?,?,?,?)`,
+					id, sha, state, now, now, now); err != nil {
+					return out, "internal"
+				}
+				d.Transcribe()
+				read()
+			}
+			deadline := time.Now().Add(time.Duration(in.WaitSeconds) * time.Second)
+			for (out.State == "queued" || out.State == "running") && time.Now().Before(deadline) {
+				select {
+				case <-ctx.Done():
+					return out, "internal"
+				case <-time.After(time.Second):
+				}
+				read()
 			}
 			var dur sql.NullFloat64
 			if d.DB.QueryRowContext(ctx, `SELECT duration_s FROM message_media WHERE message_id=?`, id).Scan(&dur) == nil && dur.Valid && dur.Float64 > 0 {
