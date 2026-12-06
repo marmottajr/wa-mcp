@@ -1128,6 +1128,9 @@
             "messages": {
               "type": "integer"
             },
+            "oldest_pending_live_transcription_age_s": {
+              "type": "integer"
+            },
             "pending_history_batches": {
               "type": "integer"
             },
@@ -1135,6 +1138,9 @@
               "type": "integer"
             },
             "pending_transcriptions": {
+              "type": "integer"
+            },
+            "pending_transcriptions_live": {
               "type": "integer"
             },
             "raw_events": {
@@ -1167,6 +1173,8 @@
             "media_paused_disk_full",
             "pending_transcriptions",
             "transcriptions_done",
+            "pending_transcriptions_live",
+            "oldest_pending_live_transcription_age_s",
             "webhook_enabled",
             "webhook_pending",
             "webhook_failed"

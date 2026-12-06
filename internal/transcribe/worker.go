@@ -44,6 +44,8 @@ type Worker struct {
 	mu      sync.Mutex
 	stats   struct{ done, failed, skipped, deduped int64 }
 	lastErr string
+
+	liveStreak int // trabalhos seguidos de prioridade 0 (só a goroutine do Run lhe toca)
 }
 
 func (w *Worker) init() {
@@ -103,18 +105,46 @@ type job struct {
 	dur       sql.NullInt64
 }
 
+// liveBurst: depois de tantos trabalhos seguidos de prioridade 0 (tempo real) com trabalhos de prioridade
+// inferior à espera, o worker serve um destes (o mais prioritário) — o backfill nunca fica em starvation total.
+const liveBurst = 4
+
+// pick escolhe o próximo trabalho: prioridade 0 → 1 → 2; dentro de 0 e 1 por ordem de chegada; dentro de 2
+// (backfill) as mensagens mais recentes primeiro. `lower` salta o tier 0 (vaga anti-starvation).
+func (w *Worker) pick(ctx context.Context, now int64, lower bool) (job, int, error) {
+	var j job
+	var prio int
+	cond := ""
+	if lower {
+		cond = " AND tj.priority > 0"
+	}
+	err := w.DB.QueryRowContext(ctx, `SELECT tj.id, tj.message_id, tj.attempts, tj.media_sha256, mf.rel_path, mm.duration_s, tj.priority
+		FROM transcription_jobs tj JOIN media_files mf ON mf.sha256=tj.media_sha256 JOIN message_media mm ON mm.message_id=tj.message_id
+		JOIN messages m ON m.id=tj.message_id
+		WHERE tj.state='queued' AND tj.next_attempt_ts <= ?`+cond+`
+		ORDER BY tj.priority, CASE WHEN tj.priority=2 THEN -m.ts ELSE tj.next_attempt_ts END, tj.id LIMIT 1`, now).
+		Scan(&j.id, &j.msgID, &j.attempts, &j.sha, &j.relPath, &j.dur, &prio)
+	return j, prio, err
+}
+
 func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 	w.init()
 	now := time.Now().UnixMilli()
-	var j job
-	err := w.DB.QueryRowContext(ctx, `SELECT tj.id, tj.message_id, tj.attempts, tj.media_sha256, mf.rel_path, mm.duration_s
-		FROM transcription_jobs tj JOIN media_files mf ON mf.sha256=tj.media_sha256 JOIN message_media mm ON mm.message_id=tj.message_id
-		WHERE tj.state='queued' AND tj.next_attempt_ts <= ? ORDER BY tj.next_attempt_ts, tj.id LIMIT 1`, now).Scan(&j.id, &j.msgID, &j.attempts, &j.sha, &j.relPath, &j.dur)
+	lower := w.liveStreak >= liveBurst
+	j, prio, err := w.pick(ctx, now, lower)
+	if lower && errors.Is(err, sql.ErrNoRows) {
+		j, prio, err = w.pick(ctx, now, false)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
+	}
+	if prio == 0 {
+		w.liveStreak++
+	} else {
+		w.liveStreak = 0
 	}
 	if _, err := w.DB.ExecContext(ctx, `UPDATE transcription_jobs SET state='running', attempts=attempts+1, lease_until_ts=?, updated_ts=? WHERE id=?`, now+20*60*1000, now, j.id); err != nil {
 		return false, err
@@ -136,7 +166,7 @@ func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 	}
 	// rel_path = media/ab/cd/<sha>.<ext>; MediaDir = /data/media
 	path := filepath.Join(w.MediaDir, strings.TrimPrefix(filepath.Clean(j.relPath), "media/"))
-	text, err = w.transcribe(ctx, path)
+	text, err = w.transcribe(ctx, path, j.dur)
 	if err != nil {
 		w.mu.Lock()
 		w.lastErr = truncate(err.Error(), 200)
@@ -206,7 +236,21 @@ func (w *Worker) finish(ctx context.Context, j job, text string, insert bool) er
 	return nil
 }
 
-func (w *Worker) transcribe(ctx context.Context, path string) (string, error) {
+// jobTimeout: limite por pedido ao whisper, proporcional à duração (um whisper bloqueado não pode reter a fila
+// única durante 15 min por causa de um áudio de 5 s). Sem duração conhecida: o limite do cliente HTTP.
+func jobTimeout(dur sql.NullInt64) time.Duration {
+	if !dur.Valid {
+		return 0
+	}
+	return min(15*time.Minute, max(3*time.Minute, time.Duration(dur.Int64)*3*time.Second+time.Minute))
+}
+
+func (w *Worker) transcribe(ctx context.Context, path string, dur sql.NullInt64) (string, error) {
+	if d := jobTimeout(dur); d > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, d)
+		defer cancel()
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err

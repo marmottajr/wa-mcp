@@ -213,8 +213,8 @@ func (t *txn) insertChildren(id, chatID int64, chatJID, sender string, info wa.M
 		if mediaDone {
 			state = "queued"
 		}
-		if _, err := t.Exec(`INSERT OR IGNORE INTO transcription_jobs (message_id, media_sha256, state, next_attempt_ts, created_ts, updated_ts)
-			VALUES (?, (SELECT media_sha256 FROM message_media WHERE message_id=?), ?, ?, ?, ?)`, id, id, state, t.now, t.now, t.now); err != nil {
+		if _, err := t.Exec(`INSERT OR IGNORE INTO transcription_jobs (message_id, media_sha256, state, priority, next_attempt_ts, created_ts, updated_ts)
+			VALUES (?, (SELECT media_sha256 FROM message_media WHERE message_id=?), ?, ?, ?, ?, ?)`, id, id, state, TranscribePriority(t.now, tsMS), t.now, t.now, t.now); err != nil {
 			return err
 		}
 	}
@@ -381,4 +381,22 @@ func (t *txn) ftsIndex(id int64) error {
 	}
 	_, err = t.Exec(`INSERT INTO messages_fts (rowid, body, sender_name, chat_name) VALUES (?,?,?,?)`, id, body, sender, chat)
 	return err
+}
+
+// Prioridades da fila de transcrição (transcription_jobs.priority); menor = primeiro.
+const (
+	PrioLive     = 0 // mensagem recebida em tempo real
+	PrioOnDemand = 1 // pedida por get_transcription (alguém está à espera)
+	PrioBackfill = 2 // mensagem antiga entregue tarde (sessão em baixo, reentrega)
+
+	// LiveWindowMS: uma mensagem com mais do que isto entre o seu timestamp e a ingestão já não é "em tempo real".
+	LiveWindowMS = 30 * 60 * 1000
+)
+
+// TranscribePriority decide a prioridade de um áudio acabado de ingerir (nowMS = ingestão, tsMS = hora da mensagem).
+func TranscribePriority(nowMS, tsMS int64) int {
+	if nowMS-tsMS > LiveWindowMS {
+		return PrioBackfill
+	}
+	return PrioLive
 }

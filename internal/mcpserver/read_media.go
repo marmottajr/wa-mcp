@@ -12,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"wa-mcp/internal/contract"
+	"wa-mcp/internal/ingest/process"
 	"wa-mcp/internal/signedurl"
 )
 
@@ -300,10 +301,12 @@ func registerMedia(s *mcp.Server, d *Deps) {
 				if dl == "done" && sha.Valid {
 					state = "queued"
 				}
-				if _, err := d.DB.ExecContext(ctx, `INSERT OR IGNORE INTO transcription_jobs (message_id, media_sha256, state, next_attempt_ts, created_ts, updated_ts) VALUES (?,?,?,?,?,?)`,
-					id, sha, state, now, now, now); err != nil {
+				if _, err := d.DB.ExecContext(ctx, `INSERT OR IGNORE INTO transcription_jobs (message_id, media_sha256, state, priority, next_attempt_ts, created_ts, updated_ts) VALUES (?,?,?,?,?,?,?)`,
+					id, sha, state, process.PrioOnDemand, now, now, now); err != nil {
 					return out, "internal"
 				}
+				// já havia um job (p.ex. atrasado): alguém está à espera agora, sobe-o (nunca o baixa)
+				_, _ = d.DB.ExecContext(ctx, `UPDATE transcription_jobs SET priority=MIN(priority, ?) WHERE message_id=? AND state IN ('queued','waiting_media')`, process.PrioOnDemand, id)
 				d.Transcribe()
 				read()
 			}

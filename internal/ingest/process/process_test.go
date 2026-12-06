@@ -573,3 +573,38 @@ func TestSentMessageIngested(t *testing.T) {
 		t.Fatalf("mensagem enviada: %s", got)
 	}
 }
+
+func TestTranscribePriority(t *testing.T) {
+	now := int64(10_000_000_000)
+	if TranscribePriority(now, now-5_000) != PrioLive {
+		t.Fatal("mensagem de há 5 s devia ser live")
+	}
+	if TranscribePriority(now, now-LiveWindowMS-1) != PrioBackfill {
+		t.Fatal("mensagem antiga devia ser backfill")
+	}
+	if TranscribePriority(now, now+60_000) != PrioLive {
+		t.Fatal("relógio do remetente adiantado continua live")
+	}
+}
+
+// A prioridade do job de transcrição vem da idade da mensagem na ingestão: recente = tempo real,
+// antiga entregue tarde = backfill; o history sync nunca cria jobs.
+func TestTranscriptionJobPriorityAtIngest(t *testing.T) {
+	e := newEnv(t, Options{TranscribeEnabled: true})
+	bob := "1555922222222@s.whatsapp.net"
+	mk := func(id string, ts time.Time) {
+		v := msg(bob, bob, id, "", ts, false)
+		v.Msg = &wa.Message{Type: "ptt", Media: &wa.Media{Kind: "ptt", DirectPath: "/" + id, MediaKey: []byte{1}, DurationS: 7}}
+		e.raw("message", v)
+	}
+	base := e.ts // receivedTS dos eventos = e.ts+1000, +2000 (relógio sintético do teste)
+	mk("FRESH", time.UnixMilli(base+1000))
+	mk("LATE", time.UnixMilli(base+2000).Add(-3*time.Hour))
+	e.run()
+	if v := e.one(`SELECT priority FROM transcription_jobs tj JOIN messages m ON m.id=tj.message_id WHERE m.wa_message_id='FRESH'`); v != "0" {
+		t.Fatalf("FRESH prioridade=%s", v)
+	}
+	if v := e.one(`SELECT priority FROM transcription_jobs tj JOIN messages m ON m.id=tj.message_id WHERE m.wa_message_id='LATE'`); v != "2" {
+		t.Fatalf("LATE prioridade=%s", v)
+	}
+}

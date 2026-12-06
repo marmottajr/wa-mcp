@@ -31,6 +31,8 @@ type ArchiveStatus struct {
 	MediaPausedDiskFull   bool                `json:"media_paused_disk_full"`
 	PendingTranscriptions int64               `json:"pending_transcriptions"`
 	Transcribed           int64               `json:"transcriptions_done"`
+	PendingTranscribeLive int64               `json:"pending_transcriptions_live"`
+	OldestLiveTranscribeS int64               `json:"oldest_pending_live_transcription_age_s"`
 	WebhookEnabled        bool                `json:"webhook_enabled"`
 	WebhookPending        int64               `json:"webhook_pending"`
 	WebhookFailed         int64               `json:"webhook_failed"`
@@ -136,6 +138,11 @@ func BuildStatus(ctx context.Context, d *Deps) StatusOut {
 		_ = d.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM chats)`).Scan(&out.Archive.Messages, &out.Archive.Chats)
 		_ = d.DB.QueryRowContext(ctx, `SELECT count(*) FROM message_media WHERE download_state='done'`).Scan(&out.Archive.MediaDone)
 		_ = d.DB.QueryRowContext(ctx, `SELECT COALESCE(SUM(state IN ('queued','running','waiting_media')),0), COALESCE(SUM(state='done'),0) FROM transcription_jobs`).Scan(&out.Archive.PendingTranscriptions, &out.Archive.Transcribed)
+		var oldestLive sql.NullInt64
+		_ = d.DB.QueryRowContext(ctx, `SELECT count(*), MIN(created_ts) FROM transcription_jobs WHERE priority=0 AND state IN ('queued','running','waiting_media')`).Scan(&out.Archive.PendingTranscribeLive, &oldestLive)
+		if oldestLive.Valid {
+			out.Archive.OldestLiveTranscribeS = max(0, (time.Now().UnixMilli()-oldestLive.Int64)/1000)
+		}
 		_ = d.DB.QueryRowContext(ctx, `SELECT COALESCE(SUM(state IN ('pending','delivering')),0), COALESCE(SUM(state='failed'),0) FROM webhook_outbox`).Scan(&out.Archive.WebhookPending, &out.Archive.WebhookFailed)
 		out.Archive.WebhookEnabled = d.WebhookEnabled
 		if d.MediaPaused != nil && d.MediaPaused() {
