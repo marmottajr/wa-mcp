@@ -125,11 +125,12 @@ func cmdContactsStats(ctx context.Context, cfg *config.Config) {
 	}
 	fmt.Println("identidades (excl. eu):", q(`SELECT count(*) FROM identities WHERE is_me=0`))
 	fmt.Println("com nome de agenda:", q(`SELECT count(DISTINCT identity_id) FROM contact_names WHERE source='address_book'`))
-	fmt.Println("  dos quais com LID e PN (mapeados):", q(`SELECT count(*) FROM (SELECT cn.identity_id FROM contact_names cn WHERE cn.source='address_book'
-		AND EXISTS (SELECT 1 FROM jids j WHERE j.identity_id=cn.identity_id AND j.kind='lid')
-		AND EXISTS (SELECT 1 FROM jids j WHERE j.identity_id=cn.identity_id AND j.kind='pn') GROUP BY cn.identity_id)`))
-	fmt.Println("  dos quais só com LID (sem PN conhecido):", q(`SELECT count(*) FROM (SELECT cn.identity_id FROM contact_names cn WHERE cn.source='address_book'
-		AND NOT EXISTS (SELECT 1 FROM jids j WHERE j.identity_id=cn.identity_id AND j.kind='pn') GROUP BY cn.identity_id)`))
+	fmt.Println("  dos quais com LID conhecido (jid ou mapeamento LID↔PN):", q(`SELECT count(*) FROM (SELECT cn.identity_id FROM contact_names cn WHERE cn.source='address_book'
+		AND (EXISTS (SELECT 1 FROM jids j WHERE j.identity_id=cn.identity_id AND j.kind='lid')
+		  OR EXISTS (SELECT 1 FROM jids j JOIN lid_pn_map m ON m.pn_jid=j.jid WHERE j.identity_id=cn.identity_id)) GROUP BY cn.identity_id)`))
+	fmt.Println("  dos quais sem LID conhecido:", q(`SELECT count(*) FROM (SELECT cn.identity_id FROM contact_names cn WHERE cn.source='address_book'
+		AND NOT EXISTS (SELECT 1 FROM jids j WHERE j.identity_id=cn.identity_id AND j.kind='lid')
+		AND NOT EXISTS (SELECT 1 FROM jids j JOIN lid_pn_map m ON m.pn_jid=j.jid WHERE j.identity_id=cn.identity_id) GROUP BY cn.identity_id)`))
 	fmt.Println("com nome comercial:", q(`SELECT count(DISTINCT identity_id) FROM contact_names WHERE source='verified_business'`))
 	fmt.Println("só com push name:", q(`SELECT count(*) FROM identities i WHERE i.is_me=0 AND EXISTS (SELECT 1 FROM contact_names WHERE identity_id=i.id AND source='push_name')
 		AND NOT EXISTS (SELECT 1 FROM contact_names WHERE identity_id=i.id AND source IN ('address_book','verified_business'))`))
