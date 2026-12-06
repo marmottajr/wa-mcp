@@ -19,7 +19,7 @@ O dono aprovou a especificação e o DevForge já está a implementá-la. Tudo o
 |---|---|
 | 1 | **Opção A.** Subdomínio dedicado com parte aleatória (ex. `wa-k7q2x9.<zona>`). O DevForge escolhe a zona DNS disponível na conta Cloudflare do dono. |
 | 2 | **Adiada.** TTS e notas de voz sintéticas passam para uma **2.ª etapa**, posterior, com voz **local pt-BR** (não pt-PT). Ferramentas: `list_tts_voices`, `synthesize_speech`, `send_voice_note_tts`. |
-| 3 | **Limites da opção A** (40 mensagens/hora, 250/dia, 6/min por chat, 3 contactos novos/dia e 10/semana). **Sem confirmação por envio**, nem para contacto novo: o agente envia direto quando o dono mandar. Auditoria e kill switch **mantêm-se**. A quota de contactos novos continua a aplicar-se (o 4.º novo no dia é bloqueado). |
+| 3 | **Limites da opção A** (40 mensagens/hora, 250/dia, 6/min por chat, 5 contactos novos/dia e 15/semana). **Sem confirmação por envio**, nem para contacto novo: o agente envia direto quando o dono mandar. Auditoria e kill switch **mantêm-se**. A quota de contactos novos continua a aplicar-se (o 4.º novo no dia é bloqueado). |
 | 4 | **Opção A.** Guardar tudo e marcar como tal (temporárias, visualização única, apagadas). |
 | 5 | Backup **só local**, sem nuvem. Snapshot local e restic num disco local ou externo. **Sem** Cloudflare R2 nem Backblaze B2. |
 | 6 | **Opção A.** Não arquivar status/stories. A ferramenta `list_status_updates` **sai**. |
@@ -573,7 +573,7 @@ Parâmetros comuns a todas as ferramentas de envio:
 | `client_request_id` | string ≤ 64 | recomendado | Idempotência |
 | `dry_run` | bool | não | Valida e aplica limites **sem enviar** (devolve o que aconteceria) |
 
-Não há `confirm_new_recipient`. O agente envia direto quando o dono mandar; a quota de destinatários novos (3/dia, 10/semana) aplica-se na mesma e devolve `new_recipient_blocked` quando esgotada.
+Não há `confirm_new_recipient`. O agente envia direto quando o dono mandar; a quota de destinatários novos (5/dia, 15/semana) aplica-se na mesma e devolve `new_recipient_blocked` quando esgotada.
 
 #### `send_text`
 - **Parâmetros:** (comuns) + `text` (string, **obrig.**, 1–4096); `mentions` (array de JID, opc.; só grupos; o texto deve conter `@número`); `link_preview` (bool, padrão true).
@@ -1423,8 +1423,8 @@ media_per_hour             = 20
 reactions_per_hour         = 60
 edits_per_hour             = 10
 mark_read_per_hour         = 120
-new_recipients_per_day     = 3
-new_recipients_per_week    = 10
+new_recipients_per_day     = 5
+new_recipients_per_week    = 15
 same_text_max_recipients_24h = 2
 max_text_chars             = 4096
 allow_mark_read            = true
@@ -1557,14 +1557,14 @@ Regras:
 | 5 | Tipo de destino | Só `dm` e `group` (config `allowed_chat_types`); **nunca** `status@broadcast`, listas de difusão, newsletters; `chats.send_blocked=1` bloqueia |
 | 6 | Idempotência | `(key_id, client_request_id)` já visto → devolve o resultado anterior; mesmo ID com `request_sha256` diferente → `duplicate_request` |
 | 7 | Destinatário conhecido? | **Conhecido** = JID com ≥ 1 mensagem no arquivo (entrada ou saída), ou presente na agenda (`contact_names.source='address_book'`), ou grupo onde o dono participa. Caso contrário **novo** |
-| 8 | Destinatário novo | **Sem confirmação por envio.** Aplica só a quota (`new_recipients_per_day=3`, `_per_week=10`). Resolve telefone com `IsOnWhatsApp` (conta para a quota); regista em `new_recipients`. Quota esgotada → `new_recipient_blocked` |
+| 8 | Destinatário novo | **Sem confirmação por envio.** Aplica só a quota (`new_recipients_per_day=5`, `_per_week=15`). Resolve telefone com `IsOnWhatsApp` (conta para a quota); regista em `new_recipients`. Quota esgotada → `new_recipient_blocked` |
 | 9 | Limites | Janelas deslizantes calculadas sobre `send_audit` (`outcome='sent'`): por chat/min e /hora, global/hora e /dia, voz/hora, média/hora, reações/hora, edições/hora, leituras/hora |
 | 10 | Anti-repetição | O mesmo texto (hash normalizado) para > `same_text_max_recipients_24h` destinatários distintos → bloqueado |
 | 11 | Auditoria `pending` | Grava antes de enviar (se o processo morrer a meio, fica rasto) |
 | 12 | Fila serializada + humanização | Um único *worker* de envio; intervalo mínimo `min_gap_ms + jitter`; indicador "a escrever…/a gravar áudio…" proporcional (texto: ~6 car./s, 1–8 s; voz: até 5 s) **se** o teste da Etapa 1 mostrar que não altera as notificações do telemóvel |
 | 13 | Envio + auditoria final | `sent` (com `message_id`) ou `failed` (com `error_code`) |
 
-**Valores por defeito** (Q3, opção A): intervalo mínimo entre envios 3 s (+0–2 s); 6/min e 60/h por chat; 40/h e 250/dia globais; 10 notas de voz/h; 20 médias/h; 3 destinatários novos/dia e 10/semana; texto ≤ 4096; mesmo texto a no máx. 2 destinatários distintos/24 h. **Sem confirmação por envio.**
+**Valores por defeito** (Q3, opção A): intervalo mínimo entre envios 3 s (+0–2 s); 6/min e 60/h por chat; 40/h e 250/dia globais; 10 notas de voz/h; 20 médias/h; 5 destinatários novos/dia e 15/semana; texto ≤ 4096; mesmo texto a no máx. 2 destinatários distintos/24 h. **Sem confirmação por envio.**
 
 **Kill switch**
 - Estados: `off` → `read_only` (bloqueia todos os envios; leituras e receção continuam) → `halt` (fecha também o socket do WhatsApp; zero tráfego).
@@ -1797,7 +1797,7 @@ Qual o domínio que tem na Cloudflare e como quer o endereço?
 *Não se clona a voz do dono.*
 
 **3. Limites de envio (proteção da conta)**
-- **A — escolhida, com um ajuste:** limites 40/hora, 250/dia, 6/min por chat, 3 contactos novos/dia e 10/semana, **sem confirmação por envio** (nem para contacto novo). O agente envia direto quando o dono mandar. Auditoria e kill switch mantêm-se. O envio fica ligado desde o início (sem 7 dias só a ler).
+- **A — escolhida, com um ajuste:** limites 40/hora, 250/dia, 6/min por chat, 5 contactos novos/dia e 15/semana, **sem confirmação por envio** (nem para contacto novo). O agente envia direto quando o dono mandar. Auditoria e kill switch mantêm-se. O envio fica ligado desde o início (sem 7 dias só a ler).
 - B — moderado: 100/hora, 600/dia, 10/min por chat, 10 novos/dia.
 - C — mínimo: só responder em conversas com mensagem recebida nas últimas 24 h.
 

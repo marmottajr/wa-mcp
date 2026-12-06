@@ -50,7 +50,7 @@ type Limits struct {
 // DefaultLimits — opção A do dono (Q3) + valores por defeito da §4.6.
 func DefaultLimits() Limits {
 	return Limits{PerChatPerMin: 6, PerChatPerHour: 60, GlobalPerHour: 40, GlobalPerDay: 250, VoicePerHour: 10, MediaPerHour: 20,
-		ReactPerHour: 30, EditPerHour: 20, ReadPerHour: 60, NewPerDay: 3, NewPerWeek: 10, SameTextMax24h: 2, MinGapMS: 3000, JitterMS: 2000}
+		ReactPerHour: 30, EditPerHour: 20, ReadPerHour: 60, NewPerDay: 5, NewPerWeek: 15, SameTextMax24h: 2, MinGapMS: 3000, JitterMS: 2000}
 }
 
 type Config struct {

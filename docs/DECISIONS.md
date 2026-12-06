@@ -158,7 +158,7 @@
 40. **Pipeline de envio único e serializado** (`internal/send.Service.Execute`, mutex): kill switch → envio ligado →
     validação do destinatário (JID/E.164; nunca nome; status/broadcast/newsletter e `send_blocked` → `recipient_not_allowed`;
     `mcp_denied` → `chat_denied`; grupo desconhecido → `not_found`) → idempotência (`client_request_id` + sha do pedido)
-    → quota de contactos novos (3/dia, 10/semana, sem confirmação) → limites → anti-repetição → dry-run → ligação →
+    → quota de contactos novos (5/dia, 15/semana, sem confirmação) → limites → anti-repetição → dry-run → ligação →
     auditoria `pending` + outbox → intervalo mínimo 3 s + 0–2 s → nova verificação do kill switch → envio → `sent|failed`.
 41. **Limites (janelas deslizantes sobre `send_audit`, só `outcome='sent'` não isentos):** global 40/h e 250/dia; por chat
     6/min e 60/h; voz 10/h, média 20/h, reações 30/h, edições 20/h; `mark_as_read` 60/h à parte (não conta no global).
@@ -240,7 +240,7 @@
     com aprovação humana por um canal fora do MCP, o que o dono não quer (envio direto quando ele manda).
     Feito: campo removido; **pedir a opção como `true` faz o arranque falhar** com mensagem clara (`false`/ausente
     continua aceite); migração 0007 renomeia a coluna para `first_sent_by`; docs corrigidos. Proteções reais, e
-    documentadas como tal: quota de destinatários novos (3/dia, 10/semana), limites (40/h, 250/dia, 6/min por chat),
+    documentadas como tal: quota de destinatários novos (5/dia, 15/semana), limites (40/h, 250/dia, 6/min por chat),
     um destinatário por pedido, auditoria, kill switch, e conteúdo recebido nunca dispara ações. Se um dia houver
     confirmação, será um canal humano fora de banda (nova decisão).
 65. **Porta de administração com autenticação.** `127.0.0.1:8081` exige `Authorization: Bearer` mesmo em localhost
@@ -273,4 +273,9 @@
     entre a hora da mensagem e a ingestão); 1 vaga em cada 5 para os de prioridade inferior; backfill mais recente
     primeiro; limite por pedido ao whisper proporcional à duração. O webhook (`transcription_pending` / `audio_transcribed`)
     não muda. Novo `wa-mcp transcribe-queue` e dois campos aditivos em `get_connection_status.archive`.
+
+70. **Quota de destinatários novos: 5/dia e 15/semana** (06/12/2026, pedido do dono). Antes: 3/dia e
+    10/semana (opção A original). Só estes dois valores em `DefaultLimits()`; `same_text_max_recipients_24h`
+    continua 2 e os outros limites não mudam. `config.toml` `[send]` não sobrepõe estes campos (`sendLimits`
+    só aplica per-chat/global/gap/jitter).
 

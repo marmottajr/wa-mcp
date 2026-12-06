@@ -237,24 +237,24 @@ func TestNewRecipientQuota(t *testing.T) {
 	e := setup(t)
 	e.svc.Cfg.Limits.SameTextMax24h = 0
 	ctx := context.Background()
-	for i := 1; i <= 3; i++ {
+	for i := 1; i <= 5; i++ {
 		r, err := e.svc.Execute(ctx, textReq(fmt.Sprintf("+155593000000%d", i), "olá", ""))
 		if err != nil || r.RecipientKind != "new" {
 			t.Fatalf("novo %d: %+v %v", i, r, err)
 		}
 	}
-	if _, err := e.svc.Execute(ctx, textReq("+1555930000004", "olá", "")); code(err) != "new_recipient_blocked" {
-		t.Fatalf("4.º novo no dia: %v", err)
+	if _, err := e.svc.Execute(ctx, textReq("+1555930000006", "olá", "")); code(err) != "new_recipient_blocked" {
+		t.Fatalf("6.º novo no dia: %v", err)
 	}
 	// já conhecido depois do 1.º envio → passa sem gastar quota
 	if r, err := e.svc.Execute(ctx, textReq("+1555930000001", "de novo", "")); err != nil || r.RecipientKind != "known" {
 		t.Fatalf("repetido: %+v %v", r, err)
 	}
-	// semana: 10
-	n := 3
-	for d := 1; n < 10; d++ {
+	// semana: 15
+	n := 5
+	for d := 1; n < 15; d++ {
 		e.advance(25 * time.Hour)
-		for k := 0; k < 3 && n < 10; k++ {
+		for k := 0; k < 5 && n < 15; k++ {
 			n++
 			if _, err := e.svc.Execute(ctx, textReq(fmt.Sprintf("+15559400000%02d", n), "olá", "")); err != nil {
 				t.Fatalf("novo %d (dia %d): %v", n, d, err)
@@ -262,8 +262,8 @@ func TestNewRecipientQuota(t *testing.T) {
 		}
 	}
 	e.advance(25 * time.Hour)
-	if _, err := e.svc.Execute(ctx, textReq("+1555950000011", "olá", "")); code(err) != "new_recipient_blocked" {
-		t.Fatalf("11.º na semana: %v", err)
+	if _, err := e.svc.Execute(ctx, textReq("+1555950000016", "olá", "")); code(err) != "new_recipient_blocked" {
+		t.Fatalf("16.º na semana: %v", err)
 	}
 }
 
@@ -429,5 +429,15 @@ func TestNotConnectedAndDisabled(t *testing.T) {
 	e.svc.Cfg.Enabled = false
 	if _, err := e.svc.Execute(ctx, textReq(known(0), "x", "")); code(err) != "disabled" {
 		t.Fatal(err)
+	}
+}
+
+func TestDefaultLimitsNewRecipientQuota(t *testing.T) {
+	L := DefaultLimits()
+	if L.NewPerDay != 5 || L.NewPerWeek != 15 {
+		t.Fatalf("quota de novos: %d/dia %d/semana", L.NewPerDay, L.NewPerWeek)
+	}
+	if L.SameTextMax24h != 2 || L.GlobalPerHour != 40 || L.GlobalPerDay != 250 || L.PerChatPerMin != 6 {
+		t.Fatalf("outros limites alterados por engano: %+v", L)
 	}
 }
