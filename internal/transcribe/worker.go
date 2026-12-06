@@ -38,6 +38,7 @@ type Worker struct {
 	Log         *slog.Logger
 	HTTP        *http.Client
 	OnOutbox    func()
+	Concurrency int // 0 ou 1 = um de cada vez (omissão)
 
 	wake    chan struct{}
 	once    sync.Once
@@ -80,6 +81,23 @@ func (w *Worker) Stats() map[string]any {
 func (w *Worker) Run(ctx context.Context) {
 	w.init()
 	_, _ = w.DB.ExecContext(ctx, `UPDATE transcription_jobs SET state='queued', lease_until_ts=NULL WHERE state='running'`)
+	n := w.Concurrency
+	if n <= 1 {
+		w.loop(ctx)
+		return
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			w.loop(ctx)
+		}()
+	}
+	wg.Wait()
+}
+
+func (w *Worker) loop(ctx context.Context) {
 	for ctx.Err() == nil {
 		ok, err := w.RunOne(ctx)
 		if err != nil {
@@ -130,7 +148,9 @@ func (w *Worker) pick(ctx context.Context, now int64, lower bool) (job, int, err
 func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 	w.init()
 	now := time.Now().UnixMilli()
+	w.mu.Lock()
 	lower := w.liveStreak >= liveBurst
+	w.mu.Unlock()
 	j, prio, err := w.pick(ctx, now, lower)
 	if lower && errors.Is(err, sql.ErrNoRows) {
 		j, prio, err = w.pick(ctx, now, false)
@@ -141,11 +161,13 @@ func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	w.mu.Lock()
 	if prio == 0 {
 		w.liveStreak++
 	} else {
 		w.liveStreak = 0
 	}
+	w.mu.Unlock()
 	if _, err := w.DB.ExecContext(ctx, `UPDATE transcription_jobs SET state='running', attempts=attempts+1, lease_until_ts=?, updated_ts=? WHERE id=?`, now+20*60*1000, now, j.id); err != nil {
 		return false, err
 	}

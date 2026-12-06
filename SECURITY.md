@@ -12,3 +12,4 @@ Documento completo: secção 4 da [especificação](docs/especificacao.md) e REA
 * **Backups:** cifrados (restic, AES-256), repositório local num disco externo; a senha vive só em `secrets/restic_password` — guardar cópia no cofre/papel.
 * **Dados pessoais:** o repositório não contém nomes, telefones, JIDs, e-mails nem caminhos pessoais; tudo o que é da instalação (fuso, URL, nome do dispositivo, chats isentos, caminhos) vive em `config.toml`/`.env`, com placeholders nos exemplos.
 * **Dependências:** `govulncheck ./...` no CI; a imagem fixa o Go (Dockerfile) e a atualização do whatsmeow segue docs/RUNBOOK.md §9.
+* **Áudio:** nenhum ficheiro de áudio é apagado automaticamente (decisão do dono). A transcrição é conteúdo não confiável e só aparece dentro de `untrusted_content` (com o prefixo `[áudio M:SS]` na exibição).

@@ -54,7 +54,7 @@ func main() {
 		cfgPath = "/etc/wa-mcp/config.toml"
 	}
 	if len(os.Args) < 2 {
-		die("uso: wa-mcp <run|migrate|status|connlog|transcribe-queue|healthcheck|key|killswitch|pairing-window|pair-code|reprocess|dump|selftest-url|selftest-upload|webhook|version>")
+		die("uso: wa-mcp <run|migrate|status|connlog|transcribe-queue|transcribe-backlog|healthcheck|key|killswitch|pairing-window|pair-code|reprocess|dump|selftest-url|selftest-upload|webhook|version>")
 	}
 	cmd, args := os.Args[1], os.Args[2:]
 	if cmd == "version" {
@@ -98,6 +98,8 @@ func main() {
 		cmdConnLog(ctx, cfg, args)
 	case "transcribe-queue":
 		cmdTranscribeQueue(ctx, cfg)
+	case "transcribe-backlog":
+		cmdTranscribeBacklog(ctx, cfg, args)
 	case "snapshot":
 		cmdSnapshot(ctx, cfg, args)
 	case "restore":

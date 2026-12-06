@@ -94,6 +94,7 @@ type Config struct {
 		Model       string `toml:"model"`    // ggml-small-q5_1
 		Language    string `toml:"language"` // pt
 		MaxAttempts int    `toml:"max_attempts"`
+		Concurrency int    `toml:"concurrency"` // workers em paralelo; omissão 1 (folga de CPU)
 	} `toml:"transcribe"`
 }
 
@@ -140,6 +141,7 @@ func Defaults() *Config {
 	c.Transcribe.Model = "ggml-small-q5_1"
 	c.Transcribe.Language = "pt"
 	c.Transcribe.MaxAttempts = 5
+	c.Transcribe.Concurrency = 1
 	c.Session.KeepAliveMaxFailS = 120
 	c.Session.SilenceReconnectMin = 90
 	return c
@@ -210,6 +212,11 @@ func applyEnv(c *Config) {
 	}
 	if v := os.Getenv("WA_MCP_TRANSCRIBE_URL"); v != "" {
 		c.Transcribe.URL = v
+	}
+	if v := os.Getenv("WA_MCP_TRANSCRIBE_CONCURRENCY"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			c.Transcribe.Concurrency = n
+		}
 	}
 }
 

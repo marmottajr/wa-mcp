@@ -608,3 +608,18 @@ func TestTranscriptionJobPriorityAtIngest(t *testing.T) {
 		t.Fatalf("LATE prioridade=%s", v)
 	}
 }
+
+// Áudios enviados (from_me) também entram na fila de transcrição (prioridade tempo real se recentes).
+func TestFromMeAudioGetsTranscriptionJob(t *testing.T) {
+	e := newEnv(t, Options{TranscribeEnabled: true})
+	v := msg(me, me, "VOICE_ME", "", time.UnixMilli(e.ts+1000), true)
+	v.Msg = &wa.Message{Type: "ptt", Media: &wa.Media{Kind: "ptt", DirectPath: "/me", MediaKey: []byte{1}, DurationS: 7}}
+	e.raw("message", v)
+	e.run()
+	if v := e.one(`SELECT count(*) FROM transcription_jobs`); v != "1" {
+		t.Fatalf("job from_me=%s", v)
+	}
+	if v := e.one(`SELECT priority FROM transcription_jobs`); v != "0" {
+		t.Fatalf("prioridade=%s", v)
+	}
+}

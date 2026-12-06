@@ -95,6 +95,19 @@ func loadMessage(ctx context.Context, db *sql.DB, loc *time.Location, id int64, 
 				if s == "" {
 					s = ns(qcap)
 				}
+				if qt.String == "audio" || qt.String == "ptt" {
+					var tr string
+					var dur sql.NullFloat64
+					_ = db.QueryRowContext(ctx, `SELECT mt.text, mm.duration_s FROM message_media mm LEFT JOIN media_text mt ON mt.media_sha256=mm.media_sha256 WHERE mm.message_id=? ORDER BY mt.created_ts LIMIT 1`, quotedMsg.Int64).Scan(&tr, &dur)
+					if tr != "" {
+						var d *float64
+						if dur.Valid && dur.Float64 > 0 {
+							f := dur.Float64
+							d = &f
+						}
+						s = contract.FormatAudioTranscript(tr, d)
+					}
+				}
 				qu.TextSnippet = snippetCut(s, 160)
 			}
 		}
@@ -124,7 +137,7 @@ func loadMessage(ctx context.Context, db *sql.DB, loc *time.Location, id int64, 
 		m.Untrusted.FileName = fileName
 		if tr != "" {
 			m.HasTranscription = true
-			m.Untrusted.Transcription = tr
+			m.Untrusted.Transcription = contract.FormatAudioTranscript(tr, md.DurationS)
 		}
 	}
 	// localização

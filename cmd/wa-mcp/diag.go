@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"wa-mcp/internal/config"
+	"wa-mcp/internal/transcribe"
 )
 
 var longDigits = regexp.MustCompile(`\d{6,}`)
@@ -82,4 +83,31 @@ func cmdTranscribeQueue(ctx context.Context, cfg *config.Config) {
 		fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%d\n", st, prio, c, age, att)
 	}
 	tw.Flush()
+}
+
+func cmdTranscribeBacklog(ctx context.Context, cfg *config.Config, args []string) {
+	fs := flag.NewFlagSet("transcribe-backlog", flag.ExitOnError)
+	days := fs.Int("days", 60, "só mensagens dos últimos N dias (pelo timestamp da mensagem)")
+	ready := fs.Bool("ready-only", false, "obrigatório: só média já descarregada (done); nunca pede redownload nem reenvio ao telemóvel")
+	dry := fs.Bool("dry-run", false, "só conta, não cria jobs")
+	fs.Parse(args)
+	if !*ready {
+		die("uso: wa-mcp transcribe-backlog --days 60 --ready-only [--dry-run]\n--ready-only é obrigatório: não se pedem redownloads nem reenvio ao telemóvel; expired/failed/not_available são ignorados")
+	}
+	if *days <= 0 || *days > 3650 {
+		die("--days inválido")
+	}
+	db := openArchive(ctx, cfg)
+	defer db.Close()
+	r, err := transcribe.EnqueueBacklog(ctx, db, *days, time.Now(), *dry)
+	if err != nil {
+		die("%v", err)
+	}
+	mode := "aplicado"
+	if *dry {
+		mode = "dry-run"
+	}
+	fmt.Printf("transcribe-backlog %s days=%d ready_only=true\n", mode, r.Days)
+	fmt.Printf("candidates=%d already_transcribed=%d already_queued=%d inserted=%d inserted_duration_s=%d (%.1f min)\n",
+		r.Candidates, r.AlreadyTranscribed, r.AlreadyQueued, r.Inserted, r.DurationS, float64(r.DurationS)/60)
 }

@@ -174,7 +174,7 @@ Resposta: `exempt`, `limits`, `resets`, `send_enabled`, `usage`.
 
 ## `get_transcription`
 
-Transcrição automática (Whisper local, pt) de uma nota de voz ou áudio recebido, pelo ref da mensagem.
+Transcrição automática (Whisper local, pt) de uma nota de voz ou áudio (recebido ou enviado), pelo ref da mensagem. O texto em untrusted_content vem com o prefixo [áudio M:SS]; a duração fica em duration_s.
 
 | Parâmetro | Tipo | Obrig. | Descrição |
 |---|---|---|---|

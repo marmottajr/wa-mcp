@@ -253,7 +253,7 @@ func registerMedia(s *mcp.Server, d *Deps) {
 		})
 
 	addTool(s, d, "get_transcription",
-		"Transcrição automática (Whisper local, pt) de uma nota de voz ou áudio recebido, pelo ref da mensagem.",
+		"Transcrição automática (Whisper local, pt) de uma nota de voz ou áudio (recebido ou enviado), pelo ref da mensagem. O texto em untrusted_content vem com o prefixo [áudio M:SS]; a duração fica em duration_s.",
 		"read", func(ctx context.Context, in TranscriptionIn) (TranscriptionOut, string) {
 			out := TranscriptionOut{Notice: contract.UntrustedNotice}
 			id, code := resolveMsg(ctx, d.DB, in.MessageRefIn)
@@ -323,6 +323,9 @@ func registerMedia(s *mcp.Server, d *Deps) {
 			if d.DB.QueryRowContext(ctx, `SELECT duration_s FROM message_media WHERE message_id=?`, id).Scan(&dur) == nil && dur.Valid && dur.Float64 > 0 {
 				f := dur.Float64
 				out.DurationS = &f
+			}
+			if out.Untrusted.Text != "" {
+				out.Untrusted.Text = contract.FormatAudioTranscript(out.Untrusted.Text, out.DurationS)
 			}
 			return out, ""
 		})

@@ -207,7 +207,8 @@ func (t *txn) insertChildren(id, chatID int64, chatJID, sender string, info wa.M
 		return err
 	}
 	isAudio := m.Type == "audio" || m.Type == "ptt"
-	transcribe := t.p.Opt.TranscribeEnabled && isAudio && !info.FromMe && m.Media != nil
+	// Recebidos e enviados (from_me): todos os audios/PTT novos entram na fila assim que a media estiver pronta.
+	transcribe := t.p.Opt.TranscribeEnabled && isAudio && m.Media != nil
 	if transcribe {
 		state := "waiting_media"
 		if mediaDone {

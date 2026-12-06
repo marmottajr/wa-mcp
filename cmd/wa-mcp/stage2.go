@@ -51,7 +51,7 @@ func startStage2(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Ada
 	var tr *transcribe.Worker
 	if cfg.Transcribe.Enabled {
 		tr = &transcribe.Worker{DB: db, MediaDir: cfg.Paths.MediaDir, URL: cfg.Transcribe.URL, Model: cfg.Transcribe.Model, Language: cfg.Transcribe.Language,
-			MaxAttempts: cfg.Transcribe.MaxAttempts, MaxSeconds: 1800, Webhook: whk != nil, Log: log}
+			MaxAttempts: cfg.Transcribe.MaxAttempts, MaxSeconds: 1800, Concurrency: cfg.Transcribe.Concurrency, Webhook: whk != nil, Log: log}
 		if whk != nil {
 			tr.OnOutbox = whk.Wake
 		}

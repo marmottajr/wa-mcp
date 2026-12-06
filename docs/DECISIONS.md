@@ -279,3 +279,14 @@
     continua 2 e os outros limites não mudam. `config.toml` `[send]` não sobrepõe estes campos (`sendLimits`
     só aplica per-chat/global/gap/jitter).
 
+71. **Transcrição automática de todo o áudio/PTT novo (recebido e enviado)** (06/12/2026, pedido do dono).
+    Antes só se enfileiravam áudios recebidos (`!from_me`). Agora todos os novos entram na fila com prioridade 0
+    assim que a média termina de baixar (a prioridade da decisão 69 aplica-se: live fura o backlog).
+    Backlog único: `wa-mcp transcribe-backlog --days 60 --ready-only` — só média já `done` nos últimos 60 dias;
+    nunca pede redownload nem reenvio ao telemóvel; ignora expired/failed/not_available; idempotente.
+    Exibição: `has_transcription` e `media.duration_s` ficam nos metadados; o texto em `untrusted_content`
+    (list/search/contexto/get_transcription) leva o prefixo `[áudio M:SS]`. O texto em `media_text`/FTS não
+    leva o prefixo, para a busca continuar a encontrar as palavras. **Nenhum ficheiro de áudio é apagado**
+    (não havia GC de média; mantém-se assim). CPU: concorrência 1 (configurável) e whisper com
+    `WHISPER_THREADS` 4 por omissão (de 10 núcleos); os jobs persistem e retomam após reinício.
+

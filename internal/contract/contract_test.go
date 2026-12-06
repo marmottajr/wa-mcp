@@ -115,3 +115,23 @@ func TestErrorsNeverCarryContent(t *testing.T) {
 		t.Fatal("instruções sem aviso")
 	}
 }
+
+func TestFormatAudioTranscript(t *testing.T) {
+	if got := FormatAudioTranscript("  olá  ", nil); got != "[áudio] olá" {
+		t.Fatalf("sem duração: %q", got)
+	}
+	d := 42.4
+	if got := FormatAudioTranscript("olá mundo", &d); got != "[áudio 0:42] olá mundo" {
+		t.Fatalf("42s: %q", got)
+	}
+	d = 65
+	if got := FormatAudioTranscript("x", &d); got != "[áudio 1:05] x" {
+		t.Fatalf("65s: %q", got)
+	}
+	if got := FormatAudioTranscript("[áudio 0:10] já prefixado", &d); got != "[áudio 0:10] já prefixado" {
+		t.Fatalf("não duplicar: %q", got)
+	}
+	if FormatAudioTranscript("  ", &d) != "" {
+		t.Fatal("vazio")
+	}
+}

@@ -55,6 +55,7 @@ func seed(t *testing.T, e *env) (imgSHA string) {
 		`INSERT INTO message_media(message_id,kind,mimetype,file_name,file_length,media_sha256,download_state) VALUES(4,'image','image/png','foto.png',` + itoa(int64(len(img))) + `,'` + imgSHA + `','done'),
 			(5,'ptt','audio/ogg',NULL,10,'` + aud + `','done')`,
 		`INSERT INTO media_text(media_sha256,engine,model,language,text,created_ts) VALUES('` + aud + `','whisper.cpp','ggml-small-q5_1','pt','olá, isto é a nota de voz da reunião',0)`,
+		`UPDATE message_media SET duration_s=42 WHERE message_id=5`,
 		`INSERT INTO reactions(message_id,reactor_jid,emoji,ts) VALUES(1,'1555000000001@s.whatsapp.net','👍',0)`,
 		`INSERT INTO events_feed(kind,chat_id,message_id,actor_jid,ts) VALUES('message_new',1,1,'1555999990010@s.whatsapp.net',0),('message_new',3,7,'1555888880000@s.whatsapp.net',0),
 			('reaction',1,1,'1555000000001@s.whatsapp.net',0),('message_new',1,3,'1555999990010@s.whatsapp.net',0)`,
@@ -302,10 +303,24 @@ func TestReadToolsStage3(t *testing.T) {
 		t.Fatalf("get_updates repetido: %v", out)
 	}
 
-	// transcrição
+	// transcrição: prefixo de exibição; duração em metadados; FTS continua a achar o texto cru
 	out, _ = call(t, s, "get_transcription", map[string]any{"ref": "m_5"})
-	if out["state"] != "done" || !strings.Contains(out["untrusted_content"].(map[string]any)["text"].(string), "nota de voz") {
+	tr := out["untrusted_content"].(map[string]any)["text"].(string)
+	if out["state"] != "done" || tr != "[áudio 0:42] olá, isto é a nota de voz da reunião" || out["duration_s"].(float64) != 42 {
 		t.Fatalf("get_transcription: %v", out)
+	}
+	wrap, _ := call(t, s, "get_message", map[string]any{"ref": "m_5"})
+	gm := wrap["message"].(map[string]any)
+	if gm["has_transcription"] != true || gm["untrusted_content"].(map[string]any)["transcription"].(string) != tr {
+		t.Fatalf("get_message áudio: %v", wrap)
+	}
+	if gm["media"].(map[string]any)["duration_s"].(float64) != 42 {
+		t.Fatalf("duração fora de untrusted: %v", gm["media"])
+	}
+	sr, _ := call(t, s, "search_messages", map[string]any{"query": "nota de voz"})
+	hits := sr["results"].([]any)
+	if len(hits) < 1 || !strings.Contains(hits[0].(map[string]any)["untrusted_content"].(map[string]any)["snippet"].(string), "[áudio 0:42]") {
+		t.Fatalf("search devia achar a transcrição e mostrar o prefixo: %v", sr)
 	}
 	out, _ = call(t, s, "get_transcription", map[string]any{"ref": "m_1"})
 	if out["state"] != "not_audio" {
