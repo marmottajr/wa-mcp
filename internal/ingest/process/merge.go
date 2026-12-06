@@ -39,9 +39,6 @@ func (t *txn) merge(lid, pn string) error {
 		if _, err := t.Exec(`DELETE FROM contact_names WHERE identity_id=?`, lidIdn); err != nil {
 			return err
 		}
-		if _, err := t.Exec(`UPDATE identities SET display_name=COALESCE(display_name, (SELECT display_name FROM identities WHERE id=?)) WHERE id=?`, lidIdn, pnIdn); err != nil {
-			return err
-		}
 		if _, err := t.Exec(`UPDATE jids SET identity_id=? WHERE identity_id=?`, pnIdn, lidIdn); err != nil {
 			return err
 		}
@@ -126,7 +123,8 @@ func (t *txn) merge(lid, pn string) error {
 			return err
 		}
 	}
-	return nil
+	// nome a mostrar da identidade fundida (agenda > comercial > push), com as mensagens já no PN
+	return t.recomputeDisplay(pnIdn)
 }
 
 // dropDuplicatesSender: mensagens com remetente LID que já existem com o remetente PN no mesmo chat.

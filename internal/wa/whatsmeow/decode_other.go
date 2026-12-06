@@ -16,7 +16,7 @@ func DecodeOther(subtype string, payload []byte) (*wa.OtherInfo, error) {
 		if err := json.Unmarshal(payload, &e); err != nil {
 			return nil, err
 		}
-		o := &wa.OtherInfo{Kind: "contact", JID: js(e.JID), TS: e.Timestamp}
+		o := &wa.OtherInfo{Kind: "contact", JID: js(e.JID), TS: e.Timestamp, Removed: e.Action == nil}
 		if e.Action != nil {
 			o.Name, o.FirstName = e.Action.GetFullName(), e.Action.GetFirstName()
 			if l := parseJID(e.Action.GetLidJID()); l != "" && l != o.JID {

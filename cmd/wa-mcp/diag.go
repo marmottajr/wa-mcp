@@ -111,3 +111,36 @@ func cmdTranscribeBacklog(ctx context.Context, cfg *config.Config, args []string
 	fmt.Printf("candidates=%d already_transcribed=%d already_queued=%d inserted=%d inserted_duration_s=%d (%.1f min)\n",
 		r.Candidates, r.AlreadyTranscribed, r.AlreadyQueued, r.Inserted, r.DurationS, float64(r.DurationS)/60)
 }
+
+// cmdContactsStats mostra só contagens (nunca nomes nem números) do estado dos nomes de contacto.
+func cmdContactsStats(ctx context.Context, cfg *config.Config) {
+	db := openArchive(ctx, cfg)
+	defer db.Close()
+	q := func(s string) int64 {
+		var n int64
+		if err := db.QueryRowContext(ctx, s).Scan(&n); err != nil {
+			die("%v", err)
+		}
+		return n
+	}
+	fmt.Println("identidades (excl. eu):", q(`SELECT count(*) FROM identities WHERE is_me=0`))
+	fmt.Println("com nome de agenda:", q(`SELECT count(DISTINCT identity_id) FROM contact_names WHERE source='address_book'`))
+	fmt.Println("  dos quais com LID e PN (mapeados):", q(`SELECT count(*) FROM (SELECT cn.identity_id FROM contact_names cn WHERE cn.source='address_book'
+		AND EXISTS (SELECT 1 FROM jids j WHERE j.identity_id=cn.identity_id AND j.kind='lid')
+		AND EXISTS (SELECT 1 FROM jids j WHERE j.identity_id=cn.identity_id AND j.kind='pn') GROUP BY cn.identity_id)`))
+	fmt.Println("  dos quais só com LID (sem PN conhecido):", q(`SELECT count(*) FROM (SELECT cn.identity_id FROM contact_names cn WHERE cn.source='address_book'
+		AND NOT EXISTS (SELECT 1 FROM jids j WHERE j.identity_id=cn.identity_id AND j.kind='pn') GROUP BY cn.identity_id)`))
+	fmt.Println("com nome comercial:", q(`SELECT count(DISTINCT identity_id) FROM contact_names WHERE source='verified_business'`))
+	fmt.Println("só com push name:", q(`SELECT count(*) FROM identities i WHERE i.is_me=0 AND EXISTS (SELECT 1 FROM contact_names WHERE identity_id=i.id AND source='push_name')
+		AND NOT EXISTS (SELECT 1 FROM contact_names WHERE identity_id=i.id AND source IN ('address_book','verified_business'))`))
+	fmt.Println("mapeamentos LID↔PN:", q(`SELECT count(*) FROM lid_pn_map`))
+	var ts, v string
+	_ = db.QueryRowContext(ctx, `SELECT value, strftime('%Y-%m-%d %H:%M:%S', updated_ts/1000, 'unixepoch') FROM sync_state WHERE key='contacts:hash'`).Scan(&v, &ts)
+	fmt.Println("último snapshot gravado (UTC):", ts)
+	var fs string
+	_ = db.QueryRowContext(ctx, `SELECT strftime('%Y-%m-%d %H:%M:%S', updated_ts/1000, 'unixepoch') FROM sync_state WHERE key='contacts:fullsync_ms'`).Scan(&fs)
+	if fs == "" {
+		fs = "nunca"
+	}
+	fmt.Println("último full sync pedido (UTC):", fs)
+}

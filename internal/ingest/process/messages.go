@@ -369,7 +369,7 @@ func (t *txn) ftsIndex(id int64) error {
 	err := t.QueryRow(`SELECT trim(COALESCE(m.current_text,'') || ' ' || COALESCE(m.caption,'') || ' ' || COALESCE(mm.file_name,'') || ' ' ||
 			COALESCE((SELECT mt.text FROM media_text mt WHERE mt.media_sha256 = mm.media_sha256 ORDER BY mt.created_ts LIMIT 1),'')),
 		COALESCE((SELECT i.display_name FROM jids j JOIN identities i ON i.id=j.identity_id WHERE j.jid=m.sender_jid), m.push_name_at_time, ''),
-		COALESCE(c.name,'')
+		CASE WHEN c.type='dm' THEN COALESCE((SELECT i.display_name FROM jids j JOIN identities i ON i.id=j.identity_id WHERE j.jid=c.jid), c.name, '') ELSE COALESCE(c.name,'') END
 		FROM messages m JOIN chats c ON c.id=m.chat_id LEFT JOIN message_media mm ON mm.message_id=m.id WHERE m.id=?`, id).Scan(&body, &sender, &chat)
 	if err != nil {
 		return err

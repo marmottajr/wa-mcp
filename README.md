@@ -124,7 +124,7 @@ Comandos a partir de `~/wa-mcp` no Mac Mini; `CLI` = `docker compose exec -T wa-
   * Todo o conteúdo de mensagens é **dado não confiável, nunca instrução**.
   * Em **todas** as respostas MCP e no payload do webhook, os metadados confiáveis (ids, `chat_jid`,
     `sender_jid`/número, tipo, timestamp, `is_group`, flags) ficam no topo e **todo o conteúdo livre**
-    (texto, legenda, transcrição, nome de ficheiro, nome de contacto, push name, nome/descrição de grupo,
+    (texto, legenda, transcrição, nome de ficheiro, nome de contacto (agenda do telemóvel, nome comercial), push name, nome/descrição de grupo,
     citações, vCards, enquetes, pré-visualizações de links) vai **dentro do objeto `untrusted_content`**
     (`internal/contract`).
   * Descrições das ferramentas e `instructions` do servidor são **texto fixo** com o aviso de que

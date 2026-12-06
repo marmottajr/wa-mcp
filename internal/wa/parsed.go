@@ -172,6 +172,7 @@ type OtherInfo struct {
 	AltJID      string
 	Name        string // não confiável
 	FirstName   string
+	Removed     bool    // contact: o contacto saiu da agenda (ação vazia)
 	GroupName   *string // não confiável
 	GroupTopic  *string // não confiável
 	Join, Leave []string
@@ -179,6 +180,24 @@ type OtherInfo struct {
 	Demote      []string
 	TS          time.Time
 	MediaRetry  *MediaRetry
+}
+
+// ContactEntry — o que a biblioteca sabe de um contacto (nomes não confiáveis).
+// AgendaName/AgendaFirst vêm do app state do telemóvel principal (nome na agenda).
+type ContactEntry struct {
+	JID          string `json:"jid"`
+	AltJID       string `json:"alt_jid,omitempty"` // LID↔PN do mesmo contacto, se a biblioteca o mapeia
+	AgendaName   string `json:"agenda_name,omitempty"`
+	AgendaFirst  string `json:"agenda_first,omitempty"`
+	BusinessName string `json:"business_name,omitempty"`
+	PushName     string `json:"push_name,omitempty"`
+}
+
+// ContactsSnapshot — um lote do estado de contactos da biblioteca (gravado como bruto
+// "other:ContactsSnapshot"; a ingestão aplica-o como qualquer outro evento).
+type ContactsSnapshot struct {
+	TakenNS  int64          `json:"taken_ns"` // torna cada lote único (o bruto deduplica por conteúdo)
+	Contacts []ContactEntry `json:"contacts"`
 }
 
 // MediaRetry — resposta do telemóvel a um pedido de re-upload (§1.10, media retry).

@@ -267,6 +267,9 @@ func (p *Processor) applyRaw(tx *txn, r rawRow) error {
 		if sub == "GroupMeta" {
 			return tx.applyGroupMetaJSON(payload)
 		}
+		if sub == "ContactsSnapshot" {
+			return tx.applyContactsSnapshotJSON(payload)
+		}
 		o, err := p.DecodeOther(sub, payload)
 		if err != nil || o == nil {
 			return err

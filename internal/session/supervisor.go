@@ -63,6 +63,7 @@ type Supervisor struct {
 	// Etapa 2: acordar a ingestão depois de gravar bruto; respostas de media retry para o worker de média.
 	OnSaved      func()
 	OnMediaRetry func(payload []byte)
+	OnContact    func() // evento de contacto da agenda em direto (agenda um snapshot completo)
 
 	mu           sync.Mutex
 	stop         bool // não reconectar (logged_out / stream_replaced / ban)
@@ -177,6 +178,9 @@ func (s *Supervisor) Handle(ctx context.Context, ev wa.Event) error {
 		}
 		if ev.Kind == wa.EvOther && ev.Subtype == "*events.MediaRetry" && s.OnMediaRetry != nil {
 			s.OnMediaRetry(ev.Payload)
+		}
+		if ev.Kind == wa.EvOther && ev.Subtype == "*events.Contact" && s.OnContact != nil {
+			s.OnContact()
 		}
 		if s.OnSaved != nil {
 			s.OnSaved()

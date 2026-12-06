@@ -17,7 +17,9 @@ const nameSQL = `(SELECT COALESCE(
 
 func nameOf(col string) string { return strings.ReplaceAll(nameSQL, "%[1]s", col) }
 
-var chatNameSQL = `COALESCE(c.name, ` + nameOf("c.jid") + `)`
+// Nome do chat: grupos usam o nome do grupo; DMs usam o nome da pessoa (agenda > comercial > push),
+// e só então o nome que o histórico trouxe para o chat.
+var chatNameSQL = `(CASE WHEN c.type='dm' THEN COALESCE(` + nameOf("c.jid") + `, c.name) ELSE COALESCE(c.name, ` + nameOf("c.jid") + `) END)`
 
 type loadOpts struct {
 	revisions bool

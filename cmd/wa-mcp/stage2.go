@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"wa-mcp/internal/config"
+	"wa-mcp/internal/contacts"
 	"wa-mcp/internal/groups"
 	"wa-mcp/internal/httpd"
 	"wa-mcp/internal/ingest/process"
@@ -128,6 +129,9 @@ func startStage2(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Ada
 			go mw.HandleRetry(ctx, o.MediaRetry)
 		}
 	}
+	cw := &contacts.Worker{DB: db, Src: ad, Raw: rs, Connected: online, OnSaved: proc.Wake, Log: log}
+	sup.OnContact = cw.Poke
+	go cw.Run(ctx)
 	gw := &groups.Worker{DB: db, Fetch: ad, Raw: rs, Connected: online, OnSaved: proc.Wake, Log: log}
 
 	go func() {

@@ -290,3 +290,20 @@
     (não havia GC de média; mantém-se assim). CPU: concorrência 1 (configurável) e whisper com
     `WHISPER_THREADS` 4 por omissão (de 10 núcleos); os jobs persistem e retomam após reinício.
 
+
+72. **Nomes da agenda do telemóvel (06/12/2026, pedido do dono).** O telemóvel principal sincroniza a agenda aos
+    aparelhos ligados no app state `critical_unblock_low`. O whatsmeow guarda-a no seu armazém de contactos **sem emitir
+    eventos no full sync**, e só emite `events.Contact` nas alterações seguintes — por isso, até aqui, nenhum contacto
+    tinha nome de agenda. Agora: (1) o worker `internal/contacts` lê esse armazém (só leitura, pela API da biblioteca;
+    nunca o `session.db` à mão), grava lotes como bruto `other:ContactsSnapshot` (reprocessável sem rede) à partida, de
+    6 em 6 h (só se mudou: hash) e 15 s depois de cada `events.Contact` em direto; (2) se a agenda não chegou, pede
+    **um** full sync do app state (`FetchAppState(critical_unblock_low, full)`; no máximo 1/dia; sem re-emparelhar);
+    (3) fonte `address_book` (é o que a API mostra em `names[].source`; «agenda» = `address_book`); renomear
+    substitui o nome antigo, ação vazia/remoção apaga-o; (4) `display_name` = agenda > nome comercial
+    (`verified_business`) > push name (os outros nomes ficam em `names`); recalculado a cada alteração e na fusão LID↔PN;
+    o FTS (`sender_name`, `chat_name` do DM) é reindexado quando o nome mostrado muda; (5) o nome aplica-se ao LID e ao
+    PN (mesma identidade; o snapshot traz o mapeamento da biblioteca e agrega as duas formas — a forma PN vazia nunca
+    apaga o nome da forma LID); (6) `chat_name` dos DMs (MCP e webhook) passa a ser o nome da pessoa, e só depois o nome
+    que o histórico trouxe para o chat; grupos não mudam. Contratos MCP/webhook sem campos novos nem removidos.
+    **Efeito colateral intencional (especificação §guardas, regra 7):** quem está na agenda conta como «destinatário
+    conhecido» na quota de destinatários novos. Novo `wa-mcp contacts-stats` (só contagens).

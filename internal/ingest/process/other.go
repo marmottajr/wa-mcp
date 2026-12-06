@@ -70,11 +70,11 @@ func (t *txn) applyOther(o *wa.OtherInfo) error {
 		if name == "" {
 			name = o.FirstName
 		}
-		src := "address_book"
 		if o.Kind == "push_name" {
-			src = "push_name"
+			return t.addName(t.canon(o.JID), "push_name", name)
 		}
-		return t.addName(t.canon(o.JID), src, name)
+		// contacto da agenda: nome novo substitui o antigo; ação vazia = removido da agenda
+		return t.setSourceName(t.canon(o.JID), "address_book", name)
 	case "group_info":
 		if o.JID == "" {
 			return nil
@@ -132,14 +132,158 @@ func (t *txn) addName(j, source, name string) error {
 		ON CONFLICT(identity_id, source, name) DO UPDATE SET last_seen_ts=MAX(last_seen_ts, excluded.last_seen_ts)`, idn, source, name, t.now, t.now); err != nil {
 		return err
 	}
-	// nome a mostrar: agenda > push name
-	if source == "address_book" {
-		_, err = t.Exec(`UPDATE identities SET display_name=?, updated_ts=? WHERE id=?`, name, t.now, idn)
-	} else {
-		_, err = t.Exec(`UPDATE identities SET display_name=?, updated_ts=? WHERE id=? AND (display_name IS NULL OR NOT EXISTS
-			(SELECT 1 FROM contact_names WHERE identity_id=? AND source='address_book'))`, name, t.now, idn, idn)
+	return t.recomputeDisplay(idn)
+}
+
+// setSourceName fixa o (único) nome de uma fonte "de verdade do telemóvel" — agenda ou nome
+// comercial: o nome novo substitui o anterior; nome vazio remove-o (contacto apagado da agenda).
+// Só cria a identidade se há nome para guardar; remover nunca cria nada.
+func (t *txn) setSourceName(j, source, name string) error {
+	if j == "" {
+		return nil
 	}
-	return err
+	var idn int64
+	if name == "" {
+		id, ok, _ := t.i64(`SELECT identity_id FROM jids WHERE jid=?`, j)
+		if !ok || id == 0 {
+			return nil
+		}
+		idn = id
+	} else {
+		var err error
+		if idn, err = t.ensureJID(j); err != nil || idn == 0 {
+			return err
+		}
+	}
+	if _, err := t.Exec(`DELETE FROM contact_names WHERE identity_id=? AND source=? AND name<>?`, idn, source, name); err != nil {
+		return err
+	}
+	if name != "" {
+		if _, err := t.Exec(`INSERT INTO contact_names (identity_id, source, name, first_seen_ts, last_seen_ts) VALUES (?,?,?,?,?)
+			ON CONFLICT(identity_id, source, name) DO UPDATE SET last_seen_ts=MAX(last_seen_ts, excluded.last_seen_ts)`, idn, source, name, t.now, t.now); err != nil {
+			return err
+		}
+	}
+	return t.recomputeDisplay(idn)
+}
+
+// nameRank: agenda > nome comercial (verificado/business) > push name > resto.
+const nameRankSQL = `CASE source WHEN 'address_book' THEN 0 WHEN 'verified_business' THEN 1 WHEN 'push_name' THEN 2 ELSE 3 END`
+
+// recomputeDisplay recalcula identities.display_name pela precedência acima e, se mudou,
+// reindexa o FTS das mensagens dessa identidade (sender_name / chat_name dos DMs).
+func (t *txn) recomputeDisplay(idn int64) error {
+	if idn == 0 {
+		return nil
+	}
+	old, _, _ := t.str(`SELECT COALESCE(display_name,'') FROM identities WHERE id=?`, idn)
+	nw, _, _ := t.str(`SELECT name FROM contact_names WHERE identity_id=? ORDER BY `+nameRankSQL+`, last_seen_ts DESC, id DESC LIMIT 1`, idn)
+	if nw == old {
+		return nil
+	}
+	var v any
+	if nw != "" {
+		v = nw
+	}
+	if _, err := t.Exec(`UPDATE identities SET display_name=?, updated_ts=? WHERE id=?`, v, t.now, idn); err != nil {
+		return err
+	}
+	return t.reindexIdentity(idn)
+}
+
+// reindexIdentity reindexa (FTS) as mensagens enviadas por esta identidade e as do seu DM.
+func (t *txn) reindexIdentity(idn int64) error {
+	rows, err := t.Query(`SELECT m.id FROM messages m WHERE m.sender_jid IN (SELECT jid FROM jids WHERE identity_id=?1)
+		UNION SELECT m.id FROM messages m JOIN chats c ON c.id=m.chat_id WHERE c.type='dm' AND c.jid IN (SELECT jid FROM jids WHERE identity_id=?1)`, idn)
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	for _, id := range ids {
+		if err := t.ftsIndex(id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// applyContactsSnapshotJSON aplica um lote do estado de contactos da biblioteca (agenda, nome
+// comercial, push name e mapeamento LID↔PN). Mapeamentos primeiro (fundem LID e PN numa
+// identidade), depois os nomes por identidade: o nome da agenda aplica-se a ambas as formas.
+func (t *txn) applyContactsSnapshotJSON(payload []byte) error {
+	var snap wa.ContactsSnapshot
+	if err := json.Unmarshal(payload, &snap); err != nil {
+		return err
+	}
+	for _, c := range snap.Contacts {
+		if c.JID == "" || c.AltJID == "" || t.excluded(c.JID) {
+			continue
+		}
+		if strings.HasSuffix(c.JID, "@lid") {
+			_ = t.addMapping(c.JID, c.AltJID, "contact_store")
+		} else if strings.HasSuffix(c.AltJID, "@lid") {
+			_ = t.addMapping(c.AltJID, c.JID, "contact_store")
+		}
+	}
+	type agg struct{ agenda, business, push string }
+	byID := map[string]*agg{}
+	var order []string
+	for _, c := range snap.Contacts {
+		if c.JID == "" || t.excluded(c.JID) {
+			continue
+		}
+		k := t.canon(c.JID)
+		g := byID[k]
+		if g == nil {
+			g = &agg{}
+			byID[k] = g
+			order = append(order, k)
+		}
+		ag := c.AgendaName
+		if ag == "" {
+			ag = c.AgendaFirst
+		}
+		if ag != "" && g.agenda == "" {
+			g.agenda = ag
+		}
+		if c.BusinessName != "" && g.business == "" {
+			g.business = c.BusinessName
+		}
+		if c.PushName != "" && g.push == "" {
+			g.push = c.PushName
+		}
+	}
+	for _, k := range order {
+		g := byID[k]
+		// agenda: nome → fixa; vazio → remove (só se a identidade já existe)
+		if err := t.setSourceName(k, "address_book", g.agenda); err != nil {
+			return err
+		}
+		if g.business != "" {
+			if err := t.setSourceName(k, "verified_business", g.business); err != nil {
+				return err
+			}
+		}
+		if g.push != "" {
+			// push name: só para identidades já conhecidas (não criar estranhos) e sem apagar o histórico de nomes
+			if id, ok, _ := t.i64(`SELECT identity_id FROM jids WHERE jid=?`, k); ok && id != 0 {
+				n, _, _ := t.i64(`SELECT COUNT(*) FROM contact_names WHERE identity_id=? AND source='push_name'`, id)
+				if n == 0 {
+					if err := t.addName(k, "push_name", g.push); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func (t *txn) addParticipant(chatID int64, j, role string, joined int64) error {
