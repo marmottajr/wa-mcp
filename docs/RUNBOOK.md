@@ -8,6 +8,8 @@ Fuso: o configurado em `config.toml` (`[server] timezone`; nesta instalação Eu
 | Quero… | Faço… |
 |---|---|
 | Ver tudo | `docker compose exec -T wa-mcp /wa-mcp status` (ou no anfitrião: `. deploy/scripts/lib-admin.sh; admin_get /status`) (ou o agente: `get_connection_status` → `state`, `alerts`, `warnings`, `disk`, `backup`) |
+| Histórico de quedas / reconexões | `docker compose exec -T wa-mcp /wa-mcp connlog --n 40` (resumo por evento + últimos eventos; números mascarados) |
+| Fila de transcrição | `docker compose exec -T wa-mcp /wa-mcp transcribe-queue` (estado × prioridade, idade do mais antigo; sem conteúdo) |
 | Ver alertas abertos | CLI `alerts` (ou `alerts resolve <código>` para fechar à mão um alerta já tratado) |
 | Parar já qualquer envio | CLI `killswitch on read_only` · parar também a ligação: `killswitch on halt` · ficheiro `touch $DATA_DIR/control/KILL` |
 | Logs | `docker compose logs -f wa-mcp` (sem conteúdo de mensagens nem segredos) |
@@ -152,3 +154,22 @@ Aplicado. Não se mexeu em energia, FileVault, TCC, auto-login, nem em nada que 
 7. **Cópias antigas.** Apagadas em 05/12/2026, 16:36 BRT (America/Sao_Paulo), depois de confirmar que a produção não as usava (dados vivos em `/Volumes/Dock/wa-mcp-data` + volume `wa-mcp_wa_db`). Mantidos `~/wa.bundle` e a imagem `wa-mcp-whisper:dev`. Lista e tamanhos: docs/STAGE-REPORT-5.md e decisão 58.
 
 Não se reiniciou o Mac para testar o arranque. Não se parou o Docker nem se desmontou o Dock (produziria interrupção). O caminho "já saudável" do `ensure-up.sh` foi verificado em produção (não-op).
+
+## 11. A ligação caiu / a transcrição está lenta
+
+**Ligação (`internal/session`).** O whatsmeow corre com `EnableAutoReconnect=false`: quem reconecta é o supervisor (backoff 2 s → 5 min com jitter, reposto após 10 min estável).
+
+| Evento | O que acontece |
+|---|---|
+| `Disconnected`, `ConnectFailure` (503 etc.), erro ao ligar | reconecta sozinho com backoff; `offline_10min` (ALTO) se passar de 10 min sem ligação |
+| `KeepAliveTimeout` | conta; se os keepalives falharem há > `[session] keepalive_max_fail_s` (120 s) o **watchdog** deita abaixo o socket e reconecta (antes, um socket meio-aberto ficava «online» para sempre) |
+| ligado mas **nenhum evento** há > `[session] silence_reconnect_min` (90 min; `-1` desliga) | o watchdog reconecta (alerta `connection_watchdog`, AVISO, que se resolve sozinho após 10 min estável) |
+| `LoggedOut`, `ConnectFailure` de logout | **não** reconecta: kill switch `halt`, estado `logged_out`, alerta CRÍTICO `session_ended`; reparear (§5) |
+| `StreamReplaced` | não reconecta (nunca duas instâncias): alerta CRÍTICO; verificar quem mais usa a sessão e reiniciar o serviço |
+| `TemporaryBan` | pára até ao fim do banimento, mas o kill switch `halt` automático mantém-se: depois, `killswitch off` à mão |
+| `ClientOutdated` | kill switch `read_only` + alerta; atualizar o whatsmeow (§9) |
+
+Diagnóstico: `connlog` (acima). `watchdog_reconnect` no histórico = o watchdog atuou (o detalhe diz porquê); se se repetir, ver rede/Docker do Mac (suspensão, Wi-Fi).
+
+**Transcrição (`internal/transcribe`).** Fila com prioridade (`transcription_jobs.priority`): 0 = tempo real (mensagem com < 30 min na ingestão), 1 = pedido por `get_transcription`, 2 = backfill (mensagem antiga entregue tarde, p.ex. depois de uma queda). Serve 0 → 1 → 2; a cada 4 trabalhos seguidos de prioridade 0 dá uma vaga ao 1/2 (sem starvation); no backfill, as mensagens mais recentes primeiro. Cada pedido ao whisper tem um limite proporcional à duração do áudio (3–15 min). O history sync nunca cria jobs de transcrição. `get_connection_status` → `archive.pending_transcriptions_live` e `archive.oldest_pending_live_transcription_age_s` mostram se há áudio em tempo real à espera.
+

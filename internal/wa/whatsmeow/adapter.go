@@ -185,7 +185,9 @@ func (a *Adapter) dispatch(raw any) {
 	case *events.Disconnected:
 		a.emit(wa.Event{Kind: wa.EvDisconnected})
 	case *events.KeepAliveTimeout:
-		a.emit(wa.Event{Kind: wa.EvKeepAliveTimeout, Detail: fmt.Sprintf("errors=%d", e.ErrorCount)})
+		a.emit(wa.Event{Kind: wa.EvKeepAliveTimeout, Detail: fmt.Sprintf("errors=%d", e.ErrorCount), LastSuccess: e.LastSuccess})
+	case *events.KeepAliveRestored:
+		a.emit(wa.Event{Kind: wa.EvKeepAliveRestored})
 	case *events.LoggedOut:
 		a.emit(wa.Event{Kind: wa.EvLoggedOut, Detail: e.Reason.String()})
 	case *events.StreamReplaced:
@@ -227,7 +229,7 @@ func (a *Adapter) dispatch(raw any) {
 		a.emit(wa.Event{Kind: wa.EvHistorySync, Payload: pb, PayloadFormat: "waHistorySync.HistorySync/pb/v1",
 			HistoryType: e.Data.GetSyncType().String(), HistoryChunk: int(e.Data.GetChunkOrder()), HistoryProgress: int(e.Data.GetProgress()),
 			HistoryConvs: len(e.Data.GetConversations()), HistoryMsgs: msgs})
-	case *events.QR, *events.KeepAliveRestored:
+	case *events.QR:
 		// sem gravação
 	default:
 		// Outros eventos (grupos, contactos, app-state, chamadas, fotos…) → raw_events "other".

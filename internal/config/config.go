@@ -24,6 +24,10 @@ type Config struct {
 		RequireProxy    bool     `toml:"require_proxy"`
 		AllowedHosts    []string `toml:"allowed_hosts"`
 	} `toml:"server"`
+	Session struct {
+		KeepAliveMaxFailS   int `toml:"keepalive_max_fail_s"`  // keepalives sem resposta há > N s → reconexão forçada (omissão 120)
+		SilenceReconnectMin int `toml:"silence_reconnect_min"` // ligado mas sem nenhum evento há > N min → reconexão forçada (omissão 90; -1 desliga)
+	} `toml:"session"`
 	Paths struct {
 		DBDir      string `toml:"db_dir"`
 		MediaDir   string `toml:"media_dir"`
@@ -136,6 +140,8 @@ func Defaults() *Config {
 	c.Transcribe.Model = "ggml-small-q5_1"
 	c.Transcribe.Language = "pt"
 	c.Transcribe.MaxAttempts = 5
+	c.Session.KeepAliveMaxFailS = 120
+	c.Session.SilenceReconnectMin = 90
 	return c
 }
 

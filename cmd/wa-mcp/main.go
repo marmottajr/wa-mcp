@@ -54,7 +54,7 @@ func main() {
 		cfgPath = "/etc/wa-mcp/config.toml"
 	}
 	if len(os.Args) < 2 {
-		die("uso: wa-mcp <run|migrate|status|healthcheck|key|killswitch|pairing-window|pair-code|reprocess|dump|selftest-url|selftest-upload|webhook|version>")
+		die("uso: wa-mcp <run|migrate|status|connlog|transcribe-queue|healthcheck|key|killswitch|pairing-window|pair-code|reprocess|dump|selftest-url|selftest-upload|webhook|version>")
 	}
 	cmd, args := os.Args[1], os.Args[2:]
 	if cmd == "version" {
@@ -94,6 +94,10 @@ func main() {
 		cmdChat(ctx, cfg, args)
 	case "audit":
 		cmdAudit(ctx, cfg, args)
+	case "connlog":
+		cmdConnLog(ctx, cfg, args)
+	case "transcribe-queue":
+		cmdTranscribeQueue(ctx, cfg)
 	case "snapshot":
 		cmdSnapshot(ctx, cfg, args)
 	case "restore":
@@ -222,7 +226,9 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 		if err != nil {
 			die("%v", err)
 		}
-		sup = &session.Supervisor{Adapter: ad, DB: db, Raw: rs, KS: ks, State: st, Log: log, ControlDir: controlDir(cfg), PairDir: cfg.Paths.PairDir}
+		sup = &session.Supervisor{Adapter: ad, DB: db, Raw: rs, KS: ks, State: st, Log: log, ControlDir: controlDir(cfg), PairDir: cfg.Paths.PairDir,
+			KeepAliveMaxFail: time.Duration(cfg.Session.KeepAliveMaxFailS) * time.Second,
+			SilenceReconnect: time.Duration(cfg.Session.SilenceReconnectMin) * time.Minute}
 		startStage2(ctx, cfg, db, ad, rs, sup, st, deps, log)
 		startSend(ctx, cfg, db, ad, rs, sup, ks, deps, sup.OnSaved, log)
 	}

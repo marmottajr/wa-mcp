@@ -8,6 +8,10 @@ timezone          = "UTC"            # nome IANA (ex.: "Europe/Lisbon", "America
 trusted_proxy_hdr = "CF-Connecting-IP"
 require_proxy     = true             # pedidos sem CF-Connecting-IP → 404
 
+[session]                            # watchdog da ligação (docs/DECISIONS.md 68)
+keepalive_max_fail_s  = 120          # keepalives do WhatsApp sem resposta há mais de N s → força reconexão
+silence_reconnect_min = 90           # ligado mas sem nenhum evento há mais de N min → força reconexão (-1 desliga)
+
 [mcp]
 inline_max_bytes        = 524288
 inline_max_upload_bytes = 2097152

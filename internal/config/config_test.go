@@ -110,3 +110,15 @@ func TestRemovedConfirmationOptionFailsLoud(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSessionWatchdogDefaultsAndOverride(t *testing.T) {
+	t.Setenv("WA_MCP_TIMEZONE", "")
+	c, err := Load(write(t, "[server]\n"))
+	if err != nil || c.Session.KeepAliveMaxFailS != 120 || c.Session.SilenceReconnectMin != 90 {
+		t.Fatalf("%+v %v", c.Session, err)
+	}
+	c, err = Load(write(t, "[session]\nkeepalive_max_fail_s = 60\nsilence_reconnect_min = -1\n"))
+	if err != nil || c.Session.KeepAliveMaxFailS != 60 || c.Session.SilenceReconnectMin != -1 {
+		t.Fatalf("%+v %v", c.Session, err)
+	}
+}

@@ -72,12 +72,73 @@ type Supervisor struct {
 	connectedAt  time.Time
 	reconnectCh  chan struct{}
 	backoff      Backoff
+
+	// Watchdog (ver connectLoop). Zero = valor por omissão em init(); SilenceReconnect < 0 desliga o de silêncio.
+	KeepAliveMaxFail time.Duration // keepalives sem resposta há mais do que isto → reconexão forçada (omissão 2 min)
+	SilenceReconnect time.Duration // ligado mas sem NENHUM evento há mais do que isto → reconexão forçada (omissão 90 min)
+	PollEvery        time.Duration // período de verificação do ciclo de ligação (omissão 15 s)
+	lastEventAt      time.Time
+	kaFailSince      time.Time
+	resetReason      string
 }
 
 func (s *Supervisor) init() {
 	s.backoff = Backoff{Min: 2 * time.Second, Max: 5 * time.Minute, StableReset: 10 * time.Minute}
 	s.reconnectCh = make(chan struct{}, 1)
 	s.lastRecovery = map[string]time.Time{}
+	if s.KeepAliveMaxFail == 0 {
+		s.KeepAliveMaxFail = 2 * time.Minute
+	}
+	if s.SilenceReconnect == 0 {
+		s.SilenceReconnect = 90 * time.Minute
+	}
+	if s.PollEvery == 0 {
+		s.PollEvery = 15 * time.Second
+	}
+}
+
+// requestReset pede ao ciclo de ligação que deite abaixo a ligação atual e volte a ligar (com backoff).
+func (s *Supervisor) requestReset(reason string) {
+	s.mu.Lock()
+	if s.resetReason == "" {
+		s.resetReason = reason
+	}
+	s.mu.Unlock()
+	s.kick()
+}
+
+// watchdogReason devolve (e consome) o motivo para forçar uma reconexão, ou "".
+func (s *Supervisor) watchdogReason() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r := s.resetReason; r != "" {
+		s.resetReason = ""
+		return r
+	}
+	if s.SilenceReconnect > 0 {
+		last := s.lastEventAt
+		if s.connectedAt.After(last) {
+			last = s.connectedAt
+		}
+		if !last.IsZero() && time.Since(last) > s.SilenceReconnect {
+			return "silent_" + s.SilenceReconnect.String()
+		}
+	}
+	return ""
+}
+
+// forceReconnect deita abaixo uma ligação que parece viva mas não está (socket meio-aberto): o whatsmeow está com
+// EnableAutoReconnect=false (backoff é nosso), logo nada mais a reiniciava e o estado ficava "online" para sempre.
+func (s *Supervisor) forceReconnect(ctx context.Context, reason string) {
+	s.Log.Warn("watchdog: a forçar reconexão", "reason", reason)
+	s.logConn(ctx, "watchdog_reconnect", reason)
+	s.alert("AVISO", "connection_watchdog", "ligação reiniciada pelo watchdog ("+reason+"); se se repetir, ver rede/Docker do anfitrião")
+	s.Adapter.Disconnect() // desligar «esperado»: o whatsmeow não emite Disconnected
+	s.State.Disconnected("offline", "watchdog: "+reason)
+	s.mu.Lock()
+	s.kaFailSince = time.Time{}
+	s.lastEventAt = time.Now()
+	s.mu.Unlock()
 }
 
 func (s *Supervisor) logConn(ctx context.Context, event, detail string) {
@@ -101,6 +162,9 @@ func (s *Supervisor) halt(reason string) {
 // IMPORTANTE: o conteúdo das mensagens NÃO é inspecionado aqui; nenhuma mensagem recebida
 // (nem do próprio número, nem do self-chat) dispara qualquer ação — só é gravada.
 func (s *Supervisor) Handle(ctx context.Context, ev wa.Event) error {
+	s.mu.Lock()
+	s.lastEventAt = time.Now()
+	s.mu.Unlock()
 	if ev.Kind != wa.EvMessage && ev.Kind != wa.EvReceipt && ev.Kind != wa.EvUndecryptable { // nunca o conteúdo
 		s.Log.Info("wa event", "kind", ev.Kind, "subtype", ev.Subtype, "detail", ev.Detail)
 	}
@@ -150,12 +214,30 @@ func (s *Supervisor) Handle(ctx context.Context, ev wa.Event) error {
 		}
 		s.logConn(ctx, "connected", "")
 		s.setSync(ctx, "last_connected_ts", strconv.FormatInt(time.Now().UnixMilli(), 10))
-	case wa.EvDisconnected, wa.EvKeepAliveTimeout:
+	case wa.EvDisconnected:
 		s.logConn(ctx, string(ev.Kind), ev.Detail)
-		if ev.Kind == wa.EvDisconnected {
-			s.State.Disconnected("offline", "disconnected")
-			s.kick()
+		s.State.Disconnected("offline", "disconnected")
+		s.kick()
+	case wa.EvKeepAliveTimeout:
+		s.logConn(ctx, string(ev.Kind), ev.Detail)
+		since := ev.LastSuccess
+		if since.IsZero() {
+			since = time.Now()
 		}
+		s.mu.Lock()
+		if s.kaFailSince.IsZero() {
+			s.kaFailSince = since
+		}
+		failing := time.Since(s.kaFailSince)
+		s.mu.Unlock()
+		if failing > s.KeepAliveMaxFail {
+			s.requestReset("keepalive_failed_" + failing.Round(time.Second).String())
+		}
+	case wa.EvKeepAliveRestored:
+		s.mu.Lock()
+		s.kaFailSince = time.Time{}
+		s.mu.Unlock()
+		s.logConn(ctx, "keepalive_restored", "")
 	case wa.EvOfflineSyncDone:
 		s.logConn(ctx, "offline_sync_completed", ev.Detail)
 	case wa.EvPairSuccess:
@@ -277,7 +359,11 @@ func (s *Supervisor) connectLoop(ctx context.Context) error {
 					s.logConn(ctx, "halt", ks.SetBy)
 					s.Adapter.Disconnect()
 				}
-				s.State.SetState("offline")
+				switch s.State.Get().State { // não esconder o motivo (logged_out, banned...) com um "offline" genérico
+				case "logged_out", "banned", "stream_replaced", "client_outdated":
+				default:
+					s.State.SetState("offline")
+				}
 				select {
 				case <-ctx.Done():
 					return ctx.Err()
@@ -311,6 +397,12 @@ func (s *Supervisor) connectLoop(ctx context.Context) error {
 		if s.Adapter.IsConnected() {
 			if !connectedAt.IsZero() && time.Since(connectedAt) > s.backoff.StableReset {
 				s.backoff.Reset()
+				alert.Resolve("connection_watchdog")
+			}
+			if reason := s.watchdogReason(); reason != "" {
+				s.forceReconnect(ctx, reason)
+				attemptNow = false
+				continue
 			}
 			select {
 			case <-ctx.Done():
@@ -318,7 +410,7 @@ func (s *Supervisor) connectLoop(ctx context.Context) error {
 				return ctx.Err()
 			case <-s.reconnectCh:
 				attemptNow = false
-			case <-time.After(15 * time.Second):
+			case <-time.After(s.PollEvery):
 			}
 			continue
 		}

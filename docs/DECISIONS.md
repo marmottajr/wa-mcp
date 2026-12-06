@@ -258,3 +258,19 @@
     por `WA_MCP_LAUNCHD_PREFIX`); a chave do cliente dos scripts de e2e é `WA_MCP_API_KEY_FILE` (omissão
     `secrets/client_api_key`). O histórico git **não** foi reescrito; ver relatório.
 
+## Ronda: fila de transcrição e queda de sessão (06/12/2026)
+
+68. **Watchdog da ligação.** Causa: com `EnableAutoReconnect=false` o whatsmeow nunca reinicia a ligação por falha de
+    keepalive (`keepalive.go` só o faz se o auto-reconnect estiver ligado) e o supervisor só registava o evento. Um socket
+    meio-aberto (suspensão do Mac, queda de Wi-Fi/rede do Docker) ficava `IsConnected()=true`, estado «online», sem
+    `offline_10min`. Agora: keepalives sem resposta há > 120 s forçam reconexão (`watchdog_reconnect` no
+    `connection_log`, alerta AVISO `connection_watchdog`); e um watchdog de silêncio (nenhum evento há > 90 min) faz o
+    mesmo — configurável em `[session]`. O estado `logged_out/banned/...` deixou de ser sobrescrito por «offline» sob
+    kill switch `halt`. Mantidos por decisão: LoggedOut/StreamReplaced/TemporaryBan não reconectam (alerta claro, sem
+    ciclo). Novo `wa-mcp connlog`.
+69. **Fila de transcrição com prioridade.** Antes: FIFO por `next_attempt_ts` (áudios antigos à frente de áudios novos).
+    Agora `transcription_jobs.priority` (migração 0008): 0 tempo real, 1 pedido (`get_transcription`), 2 backfill (> 30 min
+    entre a hora da mensagem e a ingestão); 1 vaga em cada 5 para os de prioridade inferior; backfill mais recente
+    primeiro; limite por pedido ao whisper proporcional à duração. O webhook (`transcription_pending` / `audio_transcribed`)
+    não muda. Novo `wa-mcp transcribe-queue` e dois campos aditivos em `get_connection_status.archive`.
+

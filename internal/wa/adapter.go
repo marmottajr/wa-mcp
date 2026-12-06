@@ -14,22 +14,23 @@ import (
 type EventKind string
 
 const (
-	EvConnected        EventKind = "connected"
-	EvDisconnected     EventKind = "disconnected"
-	EvKeepAliveTimeout EventKind = "keepalive_timeout"
-	EvLoggedOut        EventKind = "logged_out"
-	EvStreamReplaced   EventKind = "stream_replaced"
-	EvTemporaryBan     EventKind = "temp_ban"
-	EvConnectFailure   EventKind = "connect_failure"
-	EvClientOutdated   EventKind = "client_outdated"
-	EvAppStateError    EventKind = "app_state_sync_error"
-	EvOfflineSyncDone  EventKind = "offline_sync_completed"
-	EvPairSuccess      EventKind = "pair_success"
-	EvMessage          EventKind = "message"
-	EvUndecryptable    EventKind = "undecryptable"
-	EvReceipt          EventKind = "receipt"
-	EvHistorySync      EventKind = "history_sync"
-	EvOther            EventKind = "other" // gravado em raw_events com o tipo original
+	EvConnected         EventKind = "connected"
+	EvDisconnected      EventKind = "disconnected"
+	EvKeepAliveTimeout  EventKind = "keepalive_timeout"
+	EvKeepAliveRestored EventKind = "keepalive_restored"
+	EvLoggedOut         EventKind = "logged_out"
+	EvStreamReplaced    EventKind = "stream_replaced"
+	EvTemporaryBan      EventKind = "temp_ban"
+	EvConnectFailure    EventKind = "connect_failure"
+	EvClientOutdated    EventKind = "client_outdated"
+	EvAppStateError     EventKind = "app_state_sync_error"
+	EvOfflineSyncDone   EventKind = "offline_sync_completed"
+	EvPairSuccess       EventKind = "pair_success"
+	EvMessage           EventKind = "message"
+	EvUndecryptable     EventKind = "undecryptable"
+	EvReceipt           EventKind = "receipt"
+	EvHistorySync       EventKind = "history_sync"
+	EvOther             EventKind = "other" // gravado em raw_events com o tipo original
 )
 
 // Event — envelope canónico. Payload é o evento serializado (formato em PayloadFormat).
@@ -45,6 +46,7 @@ type Event struct {
 	Detail        string // motivo/código (sem conteúdo de mensagens)
 	IsLogout      bool   // ConnectFailure com código de logout
 	BanExpire     time.Duration
+	LastSuccess   time.Time // KeepAliveTimeout: último keepalive que obteve resposta
 	// History sync
 	HistoryType     string
 	HistoryChunk    int
