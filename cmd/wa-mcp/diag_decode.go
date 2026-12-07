@@ -61,6 +61,6 @@ func cmdRawDecode(ctx context.Context, cfg *config.Config, args []string) {
 		if p.Msg != nil {
 			fwd = p.Msg.IsForwarded
 		}
-		fmt.Printf("%s raw=%d from_me=%v group=%v device=%d resultado=%s ignorado=%q forwarded=%v\n", at, id, p.Info.FromMe, p.Info.IsGroup, p.Info.SenderDevice, kind, p.Ignored, fwd)
+		fmt.Printf("%s raw=%d from_me=%v group=%v device=%d resultado=%s ignorado=%q forwarded=%v campos=%s\n", at, id, p.Info.FromMe, p.Info.IsGroup, p.Info.SenderDevice, kind, p.Ignored, fwd, wm.PresentFieldsOf(p.RawProto))
 	}
 }

@@ -475,3 +475,12 @@ func presentFields(m *waE2E.Message) string {
 	})
 	return strings.Join(names, ",")
 }
+
+// PresentFieldsOf lista os nomes dos campos presentes numa waE2E.Message serializada (só nomes, sem valores).
+func PresentFieldsOf(raw []byte) string {
+	var m waE2E.Message
+	if proto.Unmarshal(raw, &m) != nil {
+		return "?"
+	}
+	return presentFields(&m)
+}
