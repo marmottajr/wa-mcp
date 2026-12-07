@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -175,10 +176,17 @@ func tsPtr(v sql.NullInt64, loc *time.Location) *contract.Timestamp {
 func ns(v sql.NullString) string { return v.String }
 
 // fold: minúsculas sem acentos (pesquisa por nome).
-var folder = transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
+// Os transformadores de golang.org/x/text guardam estado interno e NÃO podem ser usados por
+// várias goroutines ao mesmo tempo (cada pedido MCP corre na sua goroutine). Usa-se um sync.Pool:
+// cada chamada tira um transformador exclusivo e devolve-o no fim. transform.String faz Reset().
+var folderPool = sync.Pool{New: func() any {
+	return transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
+}}
 
 func fold(s string) string {
-	out, _, err := transform.String(folder, strings.ToLower(s))
+	t := folderPool.Get().(transform.Transformer)
+	defer folderPool.Put(t)
+	out, _, err := transform.String(t, strings.ToLower(s))
 	if err != nil {
 		return strings.ToLower(s)
 	}

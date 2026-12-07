@@ -195,3 +195,8 @@ Diagnóstico: `connlog` (acima). `watchdog_reconnect` no histórico = o watchdog
 2. `docker compose run --rm --no-deps -T wa-mcp rawstats --hours 24 [--chat JID --minutes 120]` — mensagens por hora (recebidas vs. minhas, origem), eventos brutos por tipo e, por chat, cada evento bruto com «→ mensagem arquivada?» (`msgs=`). Só contagens/horas.
 3. `docker compose run --rm --no-deps -T wa-mcp rawdecode [--chat JID --minutes 120]` — classifica os eventos `message` (texto, protocolo, `sender_key_distribution`…) e os nomes dos campos do proto, sem conteúdo. Sem `--chat`: resumo por classe.
 4. Evento bruto recebido mas sem mensagem (`msgs=0`) com `sender_key_distribution`: é a perda corrigida na decisão 73; o worker de recuperação pede o histórico ao telemóvel sozinho (log `recuperação: histórico pedido ao telemóvel`; `wa-mcp heal-stats` mostra quantas ainda faltam). Evento ausente também no bruto: ver `Error decrypting`/`undecryptable` nos logs (`docker compose logs wa-mcp | grep -i decrypt`).
+
+## 14. «search_contacts falhou» / panic nos logs
+* Até 07/12/2026: `panic: runtime error: slice bounds out of range` em `mcpserver.fold` com pesquisas de contactos simultâneas
+  (transformador x/text partilhado). Corrigido na decisão 76 (`sync.Pool`). Se voltar a aparecer um panic:
+  `docker compose logs wa-mcp 2>&1 | grep -n panic`, guardar o stack (sem dados pessoais) e avisar o DevForge.

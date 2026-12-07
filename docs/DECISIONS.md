@@ -348,3 +348,11 @@
     h = 8 hex do sha256, para correlacionar sem revelar). Horas, datas, contagens, códigos HTTP e sha256 não mudam.
     Antes, os ids de mensagem hex e os nomes sem aspas passavam; os JIDs já eram mascarados. Testes com dados sintéticos em
     `internal/logredact`.
+
+76. **Correção: panic em `search_contacts` com pedidos simultâneos (07/12/2026, aprovado pelo dono).** O `fold`
+    (minúsculas sem acentos, `internal/mcpserver/readutil.go`) usava um único transformador `transform.Chain` global.
+    Os transformadores de `golang.org/x/text` guardam estado e não são seguros para uso concorrente; com vários pedidos MCP
+    ao mesmo tempo o estado corrompia-se e havia panic `slice bounds out of range` (2 vezes a 07/12; o servidor HTTP
+    recupera o panic, o serviço não caiu, mas o pedido falhava). Correção: `sync.Pool` de transformadores — cada chamada
+    usa um transformador exclusivo e devolve-o no fim (`transform.String` faz `Reset()`). Teste concorrente com `-race`
+    (`fold_concurrent_test.go`): reproduz o panic antes e passa depois.
