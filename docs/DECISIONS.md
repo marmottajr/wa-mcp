@@ -326,3 +326,25 @@
     pontual (só há pedidos se houver mensagens em falta). O `silent_1h30m` do watchdog não perdeu nada: reconexões em
     silêncio noturno com `offline_sync_completed count=0` (o servidor não tinha nada na fila). Novos diagnósticos sem
     conteúdo: `wa-mcp rawstats [--chat JID]` e `wa-mcp rawdecode [--chat JID]`.
+
+## Registo de 07/12/2026 — webhook assinado (conferência) e logs mascarados
+
+74. **Webhook de saída: já era assinado; nada mudou no envio nem no recetor.** Conferido no código (`internal/webhook/worker.go`),
+    no binário em produção e no estado (`webhook_enabled: true`, `webhook_failed: 0`). Cada POST leva:
+    `X-Hub-Signature-256: sha256=<HMAC-SHA256(segredo, corpo cru)>` (padrão GitHub, o que a rotina do agente verifica),
+    `X-WA-MCP-Timestamp` + `X-WA-MCP-Signature: sha256=<HMAC-SHA256(segredo, "<timestamp>.<corpo>")>` (permite rejeitar
+    repetições por janela de tempo) e `X-WA-MCP-Delivery` (idempotência). Segredo em `secrets/webhook_secret` (600), mínimo
+    32 bytes imposto no arranque. Único recetor configurado: a rotina do agente acionada por webhook (URL em
+    `WA_MCP_WEBHOOK_URL`). Não foi gerado segredo novo nem é preciso alterar a rotina.
+75. **Logs mascarados (pedido do dono, 07/12/2026).** Novo pacote `internal/logredact`, aplicado:
+    * ao `slog` do processo (handler JSON em stdout, e `slog.Default()` definido logo no `main`, o que cobre os fallbacks
+      dos workers e o CLI), incluindo atributos, erros e grupos; atributos de texto livre (`text`, `caption`, `query`,
+      `push_name`…) são sempre substituídos;
+    * à saída da biblioteca whatsmeow (o embrulho `RedactingLogger` passa a usar a mesma lógica);
+    * às mensagens de erro do CLI (`die`).
+    Regras: números/JIDs ficam só com os 4 últimos dígitos (`…1234@s.whatsapp.net`, dispositivo e servidor mantidos);
+    ids de mensagem do WhatsApp (hex 16–32) idem (`…C7D8`); texto entre aspas, conteúdo de elementos XML e nomes em frases
+    conhecidas do whatsmeow (`push name … for`, `… changed from … to …`) viram `[texto len=N h=xxxxxxxx]` (N = caracteres,
+    h = 8 hex do sha256, para correlacionar sem revelar). Horas, datas, contagens, códigos HTTP e sha256 não mudam.
+    Antes, os ids de mensagem hex e os nomes sem aspas passavam; os JIDs já eram mascarados. Testes com dados sintéticos em
+    `internal/logredact`.

@@ -13,7 +13,7 @@ Fuso: o configurado em `config.toml` (`[server] timezone`; nesta instalação Eu
 | Backlog de transcrição (média já baixada, últimos N dias) | `docker compose exec -T wa-mcp /wa-mcp transcribe-backlog --days 60 --ready-only` (`--dry-run` só conta; nunca pede redownload) |
 | Ver alertas abertos | CLI `alerts` (ou `alerts resolve <código>` para fechar à mão um alerta já tratado) |
 | Parar já qualquer envio | CLI `killswitch on read_only` · parar também a ligação: `killswitch on halt` · ficheiro `touch $DATA_DIR/control/KILL` |
-| Logs | `docker compose logs -f wa-mcp` (sem conteúdo de mensagens nem segredos) |
+| Logs | `docker compose logs -f wa-mcp` (mascarados: números/JIDs e ids de mensagem só com os 4 últimos dígitos, texto/nomes como `[texto len=N h=…]`; sem segredos) |
 | Auditoria de envios | CLI `audit --n 20` (sem conteúdo; `--preview` mostra ≤ 80 car.) |
 
 ## 1. Alertas (como o serviço avisa)
@@ -110,6 +110,12 @@ Se suspeitar de comprometimento: no telemóvel *Dispositivos conectados → term
 ## 6.1 Webhook do agente (Etapa 2c)
 
 Ligado por `WA_MCP_WEBHOOK_URL` no `.env` (sem a variável, o worker não arranca). Segredo em `secrets/webhook_secret` (600) montado em `/run/secrets/webhook_secret`. Assinaturas: `X-Hub-Signature-256` (HMAC do corpo cru, padrão GitHub) e `X-WA-MCP-Timestamp` / `X-WA-MCP-Signature` / `X-WA-MCP-Delivery`. Não envia mensagens do próprio o dono (`from_me`, qualquer dispositivo, incluindo MCP). Respeita o filtro de tipos e a lista de exclusão. Conteúdo livre só em `untrusted_content`; `muted` (bool ou `null`) e `archived` (bool) vão nos metadados. Evento de teste sintético (sem dados reais): `docker compose exec -T wa-mcp /wa-mcp webhook test`. Detalhe do payload: [SCOPE-ADDITIONS.md](SCOPE-ADDITIONS.md). Rotação do segredo: §8.
+
+**Verificar a assinatura no recetor** (já ativo desde 05/12; conferido a 07/12):
+* `X-Hub-Signature-256` = `sha256=` + hex(HMAC-SHA256(segredo, corpo cru)) — padrão GitHub;
+* `X-WA-MCP-Signature` = `sha256=` + hex(HMAC-SHA256(segredo, "<X-WA-MCP-Timestamp>.<corpo cru>")); rejeitar se o timestamp tiver mais de ~5 min (anti-repetição);
+* comparar sempre em tempo constante; o segredo é o conteúdo de `secrets/webhook_secret` (o mesmo que o recetor guarda).
+O `webhook test` usa o mesmo caminho e cabeçalhos.
 
 ## 7. Disco cheio
 

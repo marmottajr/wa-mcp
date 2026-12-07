@@ -22,6 +22,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
+	"wa-mcp/internal/logredact"
 	"wa-mcp/internal/wa"
 )
 
@@ -86,7 +87,7 @@ func (p *Processor) init() {
 		p.wake = make(chan struct{}, 1)
 		p.zdec, _ = zstd.NewReader(nil)
 		if p.Log == nil {
-			p.Log = slog.New(slog.NewTextHandler(os.Stderr, nil))
+			p.Log = slog.New(logredact.NewHandler(slog.NewTextHandler(os.Stderr, nil)))
 		}
 	})
 }

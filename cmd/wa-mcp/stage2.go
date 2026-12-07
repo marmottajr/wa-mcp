@@ -21,6 +21,7 @@ import (
 	"wa-mcp/internal/httpd"
 	"wa-mcp/internal/ingest/process"
 	"wa-mcp/internal/ingest/raw"
+	"wa-mcp/internal/logredact"
 	"wa-mcp/internal/mcpserver"
 	"wa-mcp/internal/media"
 	"wa-mcp/internal/session"
@@ -220,7 +221,7 @@ func cmdReprocess(ctx context.Context, cfg *config.Config, args []string) {
 	}
 	p := &process.Processor{DB: db, RawDir: cfg.Paths.RawDir, Dec: &wm.Decoder{OwnPN: pn, OwnLID: lid}, DecodeReceipt: wm.DecodeReceipt, DecodeOther: wm.DecodeOther,
 		OwnPN: pn, OwnLID: lid, Replay: true, Opt: process.Options{TranscribeEnabled: cfg.Transcribe.Enabled, Newsletters: cfg.Archive.Newsletters},
-		Log: slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))}
+		Log: slog.New(logredact.NewHandler(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})))}
 	fmt.Fprintln(os.Stderr, "a reprocessar o bruto…")
 	start := time.Now()
 	total := 0

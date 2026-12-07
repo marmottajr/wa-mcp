@@ -2,23 +2,17 @@ package whatsmeow
 
 import (
 	"fmt"
-	"regexp"
 
 	waLog "go.mau.fi/whatsmeow/util/log"
+
+	"wa-mcp/internal/logredact"
 )
 
 // Logs da biblioteca whatsmeow: os textos podem conter números de telefone, JIDs e, em DEBUG,
 // nomes e conteúdo vindos de terceiros (dados não confiáveis e privados). Este embrulho mascara
-// sempre números longos (fica só os 4 últimos dígitos) e qualquer texto entre aspas.
-var (
-	reDigits = regexp.MustCompile(`\d{7,}`)
-	reQuoted = regexp.MustCompile(`"[^"]*"|'[^']*'|“[^”]*”`)
-)
-
-func Redact(s string) string {
-	s = reQuoted.ReplaceAllString(s, `"<redigido>"`)
-	return reDigits.ReplaceAllStringFunc(s, func(d string) string { return "…" + d[len(d)-4:] })
-}
+// sempre números longos (fica só os 4 últimos dígitos), ids de mensagem e qualquer texto entre aspas
+// ou conteúdo de elementos XML. A lógica está em internal/logredact (a mesma dos logs slog da aplicação).
+func Redact(s string) string { return logredact.Redact(s) }
 
 type redactLogger struct{ l waLog.Logger }
 

@@ -33,6 +33,7 @@ import (
 	"wa-mcp/internal/httpd"
 	"wa-mcp/internal/ingest/raw"
 	"wa-mcp/internal/killswitch"
+	"wa-mcp/internal/logredact"
 	"wa-mcp/internal/mcpserver"
 	"wa-mcp/internal/session"
 	"wa-mcp/internal/signedurl"
@@ -44,11 +45,13 @@ import (
 var version = "dev"
 
 func die(format string, a ...any) {
-	fmt.Fprintf(os.Stderr, "erro: "+format+"\n", a...)
+	fmt.Fprintln(os.Stderr, logredact.Redact(fmt.Sprintf("erro: "+format, a...)))
 	os.Exit(1)
 }
 
 func main() {
+	// Logs sempre mascarados (números/JIDs, ids de mensagem, texto/nomes), incluindo slog.Default().
+	slog.SetDefault(slog.New(logredact.NewHandler(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))))
 	cfgPath := os.Getenv("WA_MCP_CONFIG")
 	if cfgPath == "" {
 		cfgPath = "/etc/wa-mcp/config.toml"
@@ -177,7 +180,7 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	stub := fs.Bool("stub", false, "Etapa 0: sem WhatsApp (estado fictício)")
 	fs.Parse(args)
-	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	log := slog.New(logredact.NewHandler(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
 	loc, err := cfg.Location() // validado em config.Load
 	if err != nil {
 		loc = time.UTC
