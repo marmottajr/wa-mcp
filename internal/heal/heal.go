@@ -45,7 +45,7 @@ type Worker struct {
 	Req       Requester
 	Connected func() bool
 	Window    time.Duration // só eventos recentes; 14 dias
-	Interval  time.Duration // entre ciclos; 6 h
+	Interval  time.Duration // entre ciclos; 1 h
 	Startup   time.Duration // espera após arrancar; 3 min
 	Gap       time.Duration // entre pedidos; 30 s
 	MaxChats  int           // por ciclo; 15
@@ -57,7 +57,7 @@ func (w *Worker) defaults() {
 		w.Window = 14 * 24 * time.Hour
 	}
 	if w.Interval == 0 {
-		w.Interval = 6 * time.Hour
+		w.Interval = time.Hour
 	}
 	if w.Startup == 0 {
 		w.Startup = 3 * time.Minute
@@ -105,7 +105,7 @@ func (w *Worker) Orphans(ctx context.Context) ([]Orphan, error) {
 	since := time.Now().Add(-w.Window).UnixMilli()
 	rows, err := w.DB.QueryContext(ctx, `SELECT r.id, r.chat_jid, r.payload FROM raw_events r
 		WHERE r.kind='message' AND r.received_ts>=? AND r.chat_jid IS NOT NULL AND r.wa_message_id IS NOT NULL
-		AND r.id > COALESCE((SELECT CAST(value AS INTEGER) FROM sync_state WHERE key='heal:'||r.chat_jid),0)
+		AND r.id > COALESCE((SELECT CAST(value AS INTEGER) FROM sync_state WHERE key='heal2:'||r.chat_jid),0)
 		AND NOT EXISTS (SELECT 1 FROM messages m JOIN chats c ON c.id=m.chat_id WHERE c.jid=r.chat_jid AND m.wa_message_id=r.wa_message_id)
 		ORDER BY r.id DESC`, since)
 	if err != nil {
@@ -181,23 +181,65 @@ func (w *Worker) Once(ctx context.Context) (int, int, error) {
 		if count > 100 {
 			count = 100
 		}
-		if err := w.Req.RequestHistory(ctx, g.chat, g.newest.WAID, g.newest.Sender, g.newest.FromMe, g.newest.TSMillis, count); err != nil {
+		// O telemóvel devolve as mensagens ANTERIORES à âncora: se já há uma mensagem arquivada mais recente que a
+		// mais recente em falta, usa-se essa (apanha-a); senão a própria em falta (a última do chat só se recupera
+		// quando chegar outra depois — por isso há até 3 tentativas, uma por ciclo).
+		anchor := Orphan{ChatJID: g.chat, WAID: g.newest.WAID, Sender: g.newest.Sender, FromMe: g.newest.FromMe, TSMillis: g.newest.TSMillis}
+		later := false
+		var wid, snd string
+		var fm int
+		var ts int64
+		if err := w.DB.QueryRowContext(ctx, `SELECT m.wa_message_id, m.sender_jid, m.from_me, m.ts FROM messages m JOIN chats c ON c.id=m.chat_id
+			WHERE c.jid=? AND m.ts>? ORDER BY m.ts DESC, m.id DESC LIMIT 1`, g.chat, g.newest.TSMillis).Scan(&wid, &snd, &fm, &ts); err == nil {
+			anchor = Orphan{ChatJID: g.chat, WAID: wid, Sender: snd, FromMe: fm == 1, TSMillis: ts}
+			later = true
+		}
+		if err := w.Req.RequestHistory(ctx, g.chat, anchor.WAID, anchor.Sender, anchor.FromMe, anchor.TSMillis, count); err != nil {
 			w.Log.Warn("recuperação: pedido falhou", "err", err)
 			continue
 		}
+		// dá-se por tratado tudo o que é mais antigo que a âncora; o topo (sem mensagem posterior) repete até 3 vezes
 		var maxID int64
 		for _, o := range byChat[g.chat] {
-			if o.RawID > maxID {
+			if o.TSMillis < anchor.TSMillis && o.RawID > maxID {
 				maxID = o.RawID
 			}
 		}
-		now := time.Now().UnixMilli()
-		_, _ = w.DB.ExecContext(ctx, `INSERT INTO sync_state (key, value, updated_ts) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_ts=excluded.updated_ts`,
-			"heal:"+g.chat, strconv.FormatInt(maxID, 10), now)
+		tries := 0
+		if !later {
+			tries = w.bumpTries(ctx, g.chat)
+			if tries >= maxTopTries {
+				for _, o := range byChat[g.chat] {
+					if o.RawID > maxID {
+						maxID = o.RawID
+					}
+				}
+			}
+		}
+		if maxID > 0 {
+			w.setState(ctx, "heal2:"+g.chat, strconv.FormatInt(maxID, 10))
+		}
 		total += g.n
 		chats++
 	}
 	return total, chats, nil
+}
+
+const maxTopTries = 3
+
+func (w *Worker) setState(ctx context.Context, key, val string) {
+	now := time.Now().UnixMilli()
+	_, _ = w.DB.ExecContext(ctx, `INSERT INTO sync_state (key, value, updated_ts) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_ts=excluded.updated_ts`, key, val, now)
+}
+
+// bumpTries conta os pedidos feitos sem mensagem posterior à última em falta.
+func (w *Worker) bumpTries(ctx context.Context, chat string) int {
+	var v string
+	_ = w.DB.QueryRowContext(ctx, `SELECT value FROM sync_state WHERE key=?`, "heal2-try:"+chat).Scan(&v)
+	n, _ := strconv.Atoi(v)
+	n++
+	w.setState(ctx, "heal2-try:"+chat, strconv.Itoa(n))
+	return n
 }
 
 func sleep(ctx context.Context, d time.Duration) bool {

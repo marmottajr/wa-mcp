@@ -319,8 +319,10 @@
     guardados e a ingestão funde por id. **Recuperação:** o
     que já se perdeu fica como evento «só chave» sem mensagem; o worker `internal/heal` encontra-o (janela 14 dias) e pede
     **ao telemóvel principal** (nunca a terceiros) o histórico recente desse chat, ancorado na mensagem em falta
-    (`BuildHistorySyncRequest`, 1 pedido por chat, ≤ 15 chats por ciclo, 30 s entre pedidos, no arranque e de 6 em 6 h,
-    cada evento só uma vez). Desligar: `WA_MCP_HEAL_ENABLED=false`. Isto aparece como sincronização no telemóvel; é
+    (`BuildHistorySyncRequest`, 1 pedido por chat, ≤ 15 chats por ciclo, 30 s entre pedidos, no arranque e de hora a
+    hora). O telemóvel devolve as mensagens ANTERIORES à âncora: usa-se a mensagem arquivada mais recente do chat se for
+    posterior à em falta; senão a própria em falta, e a mais recente de um chat só se recupera quando chegar outra depois
+    (até 3 tentativas, uma por ciclo). Cada evento é tratado uma vez (estado `heal2:*`). Desligar: `WA_MCP_HEAL_ENABLED=false`. Isto aparece como sincronização no telemóvel; é
     pontual (só há pedidos se houver mensagens em falta). O `silent_1h30m` do watchdog não perdeu nada: reconexões em
     silêncio noturno com `offline_sync_completed count=0` (o servidor não tinha nada na fila). Novos diagnósticos sem
     conteúdo: `wa-mcp rawstats [--chat JID]` e `wa-mcp rawdecode [--chat JID]`.

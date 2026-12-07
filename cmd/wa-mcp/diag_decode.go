@@ -9,6 +9,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"wa-mcp/internal/config"
+	"wa-mcp/internal/heal"
 	wm "wa-mcp/internal/wa/whatsmeow"
 )
 
@@ -69,4 +70,27 @@ func cmdRawDecode(ctx context.Context, cfg *config.Config, args []string) {
 	for k, n := range tally {
 		fmt.Printf("%6d  %s\n", n, k)
 	}
+}
+
+// cmdHealStats: quantas mensagens «só chave» ainda estão sem mensagem arquivada (por tratar), só contagens.
+func cmdHealStats(ctx context.Context, cfg *config.Config) {
+	db := openArchive(ctx, cfg)
+	defer db.Close()
+	var pn, lid string
+	_ = db.QueryRowContext(ctx, `SELECT value FROM sync_state WHERE key='own_pn'`).Scan(&pn)
+	_ = db.QueryRowContext(ctx, `SELECT value FROM sync_state WHERE key='own_lid'`).Scan(&lid)
+	w := &heal.Worker{DB: db, Dec: &wm.Decoder{OwnPN: pn, OwnLID: lid}}
+	os, err := w.Orphans(ctx)
+	if err != nil {
+		die("%v", err)
+	}
+	chats := map[string]bool{}
+	mine := 0
+	for _, o := range os {
+		chats[o.ChatJID] = true
+		if o.FromMe {
+			mine++
+		}
+	}
+	fmt.Println("mensagens ainda em falta (por tratar, 14 dias):", len(os), "em", len(chats), "chats; minhas:", mine)
 }
