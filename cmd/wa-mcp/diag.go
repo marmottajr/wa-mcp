@@ -187,8 +187,10 @@ func cmdRawStats(ctx context.Context, cfg *config.Config, args []string) {
 	print("process_error por tipo: tipo, n", `SELECT kind, count(*) FROM raw_events WHERE process_error IS NOT NULL AND received_ts>=? GROUP BY 1`, 2)
 	if *chat != "" {
 		fmt.Println("## eventos brutos do chat (últimos minutos): recebido UTC, evento UTC, tipo, erro?")
-		rows, err := db.QueryContext(ctx, `SELECT strftime('%H:%M:%S', received_ts/1000, 'unixepoch'), COALESCE(strftime('%H:%M:%S', event_ts/1000, 'unixepoch'),'-'), kind, COALESCE(process_error,'') FROM raw_events
-			WHERE chat_jid=? AND received_ts>=? ORDER BY id`, *chat, time.Now().Add(-time.Duration(*mins)*time.Minute).UnixMilli())
+		rows, err := db.QueryContext(ctx, `SELECT strftime('%H:%M:%S', r.received_ts/1000, 'unixepoch'), COALESCE(strftime('%H:%M:%S', r.event_ts/1000, 'unixepoch'),'-'), r.kind,
+			COALESCE(r.process_error,'') || ' processed=' || (r.processed_ts IS NOT NULL) || ' msgs=' || (SELECT count(*) FROM messages m WHERE m.raw_event_id=r.id)
+			|| ' msg_by_waid=' || (SELECT count(*) FROM messages m WHERE r.wa_message_id IS NOT NULL AND m.wa_message_id=r.wa_message_id)
+			FROM raw_events r WHERE r.chat_jid=? AND r.received_ts>=? ORDER BY r.id`, *chat, time.Now().Add(-time.Duration(*mins)*time.Minute).UnixMilli())
 		if err != nil {
 			die("%v", err)
 		}
