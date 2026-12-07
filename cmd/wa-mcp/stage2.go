@@ -17,6 +17,7 @@ import (
 	"wa-mcp/internal/config"
 	"wa-mcp/internal/contacts"
 	"wa-mcp/internal/groups"
+	"wa-mcp/internal/heal"
 	"wa-mcp/internal/httpd"
 	"wa-mcp/internal/ingest/process"
 	"wa-mcp/internal/ingest/raw"
@@ -128,6 +129,11 @@ func startStage2(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Ada
 		if err == nil && o != nil {
 			go mw.HandleRetry(ctx, o.MediaRetry)
 		}
+	}
+	// recuperação de mensagens «só chave» já perdidas (pede histórico ao telemóvel principal; desligar: WA_MCP_HEAL_ENABLED=false)
+	if os.Getenv("WA_MCP_HEAL_ENABLED") != "false" {
+		hw := &heal.Worker{DB: db, Dec: ad.Decoder(), Req: ad, Connected: online, Log: log}
+		go hw.Run(ctx)
 	}
 	cw := &contacts.Worker{DB: db, Src: ad, Raw: rs, Connected: online, OnSaved: proc.Wake, Log: log}
 	sup.OnContact = cw.Poke

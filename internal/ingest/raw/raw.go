@@ -50,8 +50,15 @@ func (s *Store) Excluded(chatJID string) bool {
 // naturalKey: chave de dedupe estável entre reentregas (kill -9 / retry da biblioteca).
 func naturalKey(ev wa.Event) string {
 	switch ev.Kind {
-	case wa.EvMessage, wa.EvUndecryptable:
+	case wa.EvUndecryptable:
 		return fmt.Sprintf("%s|%s|%s|%s", ev.Kind, ev.ChatJID, ev.SenderJID, ev.WAMessageID)
+	case wa.EvMessage:
+		// Uma mensagem de grupo pode chegar como DOIS eventos com o mesmo id: a distribuição da chave de
+		// remetente (SKDM) e o conteúdo. Só (chat, remetente, id) fazia o segundo ser descartado como
+		// «reentrega» e a mensagem perdia-se. O adaptador junta uma marca do conteúdo (DedupeSuffix): reentregas
+		// do mesmo evento continuam deduplicadas, eventos de conteúdo diferente com o mesmo id são ambos guardados
+		// (a ingestão funde por id).
+		return fmt.Sprintf("%s|%s|%s|%s|%s", ev.Kind, ev.ChatJID, ev.SenderJID, ev.WAMessageID, ev.DedupeSuffix)
 	}
 	h := sha256.Sum256(ev.Payload)
 	return fmt.Sprintf("%s|%s|%s", ev.Kind, ev.Subtype, hex.EncodeToString(h[:]))

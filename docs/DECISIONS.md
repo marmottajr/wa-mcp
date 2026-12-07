@@ -307,3 +307,20 @@
     que o histórico trouxe para o chat; grupos não mudam. Contratos MCP/webhook sem campos novos nem removidos.
     **Efeito colateral intencional (especificação §guardas, regra 7):** quem está na agenda conta como «destinatário
     conhecido» na quota de destinatários novos. Novo `wa-mcp contacts-stats` (só contagens).
+
+73. **Mensagens de grupo perdidas: evento «só chave» ocupava o lugar do conteúdo** (07/12/2026, caso do dono). Uma
+    mensagem de grupo chega como duas cifras com o mesmo id — a distribuição da chave de remetente (SKDM, `pkmsg`) e o
+    conteúdo (`skmsg`) — e o whatsmeow emite um evento por cifra. O bruto deduplicava `message` por
+    `(chat, remetente, id)` com `INSERT OR IGNORE`: o evento da chave (primeiro) ficava, o do conteúdo era descartado
+    como «reentrega». Resultado: a mensagem (recebida ou enviada do telemóvel) nunca chegava ao arquivo, sem erro nem
+    aviso. Só acontecia quando a chave vinha junto (primeira mensagem de um remetente/grupo depois de rodar a chave).
+    Correção: uma marca do conteúdo da mensagem (hash do protobuf, `Event.DedupeSuffix`) entra na chave natural —
+    reentregas do mesmo evento continuam deduplicadas; eventos de conteúdo diferente com o mesmo id são ambos
+    guardados e a ingestão funde por id. **Recuperação:** o
+    que já se perdeu fica como evento «só chave» sem mensagem; o worker `internal/heal` encontra-o (janela 14 dias) e pede
+    **ao telemóvel principal** (nunca a terceiros) o histórico recente desse chat, ancorado na mensagem em falta
+    (`BuildHistorySyncRequest`, 1 pedido por chat, ≤ 15 chats por ciclo, 30 s entre pedidos, no arranque e de 6 em 6 h,
+    cada evento só uma vez). Desligar: `WA_MCP_HEAL_ENABLED=false`. Isto aparece como sincronização no telemóvel; é
+    pontual (só há pedidos se houver mensagens em falta). O `silent_1h30m` do watchdog não perdeu nada: reconexões em
+    silêncio noturno com `offline_sync_completed count=0` (o servidor não tinha nada na fila). Novos diagnósticos sem
+    conteúdo: `wa-mcp rawstats [--chat JID]` e `wa-mcp rawdecode [--chat JID]`.

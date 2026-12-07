@@ -54,6 +54,8 @@ type Event struct {
 	HistoryConvs    int
 	HistoryMsgs     int
 	AppStateName    string
+	// DedupeSuffix distingue eventos de mensagem com o mesmo id mas conteúdo diferente (chave de remetente vs. conteúdo).
+	DedupeSuffix string
 }
 
 // Handler é chamado de forma SÍNCRONA; o adapter só confirma (ack) ao WhatsApp depois de

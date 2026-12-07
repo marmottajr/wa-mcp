@@ -3,7 +3,9 @@ package whatsmeow
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -208,7 +210,7 @@ func (a *Adapter) dispatch(raw any) {
 		pb, _ := proto.Marshal(e.Message)
 		b, _ := json.Marshal(rawMessage{Info: e.Info, Message: pb, IsEdit: e.IsEdit, RetryCount: e.RetryCount})
 		a.emit(wa.Event{Kind: wa.EvMessage, WAMessageID: e.Info.ID, ChatJID: jidStr(e.Info.Chat), SenderJID: jidStr(e.Info.Sender),
-			EventTS: e.Info.Timestamp, Payload: b, PayloadFormat: "events.Message/json+pb/v1"})
+			EventTS: e.Info.Timestamp, Payload: b, PayloadFormat: "events.Message/json+pb/v1", DedupeSuffix: contentMark(pb)})
 	case *events.UndecryptableMessage:
 		b, _ := json.Marshal(e)
 		a.emit(wa.Event{Kind: wa.EvUndecryptable, WAMessageID: e.Info.ID, ChatJID: jidStr(e.Info.Chat), SenderJID: jidStr(e.Info.Sender),
@@ -239,4 +241,11 @@ func (a *Adapter) dispatch(raw any) {
 		}
 		a.emit(wa.Event{Kind: wa.EvOther, Subtype: fmt.Sprintf("%T", e), Payload: b, PayloadFormat: "json/v1"})
 	}
+}
+
+// contentMark: marca curta do conteúdo (protobuf) de uma mensagem; distingue o evento «só chave de remetente»
+// do evento com o conteúdo, que partilham o id.
+func contentMark(pb []byte) string {
+	h := sha256.Sum256(pb)
+	return hex.EncodeToString(h[:8])
 }
