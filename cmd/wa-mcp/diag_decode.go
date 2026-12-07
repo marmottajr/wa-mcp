@@ -19,9 +19,8 @@ func cmdRawDecode(ctx context.Context, cfg *config.Config, args []string) {
 	chat := fs.String("chat", "", "JID do chat (obrigatório)")
 	mins := fs.Int("minutes", 90, "janela em minutos")
 	fs.Parse(args)
-	if *chat == "" {
-		die("uso: wa-mcp rawdecode --chat <jid> [--minutes N]")
-	}
+	summary := *chat == ""
+	tally := map[string]int{}
 	db := openArchive(ctx, cfg)
 	defer db.Close()
 	var pn, lid string
@@ -29,7 +28,7 @@ func cmdRawDecode(ctx context.Context, cfg *config.Config, args []string) {
 	_ = db.QueryRowContext(ctx, `SELECT value FROM sync_state WHERE key='own_lid'`).Scan(&lid)
 	dec := &wm.Decoder{OwnPN: pn, OwnLID: lid}
 	zd, _ := zstd.NewReader(nil)
-	rows, err := db.QueryContext(ctx, `SELECT id, strftime('%H:%M:%S', received_ts/1000, 'unixepoch'), payload FROM raw_events WHERE kind='message' AND chat_jid=? AND received_ts>=? ORDER BY id`,
+	rows, err := db.QueryContext(ctx, `SELECT id, strftime('%H:%M:%S', received_ts/1000, 'unixepoch'), payload FROM raw_events WHERE kind='message' AND (?1='' OR chat_jid=?1) AND received_ts>=?2 ORDER BY id`,
 		*chat, time.Now().Add(-time.Duration(*mins)*time.Minute).UnixMilli())
 	if err != nil {
 		die("%v", err)
@@ -61,6 +60,13 @@ func cmdRawDecode(ctx context.Context, cfg *config.Config, args []string) {
 		if p.Msg != nil {
 			fwd = p.Msg.IsForwarded
 		}
+		if summary {
+			tally[fmt.Sprintf("group=%v from_me=%v resultado=%s ignorado=%q campos=%s", p.Info.IsGroup, p.Info.FromMe, kind, p.Ignored, wm.PresentFieldsOf(p.RawProto))]++
+			continue
+		}
 		fmt.Printf("%s raw=%d from_me=%v group=%v device=%d resultado=%s ignorado=%q forwarded=%v campos=%s\n", at, id, p.Info.FromMe, p.Info.IsGroup, p.Info.SenderDevice, kind, p.Ignored, fwd, wm.PresentFieldsOf(p.RawProto))
+	}
+	for k, n := range tally {
+		fmt.Printf("%6d  %s\n", n, k)
 	}
 }
