@@ -98,6 +98,8 @@ func main() {
 		cmdConnLog(ctx, cfg, args)
 	case "transcribe-queue":
 		cmdTranscribeQueue(ctx, cfg)
+	case "rawstats":
+		cmdRawStats(ctx, cfg, args)
 	case "contacts-stats":
 		cmdContactsStats(ctx, cfg)
 	case "transcribe-backlog":

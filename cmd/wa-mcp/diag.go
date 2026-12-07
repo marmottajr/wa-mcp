@@ -145,3 +145,42 @@ func cmdContactsStats(ctx context.Context, cfg *config.Config) {
 	}
 	fmt.Println("último full sync pedido (UTC):", fs)
 }
+
+// cmdRawStats: contagens (nunca conteúdo, nomes ou números) para diagnosticar mensagens em falta:
+// mensagens por hora (recebidas vs. minhas, por origem) e eventos brutos por tipo.
+func cmdRawStats(ctx context.Context, cfg *config.Config, args []string) {
+	fs := flag.NewFlagSet("rawstats", flag.ExitOnError)
+	hours := fs.Int("hours", 48, "janela em horas")
+	fs.Parse(args)
+	db := openArchive(ctx, cfg)
+	defer db.Close()
+	since := time.Now().Add(-time.Duration(*hours) * time.Hour).UnixMilli()
+	print := func(title, q string, cols int) {
+		fmt.Println("##", title)
+		rows, err := db.QueryContext(ctx, q, since)
+		if err != nil {
+			die("%v", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			v := make([]any, cols)
+			p := make([]any, cols)
+			for i := range v {
+				p[i] = &v[i]
+			}
+			_ = rows.Scan(p...)
+			for i := range v {
+				if i > 0 {
+					fmt.Print("\t")
+				}
+				fmt.Print(v[i])
+			}
+			fmt.Println()
+		}
+	}
+	print("mensagens por hora UTC: hora, from_me, origem, n", `SELECT strftime('%m-%d %H', ts/1000, 'unixepoch'), from_me, source, count(*) FROM messages WHERE ts>=? GROUP BY 1,2,3 ORDER BY 1,2,3`, 4)
+	print("eventos brutos por hora de receção UTC: hora, tipo, n", `SELECT strftime('%m-%d %H', received_ts/1000, 'unixepoch'), kind, count(*) FROM raw_events WHERE received_ts>=? GROUP BY 1,2 ORDER BY 1,2`, 3)
+	print("último from_me por origem: origem, ts UTC, n total", `SELECT source, strftime('%Y-%m-%d %H:%M:%S', max(ts)/1000, 'unixepoch'), count(*) FROM messages WHERE from_me=1 AND ?>=0 GROUP BY source`, 3)
+	print("from_me por dia (todo o arquivo): dia, origem, n", `SELECT strftime('%m-%d', ts/1000, 'unixepoch'), source, count(*) FROM messages WHERE from_me=1 AND ts>=?-1209600000 GROUP BY 1,2 ORDER BY 1,2`, 3)
+	print("process_error por tipo: tipo, n", `SELECT kind, count(*) FROM raw_events WHERE process_error IS NOT NULL AND received_ts>=? GROUP BY 1`, 2)
+}
