@@ -1,0 +1,66 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"time"
+
+	"github.com/klauspost/compress/zstd"
+
+	"wa-mcp/internal/config"
+	wm "wa-mcp/internal/wa/whatsmeow"
+)
+
+// cmdRawDecode: classifica (sem imprimir conteúdo, nomes ou números) os eventos "message" brutos de um chat:
+// serve para ver porque um evento recebido não virou mensagem.
+func cmdRawDecode(ctx context.Context, cfg *config.Config, args []string) {
+	fs := flag.NewFlagSet("rawdecode", flag.ExitOnError)
+	chat := fs.String("chat", "", "JID do chat (obrigatório)")
+	mins := fs.Int("minutes", 90, "janela em minutos")
+	fs.Parse(args)
+	if *chat == "" {
+		die("uso: wa-mcp rawdecode --chat <jid> [--minutes N]")
+	}
+	db := openArchive(ctx, cfg)
+	defer db.Close()
+	var pn, lid string
+	_ = db.QueryRowContext(ctx, `SELECT value FROM sync_state WHERE key='own_pn'`).Scan(&pn)
+	_ = db.QueryRowContext(ctx, `SELECT value FROM sync_state WHERE key='own_lid'`).Scan(&lid)
+	dec := &wm.Decoder{OwnPN: pn, OwnLID: lid}
+	zd, _ := zstd.NewReader(nil)
+	rows, err := db.QueryContext(ctx, `SELECT id, strftime('%H:%M:%S', received_ts/1000, 'unixepoch'), payload FROM raw_events WHERE kind='message' AND chat_jid=? AND received_ts>=? ORDER BY id`,
+		*chat, time.Now().Add(-time.Duration(*mins)*time.Minute).UnixMilli())
+	if err != nil {
+		die("%v", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var at string
+		var blob []byte
+		_ = rows.Scan(&id, &at, &blob)
+		b, err := zd.DecodeAll(blob, nil)
+		if err != nil {
+			fmt.Printf("%s raw=%d zstd erro\n", at, id)
+			continue
+		}
+		p, err := dec.DecodeLive(b)
+		if err != nil {
+			fmt.Printf("%s raw=%d decode erro: %v\n", at, id, err)
+			continue
+		}
+		kind := "nenhum"
+		switch {
+		case p.Mut != nil:
+			kind = "mutacao:" + p.Mut.Kind
+		case p.Msg != nil:
+			kind = "msg:" + p.Msg.Type
+		}
+		fwd := false
+		if p.Msg != nil {
+			fwd = p.Msg.IsForwarded
+		}
+		fmt.Printf("%s raw=%d from_me=%v group=%v device=%d resultado=%s ignorado=%q forwarded=%v\n", at, id, p.Info.FromMe, p.Info.IsGroup, p.Info.SenderDevice, kind, p.Ignored, fwd)
+	}
+}
