@@ -101,3 +101,35 @@ func FuzzParseToken(f *testing.F) {
 		}
 	})
 }
+
+// Escopo `groups`: dar a uma chave existente sem trocar o token (efeito imediato em Verify).
+func TestSetScopesGroups(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	tok, k, err := s.Create(ctx, "agent-prod", []string{"read media send admin_read"}, 90)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := s.Verify(ctx, tok, "1.2.3.4"); v == nil || v.Has("groups") {
+		t.Fatalf("chave nova não deve ter groups: %+v", v)
+	}
+	nk, err := s.SetScopes(ctx, k.KeyID, append(k.Scopes, "groups", "send"))
+	if err != nil || !nk.Has("groups") || len(nk.Scopes) != 5 {
+		t.Fatalf("SetScopes: %+v %v", nk, err)
+	}
+	if v, _ := s.Verify(ctx, tok, "1.2.3.4"); v == nil || !v.Has("groups") || !v.Has("send") {
+		t.Fatalf("Verify depois de SetScopes: %+v", v)
+	}
+	if _, err := s.SetScopes(ctx, k.KeyID, []string{"tudo"}); err == nil {
+		t.Fatal("escopo inválido aceite")
+	}
+	if _, err := s.SetScopes(ctx, k.KeyID, nil); err == nil {
+		t.Fatal("lista vazia aceite")
+	}
+	if err := s.Revoke(ctx, k.KeyID, "teste"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetScopes(ctx, k.KeyID, []string{"read"}); err == nil {
+		t.Fatal("SetScopes numa chave revogada")
+	}
+}

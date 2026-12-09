@@ -253,6 +253,9 @@ var errorMessages = map[string]string{
 	"media_too_large":       "Acima do limite configurado.",
 	"forbidden":             "A chave não tem o escopo necessário.",
 	"disabled":              "Funcionalidade desligada por configuração.",
+	"not_in_group":          "O dono não é participante deste grupo.",
+	"not_group_admin":       "O dono não é admin deste grupo; a operação exige admin.",
+	"group_forbidden":       "O WhatsApp recusou a operação no grupo (sem permissão).",
 	"internal":              "Erro interno.",
 }
 

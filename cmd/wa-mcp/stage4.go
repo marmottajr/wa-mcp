@@ -37,6 +37,25 @@ func sendLimits(cfg *config.Config) send.Limits {
 	return L
 }
 
+// groupLimits: [groups] do config.toml (valores ≤ 0 ficam no padrão conservador).
+func groupLimits(cfg *config.Config) send.GroupLimits {
+	L := send.DefaultGroupLimits()
+	set := func(dst *int, v int) {
+		if v > 0 {
+			*dst = v
+		}
+	}
+	set(&L.MaxPerCall, cfg.Groups.MaxParticipantsPerCall)
+	set(&L.OpsPerHour, cfg.Groups.OpsPerHour)
+	set(&L.OpsPerDay, cfg.Groups.OpsPerDay)
+	set(&L.ParticipantsPerHour, cfg.Groups.ParticipantsPerHour)
+	set(&L.ParticipantsPerDay, cfg.Groups.ParticipantsPerDay)
+	set(&L.NewParticipantsPerDay, cfg.Groups.NewParticipantsPerDay)
+	set(&L.InvitePerHour, cfg.Groups.InviteLinkPerHour)
+	set(&L.CreatePerDay, cfg.Groups.CreatePerDay)
+	return L
+}
+
 // startSend liga a Etapa 4: serviço de envio (guardas), ferramentas MCP e limpeza de uploads.
 func startSend(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Adapter, rs *raw.Store, sup *session.Supervisor, ks *killswitch.KS,
 	deps *mcpserver.Deps, onSaved func(), log *slog.Logger) {
@@ -68,9 +87,11 @@ func startSend(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Adapt
 		Fetch: &send.Fetcher{MaxBytes: 25 << 20, Timeout: 30 * time.Second}, Signer: signer(cfg), PublicBaseURL: cfg.Server.PublicBaseURL,
 		UploadsDir: cfg.Paths.UploadsDir, MaxUpload: 64 << 20, InlineMaxUpload: cfg.MCP.InlineMaxUploadBytes,
 		CASPath:    func(sha string) string { return httpd.CASPath(cfg.Paths.MediaDir, sha) },
-		EditWindow: 15 * time.Minute, Halt: sup.Kick, OwnJIDs: ad.OwnJIDs}
+		EditWindow: 15 * time.Minute, Halt: sup.Kick, OwnJIDs: ad.OwnJIDs,
+		// gestão de grupos: mesmas guardas/fila/auditoria do envio; ferramentas só para chaves com o escopo `groups`
+		Groups: &send.GroupService{Svc: svc, Client: ad, Cfg: send.GroupConfig{Enabled: cfg.Groups.Enabled, Limits: groupLimits(cfg)}}}
 	go uploadsJanitor(ctx, db, log)
-	log.Info("etapa 4 ativa", "send_enabled", enabled, "exempt_self", cfg.Send.ExemptSelfChat, "exempt_chats", len(cfg.Send.ExemptChats))
+	log.Info("etapa 4 ativa", "send_enabled", enabled, "groups_enabled", cfg.Groups.Enabled, "exempt_self", cfg.Send.ExemptSelfChat, "exempt_chats", len(cfg.Send.ExemptChats))
 }
 
 // uploadsJanitor: reservas expiradas → 'expired'; ficheiros usados/expirados apagados 1 h depois.

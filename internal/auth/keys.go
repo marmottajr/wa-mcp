@@ -16,7 +16,10 @@ import (
 	"time"
 )
 
-var ValidScopes = map[string]bool{"read": true, "media": true, "send": true, "admin_read": true}
+// ValidScopes: `groups` (gestão de grupos: adicionar/remover/promover/despromover, link de convite, criar,
+// nome/descrição) é separado de `send` — as chaves existentes não o ganham sem uma ação explícita do dono
+// (`wa-mcp key scopes <key_id> add groups`). Ver docs/DECISIONS.md.
+var ValidScopes = map[string]bool{"read": true, "media": true, "send": true, "admin_read": true, "groups": true}
 
 var ErrUnauthorized = errors.New("unauthorized")
 
@@ -164,6 +167,23 @@ func (s *Store) Verify(ctx context.Context, tok, ip string) (*Key, error) {
 	}
 	_, _ = s.DB.ExecContext(ctx, `UPDATE api_keys SET last_used_ts=?, last_used_ip=? WHERE key_id=?`, now, ip, keyID)
 	return &Key{KeyID: keyID, Scopes: strings.Fields(scopes)}, nil
+}
+
+// SetScopes substitui os escopos de uma chave ativa. Efeito imediato (Verify lê sempre o banco);
+// o token não muda. Usado por `wa-mcp key scopes`.
+func (s *Store) SetScopes(ctx context.Context, keyID string, scopes []string) (*Key, error) {
+	sc, err := normScopes(scopes)
+	if err != nil {
+		return nil, err
+	}
+	r, err := s.DB.ExecContext(ctx, `UPDATE api_keys SET scopes=? WHERE key_id=? AND revoked_ts IS NULL`, strings.Join(sc, " "), keyID)
+	if err != nil {
+		return nil, err
+	}
+	if n, _ := r.RowsAffected(); n == 0 {
+		return nil, fmt.Errorf("chave %s inexistente ou revogada", keyID)
+	}
+	return s.Get(ctx, keyID)
 }
 
 func (s *Store) Revoke(ctx context.Context, keyID, reason string) error {

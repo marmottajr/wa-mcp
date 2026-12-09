@@ -356,3 +356,70 @@
     recupera o panic, o serviço não caiu, mas o pedido falhava). Correção: `sync.Pool` de transformadores — cada chamada
     usa um transformador exclusivo e devolve-o no fim (`transform.String` faz `Reset()`). Teste concorrente com `-race`
     (`fold_concurrent_test.go`): reproduz o panic antes e passa depois.
+
+## Registo de 09/12/2026 — gestão de grupos (escopo `groups`)
+
+Motivo: um agente não conseguiu adicionar uma pessoa a um grupo onde o dono é admin (só havia `get_group_info` e
+`list_groups`, de leitura). Ferramentas novas: `group_add_participants`, `group_remove_participants`,
+`group_promote_admins`, `group_demote_admins`, `group_get_invite_link`, `group_reset_invite_link`, `group_create`,
+`group_set_name`, `group_set_description`. Detalhe de parâmetros/saída/erros: [MCP-TOOLS.md](MCP-TOOLS.md) (secção manual).
+
+77. **Escopo novo `groups` (não reutilizar `send`).** Remover pessoas, despromover admins, revogar/expor o link de convite
+    e criar grupos são poderes de natureza diferente de enviar uma mensagem e com consequências sociais maiores e menos
+    reversíveis (uma pessoa removida não volta sozinha; um link exposto deixa entrar qualquer pessoa). Todas as chaves
+    atuais dos agentes têm `send`: reutilizá-lo daria estes poderes **em silêncio** a todas, sem decisão do dono. O custo
+    do escopo novo é baixo: `wa-mcp key scopes <key_id> add groups` acrescenta-o a uma chave existente **sem trocar o
+    token** (efeito imediato; `Verify` lê sempre o banco), por isso o deploy não precisa de redistribuir segredos.
+    `key create` continua com `read media send admin_read` por omissão (o `groups` é sempre explícito); `key rotate`
+    copia os escopos. As ferramentas de grupo não exigem também `send`, mas passam pelas mesmas guardas do envio e
+    respeitam `send.enabled` (desligar o envio desliga também a gestão de grupos).
+78. **Mesma infraestrutura do envio** (`send.GroupService` usa o `send.Service`): mesmo mutex/fila serializada com
+    intervalo mínimo + jitter (as operações de grupo e as mensagens não correm em paralelo), mesmo kill switch (qualquer
+    estado ≠ `off` — `read_only`, `halt` ou sentinela `KILL` — bloqueia, também em `dry_run`, com `details.state`; é
+    verificado de novo imediatamente antes da chamada), mesma auditoria (`send_audit`, `recipient_kind='group'`,
+    `content_kind group_*`), mesmo outbox e o mesmo espaço de `client_request_id` (repetir → resultado anterior com
+    `duplicate:true`; mesmo id com outros parâmetros, ou usado antes num envio → `duplicate_request`; o hash do pedido
+    usa os participantes normalizados e ordenados, por isso reordenar ou trocar E.164 por JID é a mesma intenção), mesmo
+    `Recover()` no arranque (operações a meio ficam `failed: interrupted`, nunca repetidas). Migração 0009: colunas
+    `participants`, `participants_new`, `targets` em `send_audit` e `result_json` em `outbox` (resultado por participante
+    para as repetições idempotentes). Auto kill switch: só falhas de transporte/servidor (timeout, erro do servidor,
+    sem ligação) contam para as "3 falhas seguidas"; recusas semânticas do WhatsApp (sem permissão, grupo inexistente,
+    406) não, para não parar os envios de mensagens por um erro de permissões num grupo. O detetor de rajadas conta tudo.
+79. **Limites próprios, separados da quota de mensagens** (`[groups]` no config; janelas deslizantes sobre `send_audit`):
+    20 operações/h e 60/dia (exceto consultar o link), 30 participantes/h e 100/dia (soma dos participantes pedidos),
+    **10 participantes desconhecidos do arquivo por dia** (adicionar estranhos a grupos é um sinal clássico de spam para o
+    WhatsApp — o equivalente da quota de destinatários novos), 10 consultas/revogações de link por hora, 3 grupos
+    criados/dia, no máximo 20 participantes por chamada (configurável, 1–50). As operações de grupo **não** contam para
+    `global_per_hour/day` das mensagens (condição `globalCond` em `send.Service`) e as isenções (self-chat/allowlist) não
+    se lhes aplicam. Padrões conservadores; `groups.enabled=true` por omissão porque nenhuma chave tem o escopo `groups`
+    até o dono o dar.
+80. **Lista de exclusão:** grupo com `mcp_denied` não pode ser gerido (`chat_denied`), tal como já não pode ser lido.
+    **Participante** com `mcp_denied` (por número ou pelo LID mapeado) → `chat_denied` (`rule=participant_denied`) em
+    qualquer ação — adicionar, remover, promover ou despromover alguém que o dono escondeu do agente é agir sobre essa
+    pessoa. `send_blocked` impede adicioná-la. Na `get_audit_log`, JIDs excluídos em `targets` aparecem como `[excluído]`.
+    Só grupos do tipo `group` conhecidos do arquivo (comunidades e grupos de avisos ficam de fora nesta versão).
+81. **Validação e verificação de admin.** `group_jid` tem de ser `@g.us`; participantes só por JID (`@s.whatsapp.net`,
+    `@lid`) ou E.164, nunca nomes; deduplicados; o próprio número é recusado em todas as ações (adicionar não faz
+    sentido, remover-se = sair do grupo, despromover-se perde o admin, no `create` o servidor junta o dono sozinho).
+    Antes da alteração real o servidor lê o grupo **ao vivo** (`GetGroupInfo`, um pedido de leitura): dono fora →
+    `not_in_group`; não admin → `not_group_admin` (nome/descrição só exigem admin se o grupo estiver trancado). O estado
+    ao vivo também evita pedidos inúteis: quem já está/não está/já é admin vem `skipped` sem ir ao WhatsApp, e para
+    remover/promover/despromover usa-se o JID que o grupo realmente usa (PN ou LID). `dry_run` nunca chama o WhatsApp:
+    verifica o papel do dono pelo arquivo (`admin_check: archive`), que pode estar desatualizado.
+82. **Erros por participante estruturados; convite nunca automático.** `UpdateGroupParticipants`/`CreateGroup` devolvem
+    um código por participante: a resposta MCP traz `{input, jid, status, code, wa_code, message}`. O `jid` vai
+    **completo** na resposta (o cliente precisa dele para agir) e mascarado nos logs (`logredact`; o serviço só regista
+    código e `audit_id`). 403 ao adicionar = privacidade; se a whatsmeow devolver `AddRequest`, a resposta diz
+    `invite_possible: true` + `invite_expires_at`, mas o código do convite **não** é exposto nem usado: não há ferramenta
+    para enviar convites e o servidor nunca o faz sozinho (decisão consciente: um convite é uma mensagem a um terceiro).
+83. **Link de convite: escopo `groups`, auditado, sem guardar o segredo.** Consultar é uma leitura no WhatsApp, mas o
+    link é uma credencial de entrada no grupo — por isso não fica em `read`: exige `groups`, é auditado
+    (`group_invite_get`, com o **sha256** do link para correlacionar, nunca o link), sujeito ao kill switch (uma chave
+    comprometida com o kill switch ativo não deve conseguir extrair links) e ao limite `invite_link_per_hour`. Não usa
+    `client_request_id` (repetir é inofensivo). `group_reset_invite_link` documenta que **revogar = gerar novo**
+    (não há "desligar" o link no WhatsApp); a repetição idempotente não devolve o link (o outbox nunca o guarda):
+    `invite_link_omitted: true` → usar `group_get_invite_link`. Os argumentos `name`/`description` passam a ser
+    redigidos em `tool_calls` (`<N chars>`), como já eram `text`/`caption`. Nomes/descrições (do grupo e dos
+    participantes) voltam sempre em `untrusted_content`.
+    **Fora desta versão:** enviar convites (mensagem de convite com o `add_request`), sair de grupos, aprovar pedidos de
+    entrada, mudar foto/definições (trancar, só admins enviam, temporárias), comunidades.

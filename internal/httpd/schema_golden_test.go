@@ -58,6 +58,9 @@ func TestToolSchemasGolden(t *testing.T) {
 	}
 }
 
+// manualMarker: tudo o que vem depois em docs/MCP-TOOLS.md é escrito à mão e sobrevive à regeneração.
+const manualMarker = "<!-- MANUAL: o conteúdo a partir desta linha é escrito à mão e preservado pelo gerador -->"
+
 func writeToolsDoc[T any](t *testing.T, tools []T) {
 	var b strings.Builder
 	b.WriteString("# Ferramentas MCP — wa-mcp\n\n")
@@ -112,6 +115,12 @@ func writeToolsDoc[T any](t *testing.T, tools []T) {
 			}
 			sort.Strings(keys)
 			fmt.Fprintf(&b, "Resposta: %s.\n\n", strings.Join(keys, ", "))
+		}
+	}
+	// a parte escrita à mão (a partir do marcador) é preservada
+	if old, err := os.ReadFile("../../docs/MCP-TOOLS.md"); err == nil {
+		if i := strings.Index(string(old), manualMarker); i >= 0 {
+			b.WriteString(string(old[i:]))
 		}
 	}
 	if err := os.WriteFile("../../docs/MCP-TOOLS.md", []byte(b.String()), 0o644); err != nil {

@@ -78,6 +78,18 @@ type Config struct {
 		ExemptSelfChat   bool     `toml:"exempt_self_chat"`
 		ExemptChats      []string `toml:"exempt_chats"` // override: WA_MCP_SEND_EXEMPT_CHATS
 	} `toml:"send"`
+	// Gestão de grupos (escopo `groups`). Exige também send.enabled. Limites próprios (não gastam a quota de mensagens).
+	Groups struct {
+		Enabled                bool `toml:"enabled"` // override: WA_MCP_GROUPS_ENABLED
+		MaxParticipantsPerCall int  `toml:"max_participants_per_call"`
+		OpsPerHour             int  `toml:"ops_per_hour"`
+		OpsPerDay              int  `toml:"ops_per_day"`
+		ParticipantsPerHour    int  `toml:"participants_per_hour"`
+		ParticipantsPerDay     int  `toml:"participants_per_day"`
+		NewParticipantsPerDay  int  `toml:"new_participants_per_day"`
+		InviteLinkPerHour      int  `toml:"invite_link_per_hour"`
+		CreatePerDay           int  `toml:"create_per_day"`
+	} `toml:"groups"`
 	Webhook struct {
 		Enabled       bool     `toml:"enabled"`
 		URL           string   `toml:"url"`         // override: WA_MCP_WEBHOOK_URL
@@ -133,6 +145,13 @@ func Defaults() *Config {
 	c.Send.MaxTextChars = 4096
 	c.Send.AllowedChatTypes = []string{"dm", "group"}
 	c.Send.ExemptSelfChat = true
+	c.Groups.Enabled = true // só chaves com o escopo `groups` (nenhuma por omissão) chegam às ferramentas
+	c.Groups.MaxParticipantsPerCall = 20
+	c.Groups.OpsPerHour, c.Groups.OpsPerDay = 20, 60
+	c.Groups.ParticipantsPerHour, c.Groups.ParticipantsPerDay = 30, 100
+	c.Groups.NewParticipantsPerDay = 10
+	c.Groups.InviteLinkPerHour = 10
+	c.Groups.CreatePerDay = 3
 	c.Webhook.Types = []string{"text", "audio", "ptt", "image", "video", "document", "sticker", "location", "contact"}
 	c.Webhook.MaxAttempts = 12
 	c.Webhook.TimeoutSec = 10
@@ -207,6 +226,9 @@ func applyEnv(c *Config) {
 	if v, ok := os.LookupEnv("WA_MCP_WEBHOOK_TYPES"); ok {
 		c.Webhook.Types = csv(v)
 	}
+	if v := os.Getenv("WA_MCP_GROUPS_ENABLED"); v != "" {
+		c.Groups.Enabled, _ = strconv.ParseBool(v)
+	}
 	if v := os.Getenv("WA_MCP_TRANSCRIBE_ENABLED"); v != "" {
 		c.Transcribe.Enabled, _ = strconv.ParseBool(v)
 	}
@@ -234,6 +256,9 @@ func (c *Config) validate() error {
 	}
 	if c.Archive.Status {
 		return fmt.Errorf("archive.status=true não é permitido: decisão do dono (status/stories fora do arquivo)")
+	}
+	if n := c.Groups.MaxParticipantsPerCall; n < 1 || n > 50 {
+		return fmt.Errorf("groups.max_participants_per_call=%d: tem de estar entre 1 e 50", n)
 	}
 	for _, t := range c.Send.AllowedChatTypes {
 		if t != "dm" && t != "group" {

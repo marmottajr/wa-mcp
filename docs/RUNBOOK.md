@@ -89,7 +89,18 @@ O agente deve ler `get_connection_status` no arranque de cada sessão e de hora 
 * Ativar (qualquer momento): CLI `killswitch on [read_only|halt]`; `touch $DATA_DIR/control/KILL`; ou o agente por `engage_kill_switch` (**só ativa**; nunca desativa). Modos: `read_only` = nenhum envio, leitura e arquivo continuam; `halt` = também fecha o socket do WhatsApp e não reconecta.
 * Ver: CLI `killswitch status`.
 * **Desativar (só local):** CLI `killswitch off` **e** `rm $DATA_DIR/control/KILL`. Antes, ler `audit` e os alertas para perceber a causa.
-* Automático (read_only): 3 falhas de envio seguidas; > 2× o limite horário em 10 min; ≥ 10 bloqueios de contacto novo/h. Automático (halt): `logged_out`, `temp_ban`.
+* Bloqueia também a gestão de grupos (§4.1), em qualquer modo.
+* Automático (read_only): 3 falhas de envio seguidas (nas operações de grupo só contam falhas de ligação/servidor); > 2× o limite horário em 10 min; ≥ 10 bloqueios de contacto novo/h. Automático (halt): `logged_out`, `temp_ban`.
+
+## 4.1 Gestão de grupos (escopo `groups`)
+
+* **Dar a uma chave existente** (sem trocar o token; efeito imediato): `docker compose exec -T wa-mcp /wa-mcp key scopes <key_id> add groups`. Ver: `key list`. Tirar: `key scopes <key_id> remove groups`. Chaves novas: `key create --name … --scopes "read media send admin_read groups"`.
+* **Desligar já, sem reiniciar:** kill switch (§4) — bloqueia envios **e** operações de grupo (incluindo consultar o link de convite). Ou tirar o escopo à chave (acima).
+* **Desligar por configuração** (com reinício): `WA_MCP_GROUPS_ENABLED=false` no `.env` (ou `[groups] enabled = false`) e `docker compose up -d wa-mcp`. `send.enabled=false` também desliga os grupos.
+* **Limites** (`[groups]` no `config.toml`, padrões: 20 por chamada, 20 ops/h, 60/dia, 30 participantes/h, 100/dia, 10 desconhecidos/dia, 10 links/h, 3 grupos criados/dia): ver uso em `get_send_quota` → `groups`. Separados da quota de mensagens.
+* **Ver o que foi feito:** `get_audit_log` (ou `sqlite3 … "SELECT ts,key_id,tool,to_jid,outcome,block_reason,participants,targets FROM send_audit WHERE content_kind LIKE 'group_%' ORDER BY id DESC LIMIT 20"`). O link de convite nunca é guardado (só o sha256).
+* **Link de convite exposto por engano:** pedir ao agente `group_reset_invite_link` (ou no telemóvel: Info do grupo → Convidar por link → Repor link). Revogar = gerar outro; o antigo deixa de funcionar logo.
+* **«privacy_restricted / invite_possible»:** a pessoa não deixa ser adicionada; o servidor não envia convites. O dono pode mandar-lhe o link de convite ou adicioná-la a partir do telemóvel depois de ela mudar a privacidade.
 
 ## 5. Reparear o WhatsApp (QR ou código)
 

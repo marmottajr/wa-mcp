@@ -353,7 +353,7 @@ func cmdStatus(ctx context.Context, cfg *config.Config) {
 
 func cmdKey(ctx context.Context, cfg *config.Config, args []string) {
 	if len(args) < 1 {
-		die("uso: key create|rotate|revoke|list")
+		die("uso: key create|rotate|revoke|list|scopes")
 	}
 	db := openArchive(ctx, cfg)
 	ks := keyStore(cfg, db)
@@ -395,6 +395,45 @@ func cmdKey(ctx context.Context, cfg *config.Config, args []string) {
 			die("%v", err)
 		}
 		fmt.Println("revogada", args[1])
+	case "scopes":
+		// key scopes <key_id> add|remove|set <escopos…> — efeito imediato, sem trocar o token
+		// (ex.: dar a gestão de grupos a uma chave existente: key scopes k_xxxxxxxx add groups)
+		if len(args) < 4 {
+			die("uso: key scopes <key_id> add|remove|set <escopo> [escopo…]   (escopos: read media send admin_read groups)")
+		}
+		k, err := ks.Get(ctx, args[1])
+		if err != nil {
+			die("chave %s: %v", args[1], err)
+		}
+		var given []string
+		for _, a := range args[3:] {
+			given = append(given, strings.Fields(strings.ReplaceAll(a, ",", " "))...)
+		}
+		next := []string{}
+		switch args[2] {
+		case "set":
+			next = given
+		case "add":
+			next = append(next, k.Scopes...)
+			next = append(next, given...)
+		case "remove":
+			drop := map[string]bool{}
+			for _, g := range given {
+				drop[g] = true
+			}
+			for _, sc := range k.Scopes {
+				if !drop[sc] {
+					next = append(next, sc)
+				}
+			}
+		default:
+			die("uso: key scopes <key_id> add|remove|set <escopo> [escopo…]")
+		}
+		nk, err := ks.SetScopes(ctx, args[1], next)
+		if err != nil {
+			die("%v", err)
+		}
+		fmt.Printf("key_id=%s scopes=%q (efeito imediato; o token não muda)\n", nk.KeyID, strings.Join(nk.Scopes, " "))
 	case "list":
 		keys, err := ks.List(ctx)
 		if err != nil {

@@ -88,7 +88,7 @@ O token vai para `secrets/cf_tunnel_token` (600) e entra no contentor como Docke
   `api_key_pepper`, `url_signing_key`, `cf_tunnel_token`, (Etapa 2c) `webhook_secret`.
 
 CLI (dentro do contentor: `docker compose exec wa-mcp /wa-mcp …`):
-`status` · `key create|rotate|revoke|list` · `killswitch on|off|status` · `pairing-window <dur>` ·
+`status` · `key create|rotate|revoke|list|scopes` · `killswitch on|off|status` · `pairing-window <dur>` ·
 `pair-code <+E164>` · `migrate` · `selftest-url` · `selftest-upload` · `version` ·
 `audit` · `alerts [resolve <código>]` · `snapshot` · `restore` · `verify-restore` · `backup-report` (estes dois últimos usados pelos scripts) · `webhook test`.
 
@@ -110,7 +110,7 @@ Comandos a partir de `~/wa-mcp` no Mac Mini; `CLI` = `docker compose exec -T wa-
 ## Segurança
 
 * **Chaves API** `wamcp_k_<8hex>_<43 base64url>` (256 bits); o servidor guarda só `HMAC(pepper, segredo)`;
-  escopos `read media send admin_read`; expiração 90 dias; **rotação com sobreposição** (7 dias);
+  escopos `read media send admin_read` (+ `groups` para gerir grupos, só explícito: `key scopes <key_id> add groups`, RUNBOOK §4.1); expiração 90 dias; **rotação com sobreposição** (7 dias);
   **revogação imediata** (validação lê o banco a cada pedido); > 10 falhas/10 min por IP → `429` 15 min.
 * **Porta de administração (`127.0.0.1:8081`):** exige **Bearer** mesmo só em localhost (`secrets/admin_api_key`, 600, gerada pelo `bootstrap.sh`; comparação em tempo constante; nunca logada). Falha fechada: sem chave configurada responde 503. Só `/healthz` é livre e devolve apenas `ok` (HEALTHCHECK do contentor). `/pair` pede a chave num formulário e guarda um cookie de sessão (HttpOnly, SameSite=Strict, HMAC — nunca a chave).
 * **Transporte:** só HTTPS via túnel; sem portas públicas além de `127.0.0.1:8081` (com Bearer); pedidos sem

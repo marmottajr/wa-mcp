@@ -85,6 +85,7 @@ type Err struct {
 	Code       string
 	RetryAfter int
 	Rule       string
+	Extra      map[string]any // metadados extra para details (ex.: índice do participante inválido); nunca conteúdo
 }
 
 func (e *Err) Error() string { return e.Code }
@@ -299,6 +300,11 @@ func (s *Service) exemptOf(t *target) string {
 
 var msgKinds = `('text','image','video','document','audio','ptt','sticker')`
 
+// globalCond: o que conta nos limites globais de envio (global_per_hour/day, quota). Ficam de fora as
+// leituras (limite próprio) e as operações de gestão de grupos (content_kind group_*, limites próprios
+// em GroupService). O detetor de rajadas (autoGuards) continua a contar tudo.
+const globalCond = `content_kind != 'read' AND substr(content_kind,1,6) != 'group_'`
+
 func (s *Service) count(ctx context.Context, since time.Time, cond string, args ...any) (int, int64) {
 	q := `SELECT COUNT(*), COALESCE(MIN(ts),0) FROM send_audit WHERE outcome='sent' AND limit_exempt IS NULL AND ts > ? AND ` + cond
 	var n int
@@ -326,8 +332,8 @@ func (s *Service) checkLimits(ctx context.Context, chat, kind string) *Err {
 	}
 	if kind != "read" {
 		rules = append(rules,
-			rule{"global_per_hour", time.Hour, L.GlobalPerHour, `content_kind != 'read'`, nil},
-			rule{"global_per_day", 24 * time.Hour, L.GlobalPerDay, `content_kind != 'read'`, nil})
+			rule{"global_per_hour", time.Hour, L.GlobalPerHour, globalCond, nil},
+			rule{"global_per_day", 24 * time.Hour, L.GlobalPerDay, globalCond, nil})
 	}
 	switch kind {
 	case "ptt":
@@ -370,8 +376,8 @@ func (s *Service) newUsage(ctx context.Context) (day, week int) {
 func (s *Service) quota(ctx context.Context) Quota {
 	now := s.now()
 	L := s.Cfg.Limits
-	h, _ := s.count(ctx, now.Add(-time.Hour), `content_kind != 'read'`)
-	d, _ := s.count(ctx, now.Add(-24*time.Hour), `content_kind != 'read'`)
+	h, _ := s.count(ctx, now.Add(-time.Hour), globalCond)
+	d, _ := s.count(ctx, now.Add(-24*time.Hour), globalCond)
 	nd, _ := s.newUsage(ctx)
 	clamp := func(v int) int {
 		if v < 0 {
@@ -752,18 +758,19 @@ func (s *Service) Recover(ctx context.Context) (int64, error) {
 
 // QuotaReport — get_send_quota.
 type QuotaReport struct {
-	Limits      Limits         `json:"limits"`
-	Usage       map[string]int `json:"usage"`
-	Resets      map[string]any `json:"resets"`
-	Exempt      []string       `json:"exempt"`
-	SendEnabled bool           `json:"send_enabled"`
+	Limits      Limits            `json:"limits"`
+	Usage       map[string]int    `json:"usage"`
+	Resets      map[string]any    `json:"resets"`
+	Exempt      []string          `json:"exempt"`
+	SendEnabled bool              `json:"send_enabled"`
+	Groups      *GroupQuotaReport `json:"groups,omitempty"` // gestão de grupos (limites próprios); nil se não configurada
 }
 
 func (s *Service) Report(ctx context.Context) QuotaReport {
 	now := s.now()
 	u := map[string]int{}
-	h, hMin := s.count(ctx, now.Add(-time.Hour), `content_kind != 'read'`)
-	d, dMin := s.count(ctx, now.Add(-24*time.Hour), `content_kind != 'read'`)
+	h, hMin := s.count(ctx, now.Add(-time.Hour), globalCond)
+	d, dMin := s.count(ctx, now.Add(-24*time.Hour), globalCond)
 	u["global_per_hour"], u["global_per_day"] = h, d
 	u["voice_per_hour"], _ = s.count(ctx, now.Add(-time.Hour), `content_kind='ptt'`)
 	u["media_per_hour"], _ = s.count(ctx, now.Add(-time.Hour), `content_kind IN ('image','video','document','audio','sticker')`)

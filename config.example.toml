@@ -51,6 +51,18 @@ allowed_chat_types = ["dm", "group"] # nunca status/broadcast/newsletter
 exempt_self_chat  = true             # self-chat isento dos limites (continua auditado)
 exempt_chats      = []               # ou env WA_MCP_SEND_EXEMPT_CHATS (JIDs, csv) — ex.: grupo de resumos (só com o dono)
 
+[groups]                             # gestão de grupos (escopo `groups`; ver docs/DECISIONS.md e RUNBOOK §4.1)
+enabled                   = true     # exige também send.enabled; env WA_MCP_GROUPS_ENABLED sobrepõe (false = desliga já, com reinício)
+                                     # nenhuma chave tem o escopo `groups` por omissão: dar com `key scopes <key_id> add groups`
+max_participants_per_call = 20       # 1–50; por chamada de add/remove/promote/demote/create
+ops_per_hour              = 20       # todas as operações de grupo exceto consultar o link
+ops_per_day               = 60
+participants_per_hour     = 30       # soma dos participantes pedidos (add/remove/promote/demote/create)
+participants_per_day      = 100
+new_participants_per_day  = 10       # participantes desconhecidos do arquivo adicionados (add/create) — anti-spam
+invite_link_per_hour      = 10       # consultar + revogar/gerar link de convite
+create_per_day            = 3
+
 [webhook]                            # Etapa 2c. URL/segredo/tipos também por env
 enabled         = false
 url             = ""

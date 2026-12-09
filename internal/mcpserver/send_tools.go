@@ -40,6 +40,7 @@ type SendDeps struct {
 	EditWindow      time.Duration
 	Halt            func() // kill switch 'halt' → fecha o socket do WhatsApp
 	OwnJIDs         func() (pn, lid string)
+	Groups          *send.GroupService // gestão de grupos (escopo `groups`); nil = ferramentas não registadas
 }
 
 type SendCommon struct {
@@ -186,6 +187,9 @@ type AuditEntry struct {
 	LimitExempt     string             `json:"limit_exempt,omitempty"`
 	ClientRequestID string             `json:"client_request_id,omitempty"`
 	LatencyMS       int64              `json:"latency_ms"`
+	Participants    int                `json:"participants,omitempty"`
+	ParticipantsNew int                `json:"participants_new,omitempty"`
+	Targets         []string           `json:"targets,omitempty"`
 	Untrusted       struct {
 		ContentPreview string `json:"content_preview,omitempty"`
 	} `json:"untrusted_content"`
@@ -206,8 +210,15 @@ func errOut(ctx context.Context, e *send.Err) string {
 		return ""
 	}
 	var det any
-	if e.Rule != "" {
-		det = map[string]string{"rule": e.Rule}
+	if e.Rule != "" || len(e.Extra) > 0 {
+		m := map[string]any{}
+		for k, v := range e.Extra {
+			m[k] = v
+		}
+		if e.Rule != "" {
+			m["rule"] = e.Rule
+		}
+		det = m
 	}
 	setErr(ctx, e.RetryAfter, det)
 	return e.Code
@@ -740,7 +751,11 @@ func registerSend(s *mcp.Server, d *Deps) {
 	addTool(s, d, "get_send_quota",
 		"Limites de envio configurados, utilização atual e quando as janelas reabrem. Sem parâmetros.",
 		"admin_read", func(ctx context.Context, _ NoIn) (send.QuotaReport, string) {
-			return sd.Svc.Report(ctx), ""
+			rep := sd.Svc.Report(ctx)
+			if sd.Groups != nil {
+				rep.Groups = sd.Groups.Report(ctx)
+			}
+			return rep, ""
 		})
 
 	addTool(s, d, "get_audit_log",
@@ -751,7 +766,8 @@ func registerSend(s *mcp.Server, d *Deps) {
 			if limit < 0 {
 				return out, "invalid_argument"
 			}
-			q := `SELECT id, ts, key_id, tool, to_jid, recipient_kind, message_id, content_kind, content_sha256, bytes, outcome, block_reason, limit_exempt, client_request_id, latency_ms, content_preview FROM send_audit WHERE 1=1`
+			q := `SELECT id, ts, key_id, tool, to_jid, recipient_kind, message_id, content_kind, content_sha256, bytes, outcome, block_reason, limit_exempt, client_request_id, latency_ms, content_preview,
+				participants, participants_new, targets FROM send_audit WHERE 1=1`
 			var args []any
 			if in.Since != "" {
 				v, ok := parseTSIn(in.Since)
@@ -793,6 +809,7 @@ func registerSend(s *mcp.Server, d *Deps) {
 			// a lista de exclusão também esconde a auditoria desses chats
 			q += ` AND to_jid NOT IN (SELECT jid FROM chats WHERE mcp_denied=1) ORDER BY id DESC LIMIT ?`
 			args = append(args, limit+1)
+			denied := deniedJIDs(ctx, d.DB) // antes da consulta principal (não aninhar com a ligação ocupada)
 			rows, err := d.DB.QueryContext(ctx, q, args...)
 			if err != nil {
 				return out, "internal"
@@ -801,11 +818,21 @@ func registerSend(s *mcp.Server, d *Deps) {
 			for rows.Next() {
 				var e AuditEntry
 				var msgID sql.NullInt64
-				var sha, reason, exempt, crid, preview sql.NullString
-				var bytes, lat sql.NullInt64
+				var sha, reason, exempt, crid, preview, targets sql.NullString
+				var bytes, lat, parts, partsNew sql.NullInt64
 				var ts int64
-				if err := rows.Scan(&e.AuditID, &ts, &e.KeyID, &e.Tool, &e.ChatJID, &e.RecipientKind, &msgID, &e.ContentKind, &sha, &bytes, &e.Outcome, &reason, &exempt, &crid, &lat, &preview); err != nil {
+				if err := rows.Scan(&e.AuditID, &ts, &e.KeyID, &e.Tool, &e.ChatJID, &e.RecipientKind, &msgID, &e.ContentKind, &sha, &bytes, &e.Outcome, &reason, &exempt, &crid, &lat, &preview,
+					&parts, &partsNew, &targets); err != nil {
 					return out, "internal"
+				}
+				e.Participants, e.ParticipantsNew = int(parts.Int64), int(partsNew.Int64)
+				if targets.String != "" {
+					for _, j := range strings.Split(targets.String, ",") {
+						if denied[j] { // a lista de exclusão também esconde participantes de grupo
+							j = "[excluído]"
+						}
+						e.Targets = append(e.Targets, j)
+					}
 				}
 				e.TS = contract.TS(ts, d.Loc)
 				if msgID.Valid {
@@ -846,6 +873,27 @@ func registerSend(s *mcp.Server, d *Deps) {
 			}
 			return KillOut{State: st.State, Since: contract.TS(st.Since, d.Loc), Reason: st.Reason}, ""
 		})
+
+	if sd.Groups != nil {
+		registerGroupAdmin(s, d)
+	}
+}
+
+// deniedJIDs: JIDs na lista de exclusão (para esconder participantes de grupo na auditoria).
+func deniedJIDs(ctx context.Context, db *sql.DB) map[string]bool {
+	out := map[string]bool{}
+	rows, err := db.QueryContext(ctx, `SELECT jid FROM chats WHERE mcp_denied=1`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var j string
+		if rows.Scan(&j) == nil {
+			out[j] = true
+		}
+	}
+	return out
 }
 
 func mediaSHA(b []byte) string {

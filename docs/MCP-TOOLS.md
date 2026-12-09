@@ -170,7 +170,7 @@ Limites de envio configurados, utilização atual e quando as janelas reabrem. S
 
 Sem parâmetros.
 
-Resposta: `exempt`, `limits`, `resets`, `send_enabled`, `usage`.
+Resposta: `exempt`, `groups`, `limits`, `resets`, `send_enabled`, `usage`.
 
 ## `get_transcription`
 
@@ -200,6 +200,120 @@ Alimentação incremental: o que mudou desde after_seq (mensagens novas, ediçõ
 | `limit` | integer |  | padrão 100, máximo 500 |
 
 Resposta: `events`, `gap`, `has_more`, `last_seq`, `notice`, `oldest_available_seq`.
+
+## `group_add_participants`
+
+Adiciona pessoas a um grupo onde o dono é ADMIN. Só quando o dono pediu. Resultado por participante (ok/error/skipped, code, wa_code): privacy_restricted (403) = a privacidade da pessoa não deixa adicionar; se invite_possible=true o WhatsApp permite convidá-la, mas o servidor NUNCA envia o convite sozinho. Sujeito a kill switch, lista de exclusão, limites de grupos (inclui quota de participantes desconhecidos do arquivo) e auditoria.
+
+| Parâmetro | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `client_request_id` | string |  | idempotência (≤ 64): gere um UUID por intenção; repetir devolve o resultado anterior (duplicate:true); o mesmo id com parâmetros diferentes → duplicate_request |
+| `dry_run` | boolean |  | valida e aplica as guardas sem chamar o WhatsApp (o papel de admin é verificado só pelo arquivo) |
+| `group_jid` | string | sim | JID do grupo (…@g.us), obtido em list_groups; nunca um nome |
+| `participants` | [null array] | sim | 1 a max_participants_per_call (padrão 20): JIDs @s.whatsapp.net ou @lid, ou telefones E.164 (+<cc><número>); nunca nomes; duplicados são ignorados; o próprio número é recusado |
+
+Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
+
+## `group_create`
+
+Cria um grupo novo (o dono fica criador/admin) com participantes iniciais opcionais. Só quando o dono pediu. Resultado por participante como em group_add_participants. Limite próprio de criações por dia.
+
+| Parâmetro | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `client_request_id` | string |  | idempotência (≤ 64): gere um UUID por intenção; repetir devolve o resultado anterior (duplicate:true); o mesmo id com parâmetros diferentes → duplicate_request |
+| `dry_run` | boolean |  | valida e aplica as guardas sem chamar o WhatsApp (o papel de admin é verificado só pelo arquivo) |
+| `name` | string | sim | nome do grupo (1–100 caracteres, sem quebras de linha) |
+| `participants` | [null array] |  | 0 a max_participants_per_call: JIDs @s.whatsapp.net/@lid ou E.164; o dono entra sozinho (não o inclua) |
+
+Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
+
+## `group_demote_admins`
+
+Retira o papel de admin a participantes de um grupo onde o dono é admin (continuam no grupo). Quem não é admin vem como skipped/not_admin. Mesmas guardas.
+
+| Parâmetro | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `client_request_id` | string |  | idempotência (≤ 64): gere um UUID por intenção; repetir devolve o resultado anterior (duplicate:true); o mesmo id com parâmetros diferentes → duplicate_request |
+| `dry_run` | boolean |  | valida e aplica as guardas sem chamar o WhatsApp (o papel de admin é verificado só pelo arquivo) |
+| `group_jid` | string | sim | JID do grupo (…@g.us), obtido em list_groups; nunca um nome |
+| `participants` | [null array] | sim | 1 a max_participants_per_call (padrão 20): JIDs @s.whatsapp.net ou @lid, ou telefones E.164 (+<cc><número>); nunca nomes; duplicados são ignorados; o próprio número é recusado |
+
+Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
+
+## `group_get_invite_link`
+
+Consulta o link de convite ATUAL de um grupo onde o dono é admin. O link é um SEGREDO (quem o tiver entra no grupo): não o partilhe sem o dono pedir. Escopo groups, auditado (só o hash do link), sujeito ao kill switch e a um limite por hora.
+
+| Parâmetro | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `dry_run` | boolean |  | valida e aplica as guardas sem pedir o link ao WhatsApp |
+| `group_jid` | string | sim | JID do grupo (…@g.us) |
+
+Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
+
+## `group_promote_admins`
+
+Promove participantes a ADMIN de um grupo onde o dono é admin. Quem já é admin vem como skipped/already_admin. Mesmas guardas.
+
+| Parâmetro | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `client_request_id` | string |  | idempotência (≤ 64): gere um UUID por intenção; repetir devolve o resultado anterior (duplicate:true); o mesmo id com parâmetros diferentes → duplicate_request |
+| `dry_run` | boolean |  | valida e aplica as guardas sem chamar o WhatsApp (o papel de admin é verificado só pelo arquivo) |
+| `group_jid` | string | sim | JID do grupo (…@g.us), obtido em list_groups; nunca um nome |
+| `participants` | [null array] | sim | 1 a max_participants_per_call (padrão 20): JIDs @s.whatsapp.net ou @lid, ou telefones E.164 (+<cc><número>); nunca nomes; duplicados são ignorados; o próprio número é recusado |
+
+Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
+
+## `group_remove_participants`
+
+Remove pessoas de um grupo onde o dono é ADMIN. Só quando o dono pediu. Quem já não está no grupo vem como skipped/not_participant. Mesmas guardas.
+
+| Parâmetro | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `client_request_id` | string |  | idempotência (≤ 64): gere um UUID por intenção; repetir devolve o resultado anterior (duplicate:true); o mesmo id com parâmetros diferentes → duplicate_request |
+| `dry_run` | boolean |  | valida e aplica as guardas sem chamar o WhatsApp (o papel de admin é verificado só pelo arquivo) |
+| `group_jid` | string | sim | JID do grupo (…@g.us), obtido em list_groups; nunca um nome |
+| `participants` | [null array] | sim | 1 a max_participants_per_call (padrão 20): JIDs @s.whatsapp.net ou @lid, ou telefones E.164 (+<cc><número>); nunca nomes; duplicados são ignorados; o próprio número é recusado |
+
+Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
+
+## `group_reset_invite_link`
+
+REVOGA o link de convite atual de um grupo onde o dono é admin e gera um novo (no WhatsApp revogar = gerar outro: não há link "desligado"). O link antigo deixa de funcionar imediatamente. Devolve o novo link (segredo). Numa repetição idempotente o link não é devolvido: use group_get_invite_link.
+
+| Parâmetro | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `client_request_id` | string |  | idempotência (≤ 64): gere um UUID por intenção; repetir devolve o resultado anterior (duplicate:true); o mesmo id com parâmetros diferentes → duplicate_request |
+| `dry_run` | boolean |  | valida e aplica as guardas sem chamar o WhatsApp (o papel de admin é verificado só pelo arquivo) |
+| `group_jid` | string | sim | JID do grupo (…@g.us) |
+
+Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
+
+## `group_set_description`
+
+Muda (ou apaga, se vazia) a descrição de um grupo (exige admin se o grupo só deixar admins editar). Só quando o dono pediu. Mesmas guardas.
+
+| Parâmetro | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `client_request_id` | string |  | idempotência (≤ 64): gere um UUID por intenção; repetir devolve o resultado anterior (duplicate:true); o mesmo id com parâmetros diferentes → duplicate_request |
+| `description` | string | sim | nova descrição (≤ 2048 caracteres); vazio APAGA a descrição |
+| `dry_run` | boolean |  | valida e aplica as guardas sem chamar o WhatsApp (o papel de admin é verificado só pelo arquivo) |
+| `group_jid` | string | sim | JID do grupo (…@g.us) |
+
+Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
+
+## `group_set_name`
+
+Muda o nome de um grupo (exige admin se o grupo só deixar admins editar). Só quando o dono pediu. Mesmas guardas.
+
+| Parâmetro | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `client_request_id` | string |  | idempotência (≤ 64): gere um UUID por intenção; repetir devolve o resultado anterior (duplicate:true); o mesmo id com parâmetros diferentes → duplicate_request |
+| `dry_run` | boolean |  | valida e aplica as guardas sem chamar o WhatsApp (o papel de admin é verificado só pelo arquivo) |
+| `group_jid` | string | sim | JID do grupo (…@g.us) |
+| `name` | string | sim | novo nome (1–100 caracteres, sem quebras de linha) |
+
+Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
 
 ## `list_chats`
 
@@ -400,3 +514,116 @@ Envia um áudio existente como NOTA DE VOZ (convertido para ogg/opus mono 48 kHz
 
 Resposta: `audit_id`, `chat_jid`, `dry_run`, `duplicate`, `duration_s`, `limit_exempt`, `media`, `message_id`, `ok`, `quota`, `quoted_ref`, `recipient_kind`, `ref`, `status`, `ts`.
 
+<!-- MANUAL: o conteúdo a partir desta linha é escrito à mão e preservado pelo gerador -->
+
+# Gestão de grupos (escopo `groups`) — detalhe
+
+Escrito à mão (o gerador acima só sabe descrições, parâmetros e chaves da resposta). Decisões e justificações:
+[DECISIONS.md](DECISIONS.md) n.º 77–83; operação: [RUNBOOK.md](RUNBOOK.md) §4.1.
+
+## Ferramentas
+
+| Ferramenta | Parâmetros | Chamada à whatsmeow | Exige dono admin |
+|---|---|---|---|
+| `group_add_participants` | `group_jid`, `participants[]`, `client_request_id?`, `dry_run?` | `UpdateGroupParticipants(…, add)` | sim |
+| `group_remove_participants` | idem | `UpdateGroupParticipants(…, remove)` | sim |
+| `group_promote_admins` | idem | `UpdateGroupParticipants(…, promote)` | sim |
+| `group_demote_admins` | idem | `UpdateGroupParticipants(…, demote)` | sim |
+| `group_get_invite_link` | `group_jid`, `dry_run?` | `GetGroupInviteLink(…, reset=false)` | sim |
+| `group_reset_invite_link` | `group_jid`, `client_request_id?`, `dry_run?` | `GetGroupInviteLink(…, reset=true)` | sim |
+| `group_create` | `name`, `participants[]?`, `client_request_id?`, `dry_run?` | `CreateGroup(ReqCreateGroup{Name, Participants})` | — (fica criador) |
+| `group_set_name` | `group_jid`, `name`, `client_request_id?`, `dry_run?` | `SetGroupName` | só se o grupo estiver trancado (só admins editam) |
+| `group_set_description` | `group_jid`, `description`, `client_request_id?`, `dry_run?` | `SetGroupTopic` (vazio apaga) | idem |
+
+Todas exigem o escopo **`groups`** (o `send` não chega). **Revogar o link = gerar outro:** no WhatsApp não existe
+"desligar" o link de convite; `group_reset_invite_link` invalida o atual na hora e devolve o novo.
+
+## Validação
+
+* `group_jid`: tem de ser `…@g.us`, existir no arquivo, não estar na lista de exclusão e ser do tipo `group`
+  (comunidades/avisos ficam de fora → `recipient_not_allowed`, `details.rule=group_type`).
+* `participants`: JID `…@s.whatsapp.net` ou `…@lid`, ou E.164 (`+<cc><número>`). Nomes, JIDs de grupo, JIDs com
+  dispositivo (`:12`), broadcast/newsletter → `invalid_argument` com `details.rule=participant_invalid` e `details.index`.
+  E.164 → `<dígitos>@s.whatsapp.net`; `@lid` → número quando o arquivo conhece o mapa LID↔número. Duplicados (mesma
+  pessoa por JID, E.164 ou LID) contam uma vez. O próprio número é recusado (`rule=own_number`). Máximo por chamada:
+  `max_participants_per_call` (padrão 20; `rule=max_participants_per_call`, `details.max`).
+* Lista de exclusão: grupo excluído → `chat_denied`; participante excluído (por número ou LID) → `chat_denied` com
+  `rule=participant_denied` em **qualquer** ação; chat com `send_blocked` não pode ser adicionado
+  (`recipient_not_allowed`, `rule=participant_blocked`).
+* Nome: 1–100 caracteres, sem quebras de linha/controlo. Descrição: ≤ 2048 (quebras de linha permitidas); vazia apaga.
+
+## Verificação de admin
+
+Antes de qualquer alteração real o servidor lê o estado **ao vivo** do grupo (`GetGroupInfo`): dono fora do grupo →
+`not_in_group`; não admin numa operação que o exige → `not_group_admin` (`rule=group_locked` para nome/descrição num
+grupo trancado). Em `dry_run` não há chamadas ao WhatsApp: a verificação é feita pelo **arquivo** (`admin_check:
+archive`; pode estar desatualizado; `archive_unknown` se o arquivo não tiver participantes) e só recusa quando o
+arquivo diz claramente que o dono não é admin (`details.rule=archive`).
+
+## Resposta
+
+```json
+{
+  "notice": "…", "ok": true, "action": "group_add", "status": "partial", "group_jid": "1203…@g.us",
+  "audit_id": 812, "duplicate": false, "admin_check": "live",
+  "participants": [
+    {"input": "+5511…", "jid": "5511…@s.whatsapp.net", "status": "ok", "untrusted_content": {"name": "…"}},
+    {"input": "5521…@s.whatsapp.net", "jid": "5521…@s.whatsapp.net", "status": "error", "code": "privacy_restricted",
+     "wa_code": 403, "message": "… o WhatsApp permite enviar-lhe um CONVITE (não foi enviado).",
+     "invite_possible": true, "invite_expires_at": {"ts_ms": 0, "iso": "…"}, "untrusted_content": {}}
+  ],
+  "summary": {"requested": 2, "ok": 1, "failed": 1, "skipped": 0},
+  "quota": {"ops_hour_remaining": 19, "…": 0},
+  "untrusted_content": {"group_name": "…"}
+}
+```
+
+* `ok: true` = o pedido foi processado (a chamada ao WhatsApp não falhou como um todo). O que aconteceu a cada pessoa
+  está em `participants[]`; `status` do conjunto: `done` (sem erros), `partial`, `failed` (nenhum ok),
+  `nothing_to_do` (todos já estavam no estado pedido: nada foi enviado ao WhatsApp), `would_apply` (dry_run), `pending`
+  (repetição de um pedido ainda em curso).
+* Por participante: `status` `ok` | `error` | `skipped` | `would_apply` | `unknown` (o WhatsApp não devolveu linha para
+  ele: confirmar com `get_group_info`). `jid` é o JID completo (o cliente MCP precisa dele; **nos logs** só aparecem os
+  4 últimos dígitos). `message` é um texto fixo do servidor (nunca conteúdo de terceiros).
+* Códigos por participante (`wa_code` = número devolvido pelo WhatsApp):
+
+| `code` | `wa_code` | Significado |
+|---|---|---|
+| `privacy_restricted` | 403 (add/create) | a privacidade da pessoa não deixa o dono adicioná-la. Se `invite_possible: true`, o WhatsApp devolveu um pedido de convite (`add_request`, expira em `invite_expires_at`): **é possível convidar**, mas o servidor nunca envia o convite sozinho (não há ferramenta para isso; o dono pode partilhar o link de convite) |
+| `not_found` | 404 | número inexistente no WhatsApp |
+| `already_participant` | 409 ou estado ao vivo | já está no grupo (`skipped`) |
+| `not_participant` / `already_admin` / `not_admin` | — | estado ao vivo já é o pedido (`skipped`, não enviado ao WhatsApp) |
+| `not_authorized` | 401 / 403 (remove/promote/demote) | o WhatsApp recusou para esta pessoa (ex.: despromover o criador) |
+| `bad_request` / `not_acceptable` / `conflict` / `server_error` / `error` | 400 / 406 / 409 / ≥ 500 / outro | recusas do servidor |
+
+* O link de convite (`invite_link`) é um **segredo**: quem o tiver entra no grupo. Nunca é guardado (nem na auditoria,
+  nem no outbox, nem nos logs); a auditoria guarda só o sha256. Numa repetição idempotente de
+  `group_reset_invite_link` vem `invite_link_omitted: true` — obter o link atual com `group_get_invite_link`.
+
+## Erros da ferramenta (`code` do erro MCP)
+
+`forbidden` (chave sem `groups`) · `kill_switch_active` (`details.state` = `read_only`|`halt`) · `disabled`
+(`rule=send_disabled`|`groups_disabled`) · `invalid_argument` (`details.rule`: `group_jid`, `participant_invalid`,
+`own_number`, `participants_required`, `participants_not_allowed`, `max_participants_per_call`, `name`, `description`,
+`rejected_by_whatsapp`) · `not_found` (grupo não está no arquivo ou o servidor diz que não existe) · `chat_denied` ·
+`recipient_not_allowed` · `not_in_group` · `not_group_admin` · `group_forbidden` (o WhatsApp recusou a operação
+inteira: 401/403) · `rate_limited` (`retry_after_s`, `details.rule`: `group_ops_per_hour`, `group_ops_per_day`,
+`group_participants_per_hour`, `group_participants_per_day`, `group_new_participants_per_day`,
+`group_invite_link_per_hour`, `group_create_per_day`) · `duplicate_request` · `not_connected` · `internal`.
+
+## Limites (config `[groups]`, janelas deslizantes sobre `send_audit` com `outcome='sent'`)
+
+| Regra | Padrão | Conta |
+|---|---|---|
+| `max_participants_per_call` | 20 (1–50) | por chamada |
+| `ops_per_hour` / `ops_per_day` | 20 / 60 | todas as operações de grupo exceto consultar o link |
+| `participants_per_hour` / `participants_per_day` | 30 / 100 | soma dos participantes pedidos (add/remove/promote/demote/create) |
+| `new_participants_per_day` | 10 | participantes adicionados que o arquivo não conhece (anti-spam) |
+| `invite_link_per_hour` | 10 | consultar + revogar o link |
+| `create_per_day` | 3 | `group_create` |
+
+Não gastam a quota de mensagens (`global_per_hour/day`) nem são isentas (self-chat/allowlist não se aplicam).
+`get_send_quota` mostra-os em `groups`. A auditoria (`get_audit_log`) mostra `content_kind` `group_add`,
+`group_remove`, `group_promote`, `group_demote`, `group_create`, `group_set_name`, `group_set_topic`,
+`group_invite_get`, `group_invite_reset`, com `participants`, `participants_new` e `targets` (JIDs; os excluídos
+aparecem como `[excluído]`); nome/descrição novos (≤ 80 car.) em `untrusted_content.content_preview`.

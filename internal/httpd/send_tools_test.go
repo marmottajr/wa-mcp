@@ -23,10 +23,11 @@ import (
 const ownPN = "1555000000001@s.whatsapp.net"
 
 type fakeWA struct {
-	mu    sync.Mutex
-	sent  []wa.OutMessage
-	reads int
-	n     int
+	mu         sync.Mutex
+	sent       []wa.OutMessage
+	reads      int
+	n          int
+	groupCalls []string // gestão de grupos (group_tools_test.go)
 }
 
 func (f *fakeWA) NewMessageID() string {
@@ -63,7 +64,8 @@ func setupSend(t *testing.T) (*env, *fakeWA) {
 		Sleep: func(ctx context.Context, d time.Duration) error { return nil }}
 	e.deps.Send = &mcpserver.SendDeps{Svc: svc, Conv: &send.Converter{}, Fetch: &send.Fetcher{MaxBytes: 25 << 20, Timeout: 5 * time.Second}, Signer: e.signer,
 		PublicBaseURL: e.ts.URL, UploadsDir: e.pub.UploadsDir, MaxUpload: 64 << 20, InlineMaxUpload: 2 << 20, OwnJIDs: fw.OwnJIDs,
-		CASPath: func(sha string) string { return CASPath(e.pub.MediaDir, sha) }}
+		CASPath: func(sha string) string { return CASPath(e.pub.MediaDir, sha) },
+		Groups:  &send.GroupService{Svc: svc, Client: fw, Cfg: send.GroupConfig{Enabled: true, Limits: send.DefaultGroupLimits()}}}
 	e.deps.SendEnabled = true
 	e.pub.MCP = mcpserver.New(e.deps)
 	return e, fw

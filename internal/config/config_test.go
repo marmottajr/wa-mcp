@@ -122,3 +122,28 @@ func TestSessionWatchdogDefaultsAndOverride(t *testing.T) {
 		t.Fatalf("%+v %v", c.Session, err)
 	}
 }
+
+func TestGroupsDefaultsEnvAndValidation(t *testing.T) {
+	t.Setenv("WA_MCP_TIMEZONE", "")
+	t.Setenv("WA_MCP_GROUPS_ENABLED", "")
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Groups.Enabled || c.Groups.MaxParticipantsPerCall != 20 || c.Groups.NewParticipantsPerDay != 10 || c.Groups.CreatePerDay != 3 {
+		t.Fatalf("omissões de [groups]: %+v", c.Groups)
+	}
+	t.Setenv("WA_MCP_GROUPS_ENABLED", "false")
+	if c, _ := Load(""); c.Groups.Enabled {
+		t.Fatal("WA_MCP_GROUPS_ENABLED=false não desligou")
+	}
+	t.Setenv("WA_MCP_GROUPS_ENABLED", "")
+	p := write(t, "[groups]\nmax_participants_per_call = 51\n")
+	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "max_participants_per_call") {
+		t.Fatalf("51 por chamada devia falhar: %v", err)
+	}
+	p = write(t, "[groups]\nmax_participants_per_call = 5\nops_per_hour = 7\n")
+	if c, err := Load(p); err != nil || c.Groups.MaxParticipantsPerCall != 5 || c.Groups.OpsPerHour != 7 || c.Groups.OpsPerDay != 60 {
+		t.Fatalf("[groups] do TOML: %+v %v", c.Groups, err)
+	}
+}
