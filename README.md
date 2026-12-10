@@ -161,6 +161,7 @@ Todas as respostas seguem o contrato `untrusted_content` acima. Escopo entre par
 | `send_text` (DM, **grupos** e **self-chat**), `reply_to_message`, `react_to_message`, `edit_message`, `mark_as_read` (send) | 4a | ✅ disponível |
 | `get_send_quota`, `get_audit_log` (admin_read), `engage_kill_switch` (send, só ativa) | 4a | ✅ disponível |
 | `send_media` (image/video/document/audio/sticker), `send_voice_note_audio` (ficheiro → ogg/opus PTT com forma de onda) (send) | 4b | ✅ disponível |
+| Gestão de grupos — 11 ferramentas: `group_add_participants`, `group_remove_participants`, `group_promote_admins`, `group_demote_admins`, `group_get_invite_link`, `group_reset_invite_link`, `group_create`, `group_set_name`, `group_set_description`, `group_set_photo`, `group_remove_photo` (groups, só explícito; RUNBOOK §4.1) | 4 (grupos) | ✅ disponível |
 | `send_voice_note_tts`, `synthesize_speech`, `list_tts_voices` | fase 2 | **fora** (decisão do dono) |
 
 CLI de auditoria (sem conteúdo por defeito): `docker compose exec -T wa-mcp /wa-mcp audit [--n 20] [--preview]`.

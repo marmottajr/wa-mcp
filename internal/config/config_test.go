@@ -130,7 +130,8 @@ func TestGroupsDefaultsEnvAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.Groups.Enabled || c.Groups.MaxParticipantsPerCall != 20 || c.Groups.NewParticipantsPerDay != 10 || c.Groups.CreatePerDay != 3 {
+	if !c.Groups.Enabled || c.Groups.MaxParticipantsPerCall != 20 || c.Groups.NewParticipantsPerDay != 10 || c.Groups.CreatePerDay != 3 ||
+		c.Groups.PhotoPerHour != 5 || c.Groups.PhotoPerDay != 20 {
 		t.Fatalf("omissões de [groups]: %+v", c.Groups)
 	}
 	t.Setenv("WA_MCP_GROUPS_ENABLED", "false")
@@ -145,5 +146,14 @@ func TestGroupsDefaultsEnvAndValidation(t *testing.T) {
 	p = write(t, "[groups]\nmax_participants_per_call = 5\nops_per_hour = 7\n")
 	if c, err := Load(p); err != nil || c.Groups.MaxParticipantsPerCall != 5 || c.Groups.OpsPerHour != 7 || c.Groups.OpsPerDay != 60 {
 		t.Fatalf("[groups] do TOML: %+v %v", c.Groups, err)
+	}
+	// limites da foto do grupo
+	for _, bad := range []string{"photo_per_hour = 0", "photo_per_hour = 61", "photo_per_day = 0", "photo_per_day = 501"} {
+		if _, err := Load(write(t, "[groups]\n"+bad+"\n")); err == nil || !strings.Contains(err.Error(), "photo_per_") {
+			t.Fatalf("%s devia falhar: %v", bad, err)
+		}
+	}
+	if c, err := Load(write(t, "[groups]\nphoto_per_hour = 2\nphoto_per_day = 9\n")); err != nil || c.Groups.PhotoPerHour != 2 || c.Groups.PhotoPerDay != 9 {
+		t.Fatalf("photo_* do TOML: %+v %v", c.Groups, err)
 	}
 }

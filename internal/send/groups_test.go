@@ -26,6 +26,7 @@ type fakeGroups struct {
 	calls      []string
 	stateCalls int
 	link       string
+	photos     [][]byte // argumentos de SetGroupPhoto (nil = remover)
 }
 
 func (f *fakeGroups) IsConnected() bool         { return f.connected }
@@ -81,6 +82,23 @@ func (f *fakeGroups) SetGroupName(ctx context.Context, jid, name string) error {
 func (f *fakeGroups) SetGroupTopic(ctx context.Context, jid, topic string) error {
 	f.record("topic:" + topic)
 	return f.callErr
+}
+func (f *fakeGroups) SetGroupPhoto(ctx context.Context, jid string, jpeg []byte) (string, error) {
+	f.mu.Lock()
+	f.photos = append(f.photos, jpeg)
+	f.mu.Unlock()
+	if jpeg == nil {
+		f.record("photo:remove")
+	} else {
+		f.record(fmt.Sprintf("photo:%d", len(jpeg)))
+	}
+	if f.callErr != nil {
+		return "", f.callErr
+	}
+	if jpeg == nil {
+		return "remove", nil
+	}
+	return "1700000000", nil
 }
 
 type genv struct {

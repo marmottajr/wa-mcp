@@ -21,6 +21,8 @@ func groupErr(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, whatsmeow.ErrInvalidImageFormat): // antes de ErrIQNotAcceptable (a whatsmeow embrulha o 406)
+		return fmt.Errorf("%w: %v", wa.ErrGroupInvalidImage, err)
 	case errors.Is(err, whatsmeow.ErrGroupNotFound), errors.Is(err, whatsmeow.ErrIQNotFound):
 		return fmt.Errorf("%w: %v", wa.ErrGroupNotFound, err)
 	case errors.Is(err, whatsmeow.ErrNotInGroup):
@@ -160,4 +162,14 @@ func (a *Adapter) SetGroupTopic(ctx context.Context, jid, topic string) error {
 	}
 	// previousID/newID vazios: a whatsmeow lê o id do tópico atual e gera um novo.
 	return groupErr(a.cli.SetGroupTopic(ctx, j, "", "", topic))
+}
+
+// SetGroupPhoto: jpeg nil remove a foto (a whatsmeow devolve "remove"); senão devolve o id da nova imagem.
+func (a *Adapter) SetGroupPhoto(ctx context.Context, jid string, jpeg []byte) (string, error) {
+	j, err := groupJID(jid)
+	if err != nil {
+		return "", err
+	}
+	id, err := a.cli.SetGroupPhoto(ctx, j, jpeg)
+	return id, groupErr(err)
 }

@@ -62,6 +62,8 @@ const (
 	ErrGroupNotMember GroupError = "group_not_member" // o dono não está no grupo
 	ErrGroupForbidden GroupError = "group_forbidden"  // 401/403: sem permissão (tipicamente não é admin)
 	ErrGroupRejected  GroupError = "group_rejected"   // 406: pedido recusado (ex.: nome demasiado longo)
+	// ErrGroupInvalidImage: o WhatsApp recusou a imagem da foto do grupo (whatsmeow.ErrInvalidImageFormat).
+	ErrGroupInvalidImage GroupError = "group_invalid_image"
 )
 
 type GroupAdminClient interface {
@@ -77,4 +79,7 @@ type GroupAdminClient interface {
 	SetGroupName(ctx context.Context, groupJID, name string) error
 	// SetGroupTopic: topic vazio apaga a descrição.
 	SetGroupTopic(ctx context.Context, groupJID, topic string) error
+	// SetGroupPhoto: jpeg = JPEG já processado (quadrado, ≤ 640×640); nil REMOVE a foto.
+	// Devolve o id da nova imagem (ou "remove" ao remover).
+	SetGroupPhoto(ctx context.Context, groupJID string, jpeg []byte) (string, error)
 }

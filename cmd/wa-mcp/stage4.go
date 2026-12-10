@@ -53,6 +53,8 @@ func groupLimits(cfg *config.Config) send.GroupLimits {
 	set(&L.NewParticipantsPerDay, cfg.Groups.NewParticipantsPerDay)
 	set(&L.InvitePerHour, cfg.Groups.InviteLinkPerHour)
 	set(&L.CreatePerDay, cfg.Groups.CreatePerDay)
+	set(&L.PhotoPerHour, cfg.Groups.PhotoPerHour)
+	set(&L.PhotoPerDay, cfg.Groups.PhotoPerDay)
 	return L
 }
 
@@ -89,7 +91,8 @@ func startSend(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Adapt
 		CASPath:    func(sha string) string { return httpd.CASPath(cfg.Paths.MediaDir, sha) },
 		EditWindow: 15 * time.Minute, Halt: sup.Kick, OwnJIDs: ad.OwnJIDs,
 		// gestão de grupos: mesmas guardas/fila/auditoria do envio; ferramentas só para chaves com o escopo `groups`
-		Groups: &send.GroupService{Svc: svc, Client: ad, Cfg: send.GroupConfig{Enabled: cfg.Groups.Enabled, Limits: groupLimits(cfg)}}}
+		Groups: &send.GroupService{Svc: svc, Client: ad, Cfg: send.GroupConfig{Enabled: cfg.Groups.Enabled, Limits: groupLimits(cfg),
+			MaxImageBytes: cfg.MCP.InlineMaxUploadBytes}}}
 	go uploadsJanitor(ctx, db, log)
 	log.Info("etapa 4 ativa", "send_enabled", enabled, "groups_enabled", cfg.Groups.Enabled, "exempt_self", cfg.Send.ExemptSelfChat, "exempt_chats", len(cfg.Send.ExemptChats))
 }

@@ -8,7 +8,8 @@ package send
 // Pipeline (por ordem; falha → erro tipado + linha 'blocked' em send_audit, exceto em dry_run):
 //
 //	kill switch → send.enabled + groups.enabled → validação (grupo @g.us conhecido, não excluído, tipo group;
-//	participantes JID/E.164, dedup, máximo por chamada, nunca o próprio número) → lista de exclusão dos
+//	participantes JID/E.164, dedup, máximo por chamada, nunca o próprio número; foto: tamanho/mime/bytes
+//	mágicos/dimensões e processamento para JPEG 640×640 — group_photo.go) → lista de exclusão dos
 //	participantes → idempotência → limites próprios (janelas deslizantes) → [dry_run: verificação de admin
 //	pelo arquivo e fim] → ligação → estado AO VIVO do grupo (dono participante/admin) → auditoria 'pending'
 //	+ outbox → intervalo mínimo → kill switch outra vez → chamada ao WhatsApp → resultado por participante.
@@ -40,6 +41,8 @@ const (
 	GroupKindSetTopic    = "group_set_topic"
 	GroupKindInviteGet   = "group_invite_get"
 	GroupKindInviteReset = "group_invite_reset"
+	GroupKindSetPhoto    = "group_set_photo"
+	GroupKindRemovePhoto = "group_remove_photo"
 )
 
 var groupParticipantAction = map[string]string{
@@ -48,7 +51,8 @@ var groupParticipantAction = map[string]string{
 }
 
 var groupKnownKinds = map[string]bool{GroupKindAdd: true, GroupKindRemove: true, GroupKindPromote: true, GroupKindDemote: true,
-	GroupKindCreate: true, GroupKindSetName: true, GroupKindSetTopic: true, GroupKindInviteGet: true, GroupKindInviteReset: true}
+	GroupKindCreate: true, GroupKindSetName: true, GroupKindSetTopic: true, GroupKindInviteGet: true, GroupKindInviteReset: true,
+	GroupKindSetPhoto: true, GroupKindRemovePhoto: true}
 
 // Limites de texto (nome: o WhatsApp aceita hoje até 100 caracteres; descrição até 2048).
 const (
@@ -65,17 +69,22 @@ type GroupLimits struct {
 	NewParticipantsPerDay int `json:"new_participants_per_day"`
 	InvitePerHour         int `json:"invite_link_per_hour"`
 	CreatePerDay          int `json:"create_per_day"`
+	PhotoPerHour          int `json:"photo_per_hour"` // group_set_photo + group_remove_photo
+	PhotoPerDay           int `json:"photo_per_day"`
 }
 
 // DefaultGroupLimits — conservadores: adicionar desconhecidos a grupos é um sinal clássico de spam para o WhatsApp.
 func DefaultGroupLimits() GroupLimits {
 	return GroupLimits{MaxPerCall: 20, OpsPerHour: 20, OpsPerDay: 60, ParticipantsPerHour: 30, ParticipantsPerDay: 100,
-		NewParticipantsPerDay: 10, InvitePerHour: 10, CreatePerDay: 3}
+		NewParticipantsPerDay: 10, InvitePerHour: 10, CreatePerDay: 3, PhotoPerHour: 5, PhotoPerDay: 20}
 }
 
 type GroupConfig struct {
 	Enabled bool
 	Limits  GroupLimits
+	// MaxImageBytes: limite dos bytes da imagem de group_set_photo (o mesmo dos envios inline,
+	// mcp.inline_max_upload_bytes); 0 = GroupPhotoDefaultMax (2 MiB).
+	MaxImageBytes int64
 }
 
 type GroupService struct {
@@ -93,6 +102,8 @@ type GroupRequest struct {
 	Participants                     []string // add/remove/promote/demote/create: JID (@s.whatsapp.net/@lid) ou E.164
 	Name                             string   // group_create, group_set_name
 	Topic                            string   // group_set_topic (vazio = apagar a descrição)
+	ImageBase64                      string   // group_set_photo: imagem em base64 (nunca registada nem guardada)
+	ImageMime                        string   // group_set_photo: image/jpeg | image/png
 }
 
 // ParticipantUntrusted — nome do participante segundo o arquivo (preenchido pela camada MCP).
@@ -127,6 +138,8 @@ type GroupQuota struct {
 	ParticipantsDayRemaining    int `json:"participants_day_remaining"`
 	NewParticipantsDayRemaining int `json:"new_participants_day_remaining"`
 	InviteHourRemaining         int `json:"invite_link_hour_remaining"`
+	PhotoHourRemaining          int `json:"photo_hour_remaining"`
+	PhotoDayRemaining           int `json:"photo_day_remaining"`
 }
 
 // GroupResult — resposta das ferramentas de gestão de grupos. ok=true significa que o pedido foi processado
@@ -145,6 +158,8 @@ type GroupResult struct {
 	InviteLink          string               `json:"invite_link,omitempty" jsonschema:"SEGREDO: quem tiver o link entra no grupo; não partilhe sem o dono pedir"`
 	InviteLinkOmitted   bool                 `json:"invite_link_omitted,omitempty" jsonschema:"repetição idempotente: o link nunca é guardado; use group_get_invite_link"`
 	PreviousLinkRevoked bool                 `json:"previous_link_revoked,omitempty"`
+	PictureID           string               `json:"picture_id,omitempty" jsonschema:"group_set_photo: id da nova foto devolvido pelo WhatsApp; group_remove_photo: remove"`
+	Image               *GroupImageInfo      `json:"image,omitempty" jsonschema:"group_set_photo: a imagem processada (JPEG quadrado) que foi/seria enviada"`
 	Quota               GroupQuota           `json:"quota"`
 	// Conteúdo livre (não confiável) para a camada MCP pôr em untrusted_content; nunca serializado aqui.
 	GroupName string `json:"-"`
@@ -354,6 +369,8 @@ func groupErrCode(err error) string {
 		return "group_forbidden"
 	case errors.Is(err, wa.ErrGroupRejected):
 		return "group_rejected"
+	case errors.Is(err, wa.ErrGroupInvalidImage):
+		return "invalid_image"
 	}
 	return classify(err) // timeout | not_connected | server_error
 }
@@ -365,6 +382,8 @@ func groupToolErr(code string) *Err {
 		return E(code)
 	case "group_rejected":
 		return errRule("invalid_argument", "rejected_by_whatsapp", nil)
+	case "invalid_image":
+		return errRule("invalid_argument", "invalid_image", nil) // o WhatsApp recusou a imagem
 	}
 	return E("internal")
 }
@@ -417,6 +436,8 @@ func waParticipantCode(n int, kind string) string {
 
 const groupCond = `substr(content_kind,1,6) = 'group_'`
 
+const photoCond = `content_kind IN ('group_set_photo','group_remove_photo')`
+
 type grule struct {
 	name   string
 	window time.Duration
@@ -448,6 +469,10 @@ func (g *GroupService) rules(kind string, n, nNew int) []grule {
 	}
 	if kind == GroupKindCreate {
 		rs = append(rs, grule{"group_create_per_day", 24 * time.Hour, L.CreatePerDay, "COUNT(*)", `content_kind='group_create'`, 1})
+	}
+	if kind == GroupKindSetPhoto || kind == GroupKindRemovePhoto {
+		rs = append(rs, grule{"group_photo_per_hour", time.Hour, L.PhotoPerHour, "COUNT(*)", photoCond, 1},
+			grule{"group_photo_per_day", 24 * time.Hour, L.PhotoPerDay, "COUNT(*)", photoCond, 1})
 	}
 	if n > 0 {
 		rs = append(rs, grule{"group_participants_per_hour", time.Hour, L.ParticipantsPerHour, "SUM(participants)", partCond, n},
@@ -499,6 +524,8 @@ func (g *GroupService) quota(ctx context.Context) GroupQuota {
 		ParticipantsDayRemaining:    rem(L.ParticipantsPerDay, 24*time.Hour, "SUM(participants)", partCond),
 		NewParticipantsDayRemaining: rem(L.NewParticipantsPerDay, 24*time.Hour, "SUM(participants_new)", partCond),
 		InviteHourRemaining:         rem(L.InvitePerHour, time.Hour, "COUNT(*)", `content_kind IN ('group_invite_get','group_invite_reset')`),
+		PhotoHourRemaining:          rem(L.PhotoPerHour, time.Hour, "COUNT(*)", photoCond),
+		PhotoDayRemaining:           rem(L.PhotoPerDay, 24*time.Hour, "COUNT(*)", photoCond),
 	}
 }
 
@@ -519,6 +546,7 @@ type gaudit struct {
 	to, preview, sha string
 	n, nNew          int
 	targets          string
+	bytes            int // group_set_photo: tamanho do JPEG final (os bytes nunca são guardados)
 }
 
 func (g *GroupService) insertAudit(ctx context.Context, r *GroupRequest, a gaudit, outcome, reason string, latency int64) int64 {
@@ -533,8 +561,8 @@ func (g *GroupService) insertAudit(ctx context.Context, r *GroupRequest, a gaudi
 		nNew = a.nNew
 	}
 	res, err := g.Svc.DB.ExecContext(ctx, `INSERT INTO send_audit(ts,key_id,remote_ip,tool,to_jid,recipient_kind,content_kind,content_preview,content_sha256,bytes,outcome,block_reason,client_request_id,latency_ms,participants,participants_new,targets)
-		VALUES(?,?,?,?,?,'group',?,?,?,0,?,?,?,?,?,?,?)`, g.Svc.now().UnixMilli(), r.KeyID, nz(r.IP), r.Tool, truncate(a.to, 64), r.Kind, nz(a.preview), nz(a.sha),
-		outcome, nz(reason), nz(r.ClientRequestID), latency, n, nNew, nz(truncate(a.targets, 4000)))
+		VALUES(?,?,?,?,?,'group',?,?,?,?,?,?,?,?,?,?,?)`, g.Svc.now().UnixMilli(), r.KeyID, nz(r.IP), r.Tool, truncate(a.to, 64), r.Kind, nz(a.preview), nz(a.sha),
+		a.bytes, outcome, nz(reason), nz(r.ClientRequestID), latency, n, nNew, nz(truncate(a.targets, 4000)))
 	if err != nil {
 		g.Svc.log().Error("send_audit (grupo)", "err", err)
 		return 0
@@ -556,6 +584,10 @@ func groupPreview(r *GroupRequest, n int) string {
 		return "[link de convite: consultar]"
 	case GroupKindInviteReset:
 		return "[link de convite: revogar e gerar novo]"
+	case GroupKindSetPhoto:
+		return "[foto do grupo: nova]"
+	case GroupKindRemovePhoto:
+		return "[foto do grupo: remover]"
 	}
 	return fmt.Sprintf("[%s %d participante(s)]", groupParticipantAction[r.Kind], n)
 }
@@ -671,11 +703,25 @@ func (g *GroupService) Execute(ctx context.Context, r GroupRequest) (GroupResult
 			return block(errRule("invalid_argument", "description", map[string]any{"max_chars": MaxGroupTopicRunes}))
 		}
 	}
+	isPhoto := r.Kind == GroupKindSetPhoto || r.Kind == GroupKindRemovePhoto
+	if r.Kind != GroupKindSetPhoto && (r.ImageBase64 != "" || r.ImageMime != "") {
+		return block(errRule("invalid_argument", "image_not_allowed", nil))
+	}
 	a.preview = groupPreview(&r, len(r.Participants))
 	if r.Kind == GroupKindCreate || r.Kind == GroupKindSetName {
 		a.sha = Hash(name)
 	} else if r.Kind == GroupKindSetTopic {
 		a.sha = Hash(r.Topic)
+	}
+	// foto: valida/processa a imagem já aqui (também em dry_run); só o sha256 e o tamanho chegam à auditoria
+	var photo *groupPhoto
+	if r.Kind == GroupKindSetPhoto {
+		var e *Err
+		if photo, e = processGroupPhoto(r.ImageBase64, r.ImageMime, g.Cfg.MaxImageBytes); e != nil {
+			return block(e)
+		}
+		a.sha, a.bytes = photo.Info.SHA256, photo.Info.Bytes
+		a.preview = fmt.Sprintf("[foto do grupo: %dx%d, %d KB]", photo.Info.Width, photo.Info.Height, (photo.Info.Bytes+1023)/1024)
 	}
 	var ps []gpart
 	if usesParticipants {
@@ -718,6 +764,10 @@ func (g *GroupService) Execute(ctx context.Context, r GroupRequest) (GroupResult
 	sorted := strings.Split(a.targets, ",")
 	sort.Strings(sorted)
 	reqHash := Hash(r.Tool, r.Kind, a.to, strings.Join(sorted, ","), name, r.Topic)
+	if photo != nil {
+		// a imagem entra pelo sha256 da ENTRADA (nunca os bytes): mesmo id com outra imagem → duplicate_request
+		reqHash = Hash(reqHash, "image", photo.InputSHA)
+	}
 	// 4. idempotência (consultar o link é leitura: não usa client_request_id)
 	if r.ClientRequestID != "" && r.Kind != GroupKindInviteGet {
 		if res, e, found := g.previous(ctx, &r, reqHash); found {
@@ -733,6 +783,10 @@ func (g *GroupService) Execute(ctx context.Context, r GroupRequest) (GroupResult
 	}
 	needsAdmin := isPartOp || r.Kind == GroupKindInviteGet || r.Kind == GroupKindInviteReset
 	res := GroupResult{OK: true, Action: r.Kind}
+	if photo != nil {
+		info := photo.Info
+		res.Image = &info
+	}
 	if !isCreate {
 		res.GroupJID = a.to
 	} else {
@@ -785,7 +839,8 @@ func (g *GroupService) Execute(ctx context.Context, r GroupRequest) (GroupResult
 		if needsAdmin && !me.IsAdmin {
 			return block(E("not_group_admin"))
 		}
-		if (r.Kind == GroupKindSetName || r.Kind == GroupKindSetTopic) && st.Locked && !me.IsAdmin {
+		// nome, descrição e foto são "dados do grupo": com o grupo trancado só admins os mudam
+		if (r.Kind == GroupKindSetName || r.Kind == GroupKindSetTopic || isPhoto) && st.Locked && !me.IsAdmin {
 			return block(errRule("not_group_admin", "group_locked", nil))
 		}
 		res.AdminCheck = "live"
@@ -864,7 +919,7 @@ func (g *GroupService) Execute(ctx context.Context, r GroupRequest) (GroupResult
 	sctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	var results []wa.GroupParticipantResult
-	var link string
+	var link, pictureID string
 	var created *wa.GroupState
 	var callErr error
 	if willCall {
@@ -879,6 +934,10 @@ func (g *GroupService) Execute(ctx context.Context, r GroupRequest) (GroupResult
 			callErr = g.Client.SetGroupTopic(sctx, a.to, r.Topic)
 		case GroupKindInviteGet, GroupKindInviteReset:
 			link, callErr = g.Client.GroupInviteLink(sctx, a.to, r.Kind == GroupKindInviteReset)
+		case GroupKindSetPhoto:
+			pictureID, callErr = g.Client.SetGroupPhoto(sctx, a.to, photo.JPEG)
+		case GroupKindRemovePhoto:
+			pictureID, callErr = g.Client.SetGroupPhoto(sctx, a.to, nil)
 		}
 		s.last = s.now()
 	}
@@ -967,6 +1026,8 @@ func (g *GroupService) Execute(ctx context.Context, r GroupRequest) (GroupResult
 		res.InviteLink, res.PreviousLinkRevoked = link, r.Kind == GroupKindInviteReset
 		// só o hash do link fica na auditoria (correlacionar sem guardar o segredo)
 		_, _ = s.DB.ExecContext(ctx, `UPDATE send_audit SET content_sha256=? WHERE id=?`, Hash(link), auditID)
+	case GroupKindSetPhoto, GroupKindRemovePhoto:
+		res.PictureID = pictureID
 	}
 	res.AuditID = auditID
 	// resultado para repetições idempotentes — NUNCA com o link de convite

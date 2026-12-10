@@ -48,6 +48,14 @@ func (f *fakeWA) CreateGroup(ctx context.Context, name string, ps []string) (*wa
 }
 func (f *fakeWA) SetGroupName(ctx context.Context, jid, name string) error  { f.gcall("name"); return nil }
 func (f *fakeWA) SetGroupTopic(ctx context.Context, jid, topic string) error { f.gcall("topic"); return nil }
+func (f *fakeWA) SetGroupPhoto(ctx context.Context, jid string, jpeg []byte) (string, error) {
+	if jpeg == nil {
+		f.gcall("photo:remove")
+		return "remove", nil
+	}
+	f.gcall("photo")
+	return "1700000000", nil
+}
 
 func stringify(v any) string { b, _ := json.Marshal(v); return string(b) }
 

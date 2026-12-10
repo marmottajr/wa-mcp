@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"database/sql"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -52,6 +53,32 @@ type GroupSetDescriptionIn struct {
 	GroupJID    string `json:"group_jid" jsonschema:"JID do grupo (…@g.us)"`
 	Description string `json:"description" jsonschema:"nova descrição (≤ 2048 caracteres); vazio APAGA a descrição"`
 	GroupCommon
+}
+
+type GroupSetPhotoIn struct {
+	GroupJID    string `json:"group_jid,omitempty" jsonschema:"JID do grupo (…@g.us), obtido em list_groups; obrigatório (ou chat_jid)"`
+	ChatJID     string `json:"chat_jid,omitempty" jsonschema:"alias de group_jid; se vierem os dois têm de ser iguais"`
+	ImageBase64 string `json:"image_base64" jsonschema:"imagem JPEG ou PNG em base64 (≤ mcp.inline_max_upload_bytes, padrão 2 MiB decodificados); 64–8000 px por lado, ≤ 40 MP; é recortada ao centro em quadrado e reduzida para 640×640 JPEG (transparência fica branca; metadados removidos)"`
+	Mime        string `json:"mime" jsonschema:"image/jpeg ou image/png; tem de coincidir com o conteúdo"`
+	GroupCommon
+}
+
+type GroupRemovePhotoIn struct {
+	GroupJID string `json:"group_jid,omitempty" jsonschema:"JID do grupo (…@g.us); obrigatório (ou chat_jid)"`
+	ChatJID  string `json:"chat_jid,omitempty" jsonschema:"alias de group_jid; se vierem os dois têm de ser iguais"`
+	GroupCommon
+}
+
+// groupJIDAlias: group_jid ou o alias chat_jid; os dois com valores diferentes → invalid_argument.
+func groupJIDAlias(ctx context.Context, groupJID, chatJID string) (string, string) {
+	g, c := strings.TrimSpace(groupJID), strings.TrimSpace(chatJID)
+	switch {
+	case g != "" && c != "" && g != c:
+		return "", errOut(ctx, &send.Err{Code: "invalid_argument", Rule: "group_jid_conflict"})
+	case g == "":
+		return c, ""
+	}
+	return g, ""
 }
 
 type GroupOut struct {
@@ -152,6 +179,33 @@ func registerGroupAdmin(s *mcp.Server, d *Deps) {
 		"groups", func(ctx context.Context, in GroupSetDescriptionIn) (GroupOut, string) {
 			r := groupReq(ctx, "group_set_description", send.GroupKindSetTopic, in.GroupCommon)
 			r.GroupJID, r.Topic = in.GroupJID, in.Description
+			return d.groupExec(ctx, r)
+		})
+
+	addTool(s, d, "group_set_photo",
+		"Troca a FOTO de um grupo (exige admin se o grupo só deixar admins editar os dados do grupo). Só quando o dono pediu. "+
+			"Aceita JPEG/PNG em base64; o servidor recorta ao centro, reduz para 640×640 e envia um JPEG sem metadados (devolve width/height/bytes/sha256 e picture_id). "+
+			"Mesmas guardas (kill switch, lista de exclusão, idempotência, dry_run, auditoria só com o hash) e limite próprio photo_per_hour/photo_per_day.",
+		"groups", func(ctx context.Context, in GroupSetPhotoIn) (GroupOut, string) {
+			jid, code := groupJIDAlias(ctx, in.GroupJID, in.ChatJID)
+			if code != "" {
+				return GroupOut{Notice: contract.UntrustedNotice}, code
+			}
+			r := groupReq(ctx, "group_set_photo", send.GroupKindSetPhoto, in.GroupCommon)
+			r.GroupJID, r.ImageBase64, r.ImageMime = jid, in.ImageBase64, strings.ToLower(strings.TrimSpace(in.Mime))
+			return d.groupExec(ctx, r)
+		})
+
+	addTool(s, d, "group_remove_photo",
+		"REMOVE a foto de um grupo (fica sem foto; exige admin se o grupo só deixar admins editar os dados do grupo). Só quando o dono pediu. "+
+			"Mesmas guardas e o mesmo limite photo_per_hour/photo_per_day de group_set_photo.",
+		"groups", func(ctx context.Context, in GroupRemovePhotoIn) (GroupOut, string) {
+			jid, code := groupJIDAlias(ctx, in.GroupJID, in.ChatJID)
+			if code != "" {
+				return GroupOut{Notice: contract.UntrustedNotice}, code
+			}
+			r := groupReq(ctx, "group_remove_photo", send.GroupKindRemovePhoto, in.GroupCommon)
+			r.GroupJID = jid
 			return d.groupExec(ctx, r)
 		})
 }

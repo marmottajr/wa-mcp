@@ -422,4 +422,40 @@ Motivo: um agente não conseguiu adicionar uma pessoa a um grupo onde o dono é 
     redigidos em `tool_calls` (`<N chars>`), como já eram `text`/`caption`. Nomes/descrições (do grupo e dos
     participantes) voltam sempre em `untrusted_content`.
     **Fora desta versão:** enviar convites (mensagem de convite com o `add_request`), sair de grupos, aprovar pedidos de
-    entrada, mudar foto/definições (trancar, só admins enviam, temporárias), comunidades.
+    entrada, mudar definições (trancar, só admins enviam, temporárias), comunidades. (A foto do grupo entrou a 10/12: n.º 84.)
+
+## Registo de 10/12/2026 — foto do grupo
+
+84. **`group_set_photo` e `group_remove_photo` (escopo `groups`; 11 ferramentas de grupos no total).**
+    * **Duas ferramentas, não uma com `image_base64` opcional:** a mesma regra do resto das `group_*` (uma ação por
+      ferramenta). Remover a foto é uma ação diferente e irreversível; com uma ferramenta só, um `image_base64` vazio
+      ou esquecido pelo agente apagaria a foto do grupo em vez de dar erro. Separadas, cada uma tem schema próprio
+      (na troca a imagem é obrigatória) e um `content_kind` próprio na auditoria. Ambas aceitam `chat_jid` como alias
+      de `group_jid` (os agentes usam `chat_jid` noutras ferramentas); os dois com valores diferentes → `invalid_argument`.
+    * **Processamento em Go puro** (`internal/send/group_photo.go`: `image/jpeg`, `image/png` e `golang.org/x/image/draw`,
+      que já era dependência direta por causa de `convert.go`; nada novo no `go.mod`, sem ffmpeg nem ficheiros
+      temporários): mime declarado ∈ {JPEG, PNG} → tamanho do base64 verificado **antes** de decodificar (o mesmo limite
+      dos envios inline, `mcp.inline_max_upload_bytes`, 2 MiB) → bytes mágicos têm de coincidir com o mime (GIF/WebP/
+      BMP/APNG recusados: a foto de grupo é estática) → `DecodeConfig` verifica as dimensões **antes** de decodificar
+      (64–8000 px por lado, ≤ 40 MP: um PNG de 2 MiB pode declarar 50 000 × 50 000 e pedir gigabytes ao descomprimir) →
+      recorte central quadrado → 640×640 com CatmullRom (o tamanho que o WhatsApp usa; nunca amplia uma imagem menor) →
+      composição sobre branco (JPEG não tem alfa; preto seria o resultado por omissão e fica mal) → JPEG q85 a descer
+      até ≤ 150 KB. Reencodar remove EXIF/GPS. O **mínimo de 64 px** é deliberadamente baixo (ícones/logótipos pequenos
+      são casos reais); abaixo disso a foto fica ilegível nos clientes. O processamento corre dentro do mutex da fila
+      (dezenas a centenas de ms; aceitável para uma operação rara e limitada a 5/h).
+    * **Mesmas guardas** de `GroupService.Execute`: kill switch (também em `dry_run` e de novo antes da chamada),
+      `send.enabled`/`groups.enabled`, grupo `@g.us` conhecido, não excluído (`mcp_denied` → `chat_denied`), tipo
+      `group`; idempotência no outbox; `dry_run` valida e **processa** a imagem (o agente fica a saber se seria aceite e
+      com que tamanho) mas não chama o WhatsApp. **Admin:** a foto faz parte dos "dados do grupo" que a definição
+      *Editar dados do grupo* controla (`GroupInfo.IsLocked` na whatsmeow) — exatamente a regra de nome/descrição:
+      com o grupo trancado só admins (`not_group_admin`, `rule=group_locked`); aberto, qualquer participante.
+    * **Limites:** `photo_per_hour = 5`, `photo_per_day = 20` (`[groups]`), além de contarem nas `ops_per_*` gerais.
+      Trocar a foto repetidamente é visível para todos os participantes (cada troca gera um aviso no grupo) e é um
+      padrão de abuso; 5/h chega para corrigir uma escolha errada.
+    * **Auditoria só com o hash:** `send_audit.content_sha256` = sha256 do JPEG **enviado** (correlacionável com o que o
+      WhatsApp mostra), `bytes` = tamanho, `content_preview` = resumo fixo (`[foto do grupo: 640x640, 48 KB]`). Os bytes
+      e o base64 nunca são guardados (nem no outbox/`result_json`, nem em logs; `tool_calls` já mascarava qualquer
+      argumento com "base64" — confirmado por teste). O hash de idempotência usa o sha256 da imagem de **entrada**: o
+      mesmo `client_request_id` com outra imagem → `duplicate_request`.
+    * `whatsmeow.ErrInvalidImageFormat` (406 do servidor) → `wa.ErrGroupInvalidImage` → `invalid_argument` com
+      `rule=invalid_image`; como as outras recusas semânticas, não conta para o kill switch automático.

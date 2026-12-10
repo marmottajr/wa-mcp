@@ -89,6 +89,8 @@ type Config struct {
 		NewParticipantsPerDay  int  `toml:"new_participants_per_day"`
 		InviteLinkPerHour      int  `toml:"invite_link_per_hour"`
 		CreatePerDay           int  `toml:"create_per_day"`
+		PhotoPerHour           int  `toml:"photo_per_hour"` // group_set_photo + group_remove_photo
+		PhotoPerDay            int  `toml:"photo_per_day"`
 	} `toml:"groups"`
 	Webhook struct {
 		Enabled       bool     `toml:"enabled"`
@@ -152,6 +154,7 @@ func Defaults() *Config {
 	c.Groups.NewParticipantsPerDay = 10
 	c.Groups.InviteLinkPerHour = 10
 	c.Groups.CreatePerDay = 3
+	c.Groups.PhotoPerHour, c.Groups.PhotoPerDay = 5, 20
 	c.Webhook.Types = []string{"text", "audio", "ptt", "image", "video", "document", "sticker", "location", "contact"}
 	c.Webhook.MaxAttempts = 12
 	c.Webhook.TimeoutSec = 10
@@ -259,6 +262,12 @@ func (c *Config) validate() error {
 	}
 	if n := c.Groups.MaxParticipantsPerCall; n < 1 || n > 50 {
 		return fmt.Errorf("groups.max_participants_per_call=%d: tem de estar entre 1 e 50", n)
+	}
+	if n := c.Groups.PhotoPerHour; n < 1 || n > 60 {
+		return fmt.Errorf("groups.photo_per_hour=%d: tem de estar entre 1 e 60", n)
+	}
+	if n := c.Groups.PhotoPerDay; n < 1 || n > 500 {
+		return fmt.Errorf("groups.photo_per_day=%d: tem de estar entre 1 e 500", n)
 	}
 	for _, t := range c.Send.AllowedChatTypes {
 		if t != "dm" && t != "group" {

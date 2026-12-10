@@ -212,7 +212,7 @@ Adiciona pessoas a um grupo onde o dono é ADMIN. Só quando o dono pediu. Resul
 | `group_jid` | string | sim | JID do grupo (…@g.us), obtido em list_groups; nunca um nome |
 | `participants` | [null array] | sim | 1 a max_participants_per_call (padrão 20): JIDs @s.whatsapp.net ou @lid, ou telefones E.164 (+<cc><número>); nunca nomes; duplicados são ignorados; o próprio número é recusado |
 
-Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
+Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `image`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `picture_id`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
 
 ## `group_create`
 
@@ -225,7 +225,7 @@ Cria um grupo novo (o dono fica criador/admin) com participantes iniciais opcion
 | `name` | string | sim | nome do grupo (1–100 caracteres, sem quebras de linha) |
 | `participants` | [null array] |  | 0 a max_participants_per_call: JIDs @s.whatsapp.net/@lid ou E.164; o dono entra sozinho (não o inclua) |
 
-Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
+Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `image`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `picture_id`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
 
 ## `group_demote_admins`
 
@@ -238,7 +238,7 @@ Retira o papel de admin a participantes de um grupo onde o dono é admin (contin
 | `group_jid` | string | sim | JID do grupo (…@g.us), obtido em list_groups; nunca um nome |
 | `participants` | [null array] | sim | 1 a max_participants_per_call (padrão 20): JIDs @s.whatsapp.net ou @lid, ou telefones E.164 (+<cc><número>); nunca nomes; duplicados são ignorados; o próprio número é recusado |
 
-Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
+Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `image`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `picture_id`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
 
 ## `group_get_invite_link`
 
@@ -249,7 +249,7 @@ Consulta o link de convite ATUAL de um grupo onde o dono é admin. O link é um 
 | `dry_run` | boolean |  | valida e aplica as guardas sem pedir o link ao WhatsApp |
 | `group_jid` | string | sim | JID do grupo (…@g.us) |
 
-Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
+Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `image`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `picture_id`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
 
 ## `group_promote_admins`
 
@@ -262,7 +262,7 @@ Promove participantes a ADMIN de um grupo onde o dono é admin. Quem já é admi
 | `group_jid` | string | sim | JID do grupo (…@g.us), obtido em list_groups; nunca um nome |
 | `participants` | [null array] | sim | 1 a max_participants_per_call (padrão 20): JIDs @s.whatsapp.net ou @lid, ou telefones E.164 (+<cc><número>); nunca nomes; duplicados são ignorados; o próprio número é recusado |
 
-Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
+Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `image`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `picture_id`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
 
 ## `group_remove_participants`
 
@@ -275,7 +275,20 @@ Remove pessoas de um grupo onde o dono é ADMIN. Só quando o dono pediu. Quem j
 | `group_jid` | string | sim | JID do grupo (…@g.us), obtido em list_groups; nunca um nome |
 | `participants` | [null array] | sim | 1 a max_participants_per_call (padrão 20): JIDs @s.whatsapp.net ou @lid, ou telefones E.164 (+<cc><número>); nunca nomes; duplicados são ignorados; o próprio número é recusado |
 
-Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
+Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `image`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `picture_id`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
+
+## `group_remove_photo`
+
+REMOVE a foto de um grupo (fica sem foto; exige admin se o grupo só deixar admins editar os dados do grupo). Só quando o dono pediu. Mesmas guardas e o mesmo limite photo_per_hour/photo_per_day de group_set_photo.
+
+| Parâmetro | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `chat_jid` | string |  | alias de group_jid; se vierem os dois têm de ser iguais |
+| `client_request_id` | string |  | idempotência (≤ 64): gere um UUID por intenção; repetir devolve o resultado anterior (duplicate:true); o mesmo id com parâmetros diferentes → duplicate_request |
+| `dry_run` | boolean |  | valida e aplica as guardas sem chamar o WhatsApp (o papel de admin é verificado só pelo arquivo) |
+| `group_jid` | string |  | JID do grupo (…@g.us); obrigatório (ou chat_jid) |
+
+Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `image`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `picture_id`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
 
 ## `group_reset_invite_link`
 
@@ -287,7 +300,7 @@ REVOGA o link de convite atual de um grupo onde o dono é admin e gera um novo (
 | `dry_run` | boolean |  | valida e aplica as guardas sem chamar o WhatsApp (o papel de admin é verificado só pelo arquivo) |
 | `group_jid` | string | sim | JID do grupo (…@g.us) |
 
-Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
+Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `image`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `picture_id`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
 
 ## `group_set_description`
 
@@ -300,7 +313,7 @@ Muda (ou apaga, se vazia) a descrição de um grupo (exige admin se o grupo só 
 | `dry_run` | boolean |  | valida e aplica as guardas sem chamar o WhatsApp (o papel de admin é verificado só pelo arquivo) |
 | `group_jid` | string | sim | JID do grupo (…@g.us) |
 
-Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
+Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `image`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `picture_id`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
 
 ## `group_set_name`
 
@@ -313,7 +326,22 @@ Muda o nome de um grupo (exige admin se o grupo só deixar admins editar). Só q
 | `group_jid` | string | sim | JID do grupo (…@g.us) |
 | `name` | string | sim | novo nome (1–100 caracteres, sem quebras de linha) |
 
-Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
+Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `image`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `picture_id`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
+
+## `group_set_photo`
+
+Troca a FOTO de um grupo (exige admin se o grupo só deixar admins editar os dados do grupo). Só quando o dono pediu. Aceita JPEG/PNG em base64; o servidor recorta ao centro, reduz para 640×640 e envia um JPEG sem metadados (devolve width/height/bytes/sha256 e picture_id). Mesmas guardas (kill switch, lista de exclusão, idempotência, dry_run, auditoria só com o hash) e limite próprio photo_per_hour/photo_per_day.
+
+| Parâmetro | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `chat_jid` | string |  | alias de group_jid; se vierem os dois têm de ser iguais |
+| `client_request_id` | string |  | idempotência (≤ 64): gere um UUID por intenção; repetir devolve o resultado anterior (duplicate:true); o mesmo id com parâmetros diferentes → duplicate_request |
+| `dry_run` | boolean |  | valida e aplica as guardas sem chamar o WhatsApp (o papel de admin é verificado só pelo arquivo) |
+| `group_jid` | string |  | JID do grupo (…@g.us), obtido em list_groups; obrigatório (ou chat_jid) |
+| `image_base64` | string | sim | imagem JPEG ou PNG em base64 (≤ mcp.inline_max_upload_bytes, padrão 2 MiB decodificados); 64–8000 px por lado, ≤ 40 MP; é recortada ao centro em quadrado e reduzida para 640×640 JPEG (transparência fica branca; metadados removidos) |
+| `mime` | string | sim | image/jpeg ou image/png; tem de coincidir com o conteúdo |
+
+Resposta: `action`, `admin_check`, `audit_id`, `dry_run`, `duplicate`, `group_jid`, `image`, `invite_link_omitted`, `invite_link`, `notice`, `ok`, `participants`, `picture_id`, `previous_link_revoked`, `quota`, `status`, `summary`, `untrusted_content`.
 
 ## `list_chats`
 
@@ -519,7 +547,7 @@ Resposta: `audit_id`, `chat_jid`, `dry_run`, `duplicate`, `duration_s`, `limit_e
 # Gestão de grupos (escopo `groups`) — detalhe
 
 Escrito à mão (o gerador acima só sabe descrições, parâmetros e chaves da resposta). Decisões e justificações:
-[DECISIONS.md](DECISIONS.md) n.º 77–83; operação: [RUNBOOK.md](RUNBOOK.md) §4.1.
+[DECISIONS.md](DECISIONS.md) n.º 77–84 (foto do grupo: 84); operação: [RUNBOOK.md](RUNBOOK.md) §4.1.
 
 ## Ferramentas
 
@@ -534,6 +562,10 @@ Escrito à mão (o gerador acima só sabe descrições, parâmetros e chaves da 
 | `group_create` | `name`, `participants[]?`, `client_request_id?`, `dry_run?` | `CreateGroup(ReqCreateGroup{Name, Participants})` | — (fica criador) |
 | `group_set_name` | `group_jid`, `name`, `client_request_id?`, `dry_run?` | `SetGroupName` | só se o grupo estiver trancado (só admins editam) |
 | `group_set_description` | `group_jid`, `description`, `client_request_id?`, `dry_run?` | `SetGroupTopic` (vazio apaga) | idem |
+| `group_set_photo` | `group_jid` (ou `chat_jid`), `image_base64`, `mime`, `client_request_id?`, `dry_run?` | `SetGroupPhoto(…, jpeg)` | idem (a foto é "dados do grupo", como nome/descrição) |
+| `group_remove_photo` | `group_jid` (ou `chat_jid`), `client_request_id?`, `dry_run?` | `SetGroupPhoto(…, nil)` | idem |
+
+São 11 ferramentas de gestão de grupos.
 
 Todas exigem o escopo **`groups`** (o `send` não chega). **Revogar o link = gerar outro:** no WhatsApp não existe
 "desligar" o link de convite; `group_reset_invite_link` invalida o atual na hora e devolve o novo.
@@ -551,6 +583,8 @@ Todas exigem o escopo **`groups`** (o `send` não chega). **Revogar o link = ger
   `rule=participant_denied` em **qualquer** ação; chat com `send_blocked` não pode ser adicionado
   (`recipient_not_allowed`, `rule=participant_blocked`).
 * Nome: 1–100 caracteres, sem quebras de linha/controlo. Descrição: ≤ 2048 (quebras de linha permitidas); vazia apaga.
+* `group_set_photo` / `group_remove_photo`: `group_jid` ou o alias `chat_jid` (os dois com valores diferentes →
+  `invalid_argument`, `rule=group_jid_conflict`). Ver «Foto do grupo» abaixo.
 
 ## Verificação de admin
 
@@ -600,16 +634,64 @@ arquivo diz claramente que o dono não é admin (`details.rule=archive`).
   nem no outbox, nem nos logs); a auditoria guarda só o sha256. Numa repetição idempotente de
   `group_reset_invite_link` vem `invite_link_omitted: true` — obter o link atual com `group_get_invite_link`.
 
+## Foto do grupo (`group_set_photo`, `group_remove_photo`)
+
+Processamento da imagem no servidor, em Go puro (sem ffmpeg, sem ficheiros temporários), por esta ordem — qualquer
+falha → `invalid_argument` com `details.rule`, sem chamar o WhatsApp (também em `dry_run`):
+
+| Passo | Regra | `details.rule` |
+|---|---|---|
+| `mime` declarado | só `image/jpeg` ou `image/png` | `image_mime_unsupported` (`details.allowed`) |
+| tamanho do base64 (antes de decodificar) | ≤ `mcp.inline_max_upload_bytes` × 4/3 (padrão 2 MiB decodificados) | `image_too_large` (`details.max_bytes`) |
+| base64 | `StdEncoding`, não vazio | `image_base64_invalid` |
+| tamanho decodificado | ≤ `mcp.inline_max_upload_bytes` | `image_too_large` |
+| conteúdo real (bytes mágicos) | tem de ser JPEG/PNG; GIF, WebP, BMP, PNG animado (APNG) recusados | `image_mime_unsupported` (`details.detected`; APNG: `details.reason=animated`) |
+| conteúdo ≠ `mime` declarado | ex.: PNG enviado como `image/jpeg` | `image_mime_mismatch` (`details.declared`, `details.detected`) |
+| cabeçalho (`DecodeConfig`, antes de decodificar) | 64–8000 px por lado e ≤ 40 MP (proteção contra bombas de descompressão) | `image_dimensions` (`details.width/height/min_side/max_side/max_pixels`) |
+| decodificação | ficheiro íntegro | `image_decode_failed` |
+
+Depois: recorte **central** em quadrado (lado = menor dimensão) → reduzido para **640×640** (CatmullRom); se o lado
+recortado for menor que 640 fica com esse tamanho (**nunca amplia**) → composto sobre **fundo branco** (transparência
+do PNG) → JPEG qualidade 85, descendo (78, 70, … 30) até caber em **150 KB** (só imagens extremamente ruidosas
+chegam a reduzir também o lado, 20% de cada vez). Reencodar remove EXIF/GPS/ICC e todos os metadados.
+
+Exemplo de chamada:
+
+```json
+{"name": "group_set_photo", "arguments": {"group_jid": "120363000000000001@g.us",
+  "image_base64": "iVBORw0KGgo…", "mime": "image/png", "client_request_id": "0b6c…", "dry_run": true}}
+```
+
+Resposta (o `dry_run` devolve o mesmo, com `status: would_apply`, `admin_check: archive` e sem `picture_id`):
+
+```json
+{
+  "notice": "…", "ok": true, "action": "group_set_photo", "status": "done", "group_jid": "120363000000000001@g.us",
+  "audit_id": 913, "duplicate": false, "admin_check": "live", "picture_id": "1700000000",
+  "image": {"width": 640, "height": 640, "bytes": 48213, "sha256": "9f2c…"},
+  "quota": {"ops_hour_remaining": 19, "photo_hour_remaining": 4, "photo_day_remaining": 19, "…": 0},
+  "untrusted_content": {"group_name": "…"}
+}
+```
+
+`group_remove_photo` devolve `picture_id: "remove"` e não tem `image`. Se o WhatsApp recusar a imagem
+(`ErrInvalidImageFormat`) → `invalid_argument` com `rule=invalid_image` (não conta para o kill switch automático).
+Auditoria: `content_kind` `group_set_photo` / `group_remove_photo`; para a foto ficam só o **sha256 do JPEG final**
+(`content_sha256`), o tamanho (`bytes`) e um resumo fixo (`[foto do grupo: 640x640, 48 KB]`) — nunca os bytes nem o
+base64 (nem no outbox, nem nos logs; em `tool_calls` o argumento `image_base64` fica `<N chars>`). Idempotência: o hash
+do pedido inclui o sha256 da imagem de **entrada** — o mesmo `client_request_id` com outra imagem → `duplicate_request`.
+
 ## Erros da ferramenta (`code` do erro MCP)
 
 `forbidden` (chave sem `groups`) · `kill_switch_active` (`details.state` = `read_only`|`halt`) · `disabled`
 (`rule=send_disabled`|`groups_disabled`) · `invalid_argument` (`details.rule`: `group_jid`, `participant_invalid`,
 `own_number`, `participants_required`, `participants_not_allowed`, `max_participants_per_call`, `name`, `description`,
-`rejected_by_whatsapp`) · `not_found` (grupo não está no arquivo ou o servidor diz que não existe) · `chat_denied` ·
+`rejected_by_whatsapp`, `group_jid_conflict`, `image_not_allowed`, `image_too_large`, `image_base64_invalid`,
+`image_mime_unsupported`, `image_mime_mismatch`, `image_dimensions`, `image_decode_failed`, `invalid_image`) · `not_found` (grupo não está no arquivo ou o servidor diz que não existe) · `chat_denied` ·
 `recipient_not_allowed` · `not_in_group` · `not_group_admin` · `group_forbidden` (o WhatsApp recusou a operação
 inteira: 401/403) · `rate_limited` (`retry_after_s`, `details.rule`: `group_ops_per_hour`, `group_ops_per_day`,
 `group_participants_per_hour`, `group_participants_per_day`, `group_new_participants_per_day`,
-`group_invite_link_per_hour`, `group_create_per_day`) · `duplicate_request` · `not_connected` · `internal`.
+`group_invite_link_per_hour`, `group_create_per_day`, `group_photo_per_hour`, `group_photo_per_day`) · `duplicate_request` · `not_connected` · `internal`.
 
 ## Limites (config `[groups]`, janelas deslizantes sobre `send_audit` com `outcome='sent'`)
 
@@ -621,9 +703,10 @@ inteira: 401/403) · `rate_limited` (`retry_after_s`, `details.rule`: `group_ops
 | `new_participants_per_day` | 10 | participantes adicionados que o arquivo não conhece (anti-spam) |
 | `invite_link_per_hour` | 10 | consultar + revogar o link |
 | `create_per_day` | 3 | `group_create` |
+| `photo_per_hour` / `photo_per_day` | 5 / 20 (1–60 / 1–500) | `group_set_photo` + `group_remove_photo` (contam **também** em `ops_per_*`) |
 
 Não gastam a quota de mensagens (`global_per_hour/day`) nem são isentas (self-chat/allowlist não se aplicam).
 `get_send_quota` mostra-os em `groups`. A auditoria (`get_audit_log`) mostra `content_kind` `group_add`,
 `group_remove`, `group_promote`, `group_demote`, `group_create`, `group_set_name`, `group_set_topic`,
-`group_invite_get`, `group_invite_reset`, com `participants`, `participants_new` e `targets` (JIDs; os excluídos
+`group_invite_get`, `group_invite_reset`, `group_set_photo`, `group_remove_photo`, com `participants`, `participants_new` e `targets` (JIDs; os excluídos
 aparecem como `[excluído]`); nome/descrição novos (≤ 80 car.) em `untrusted_content.content_preview`.

@@ -62,6 +62,8 @@ participants_per_day      = 100
 new_participants_per_day  = 10       # participantes desconhecidos do arquivo adicionados (add/create) — anti-spam
 invite_link_per_hour      = 10       # consultar + revogar/gerar link de convite
 create_per_day            = 3
+photo_per_hour            = 5        # 1–60; group_set_photo + group_remove_photo (contam também em ops_per_*)
+photo_per_day             = 20       # 1–500; a imagem segue o limite mcp.inline_max_upload_bytes
 
 [webhook]                            # Etapa 2c. URL/segredo/tipos também por env
 enabled         = false
