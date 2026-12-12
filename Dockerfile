@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1.7
 # Multi-stage, multi-arch (arm64 no Mac Mini; amd64 na CI/Linux). Binário Go puro (CGO off,
 # driver modernc.org/sqlite) → imagem distroless sem shell. Nenhum segredo entra na imagem.
-FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm AS build
 ARG TARGETOS TARGETARCH
 ARG VERSION=dev
 WORKDIR /src

@@ -459,3 +459,35 @@ Motivo: um agente não conseguiu adicionar uma pessoa a um grupo onde o dono é 
       mesmo `client_request_id` com outra imagem → `duplicate_request`.
     * `whatsmeow.ErrInvalidImageFormat` (406 do servidor) → `wa.ErrGroupInvalidImage` → `invalid_argument` com
       `rule=invalid_image`; como as outras recusas semânticas, não conta para o kill switch automático.
+
+## Registo de 11/12/2026 — recuperação (`internal/heal`): limites estritos e ciclo de 12 h
+
+85. **Correção: a recuperação pedia histórico ao iPhone sem limite real (notificações «sincronização interrompida»).**
+    Em produção, chats chegaram a 16, 19 e 22 «tentativas» (`heal2-try:<chat>`) apesar de `maxTopTries=3`.
+    **Causa:** em `Worker.Once` o `RequestHistory` era chamado **sempre**, antes de olhar para o contador; o contador
+    `heal2-try:<chat>` era **por chat**, cumulativo, nunca reiniciado, e só decidia quando marcar as órfãs como tratadas
+    (`heal2:<chat>`). Passado o 3, cada nova mensagem órfã no topo de um chat gerava mais um pedido (era marcada como
+    tratada logo a seguir, mas o pedido já tinha saído). O limite de 3 nunca impediu um envio e não era por mensagem.
+    Com o ciclo de hora a hora (≤ 15 chats) isto dava várias sincronizações por dia no telemóvel do dono.
+    **Correção:**
+    * **3 pedidos por mensagem em falta**, verificado **antes** de enviar. A mensagem que conta é a mais recente em falta
+      do chat (chat + `wa_message_id`), mesmo quando a âncora enviada é a mensagem arquivada posterior (âncora
+      «posterior»): assim o limite não muda se a âncora mudar entre ciclos. Estado `heal3-try:<16 hex do sha256 de
+      chat+id>`, persistido (sobrevive a restarts). Só incrementa depois de `RequestHistory` devolver sucesso. Com 3, a
+      mensagem fica tratada e nunca mais é pedida (mesmo que o marcador `heal2:*` se perca). `RequestHistory` só é
+      chamado num sítio, depois das duas verificações.
+    * **Teto por chat: 3 pedidos em 7 dias** (`heal3-chat:<16 hex do sha256 do chat>` = `contagem:início da janela`;
+      a janela começa no 1.º pedido e expira 7 dias depois). Saltado por este teto, nada fica marcado: a mensagem volta
+      a ser considerada quando a janela expirar (se ainda estiver nos 14 dias da janela de recuperação).
+    * **Ciclo de 12 h** (antes 1 h), `WA_MCP_HEAL_INTERVAL` (`time.ParseDuration`; inválido → 12 h e aviso; abaixo de
+      1 h → 1 h e aviso). **≤ 5 chats por ciclo** (antes 15), `WA_MCP_HEAL_MAX_CHATS` (1–50; inválido → 5 e aviso);
+      conta pedidos enviados, não chats saltados. O instante do último ciclo fica em `heal-last-run`: no arranque só
+      corre logo (após 3 min) se já passou o intervalo; senão espera o que falta — um restart/deploy já não provoca um
+      ciclo extra.
+    * **Logs:** INFO `recuperação: pedido de histórico` por pedido (`chat` e `msg_id` = 8 hex do sha256, nunca o JID
+      nem o id; `tentativa_msg`, `pedidos_chat_janela`, `count`, `ancora` = `posterior`|`em_falta`); INFO
+      `recuperação: pedido saltado` com `motivo` = `limite_msg`|`limite_chat`. O resumo do ciclo mantém-se. O campo
+      chama-se `msg_id` e não `msg` porque `msg` é a chave da mensagem no JSON do `slog` (ficaria duplicada).
+    * As chaves antigas `heal2-try:*` deixam de ser lidas e escritas; **não são apagadas**. `heal2:*` continua em uso.
+    Pior caso agora: 2 ciclos/dia × 5 chats, e cada chat ≤ 3 pedidos/semana. Testes com relógio injetável
+    (`Worker.Now`) em `internal/heal/heal_test.go`.

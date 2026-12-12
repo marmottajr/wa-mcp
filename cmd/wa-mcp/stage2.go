@@ -131,9 +131,18 @@ func startStage2(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Ada
 			go mw.HandleRetry(ctx, o.MediaRetry)
 		}
 	}
-	// recuperação de mensagens «só chave» já perdidas (pede histórico ao telemóvel principal; desligar: WA_MCP_HEAL_ENABLED=false)
+	// recuperação de mensagens «só chave» já perdidas (pede histórico ao telemóvel principal; desligar: WA_MCP_HEAL_ENABLED=false).
+	// Ciclo: WA_MCP_HEAL_INTERVAL (12h por defeito, mínimo 1h); chats por ciclo: WA_MCP_HEAL_MAX_CHATS (5 por defeito).
 	if os.Getenv("WA_MCP_HEAL_ENABLED") != "false" {
-		hw := &heal.Worker{DB: db, Dec: ad.Decoder(), Req: ad, Connected: online, Log: log}
+		interval, warn := heal.ParseInterval(os.Getenv("WA_MCP_HEAL_INTERVAL"))
+		if warn != "" {
+			log.Warn("recuperação: " + warn)
+		}
+		maxChats, warn := heal.ParseMaxChats(os.Getenv("WA_MCP_HEAL_MAX_CHATS"))
+		if warn != "" {
+			log.Warn("recuperação: " + warn)
+		}
+		hw := &heal.Worker{DB: db, Dec: ad.Decoder(), Req: ad, Connected: online, Log: log, Interval: interval, MaxChats: maxChats}
 		go hw.Run(ctx)
 	}
 	cw := &contacts.Worker{DB: db, Src: ad, Raw: rs, Connected: online, OnSaved: proc.Wake, Log: log}
