@@ -9,7 +9,7 @@ Fuso: o configurado em `config.toml` (`[server] timezone`; nesta instalação Eu
 |---|---|
 | Ver tudo | `docker compose exec -T wa-mcp /wa-mcp status` (ou no anfitrião: `. deploy/scripts/lib-admin.sh; admin_get /status`) (ou o agente: `get_connection_status` → `state`, `alerts`, `warnings`, `disk`, `backup`) |
 | Histórico de quedas / reconexões | `docker compose exec -T wa-mcp /wa-mcp connlog --n 40` (resumo por evento + últimos eventos; números mascarados) |
-| Fila de transcrição | `docker compose exec -T wa-mcp /wa-mcp transcribe-queue` (estado × prioridade, idade do mais antigo; sem conteúdo) |
+| Fila de transcrição | `docker compose exec -T wa-mcp /wa-mcp transcribe-queue` (estado × prioridade, idade do mais antigo; transcrições por engine `gemini`/`whisper.cpp`; sem conteúdo) |
 | Backlog de transcrição (média já baixada, últimos N dias) | `docker compose exec -T wa-mcp /wa-mcp transcribe-backlog --days 60 --ready-only` (`--dry-run` só conta; nunca pede redownload) |
 | Ver alertas abertos | CLI `alerts` (ou `alerts resolve <código>` para fechar à mão um alerta já tratado) |
 | Parar já qualquer envio | CLI `killswitch on read_only` · parar também a ligação: `killswitch on halt` · ficheiro `touch $DATA_DIR/control/KILL` |
@@ -191,6 +191,30 @@ Não se reiniciou o Mac para testar o arranque. Não se parou o Docker nem se de
 Diagnóstico: `connlog` (acima). `watchdog_reconnect` no histórico = o watchdog atuou (o detalhe diz porquê); se se repetir, ver rede/Docker do Mac (suspensão, Wi-Fi).
 
 **Transcrição (`internal/transcribe`).** Fila com prioridade (`transcription_jobs.priority`): 0 = tempo real (mensagem com < 30 min na ingestão), 1 = pedido por `get_transcription`, 2 = backfill (mensagem antiga entregue tarde, p.ex. depois de uma queda). Serve 0 → 1 → 2; a cada 4 trabalhos seguidos de prioridade 0 dá uma vaga ao 1/2 (sem starvation); no backfill, as mensagens mais recentes primeiro. Cada pedido ao whisper tem um limite proporcional à duração do áudio (3–15 min). Todo áudio/PTT **novo** (recebido ou enviado) entra automaticamente na prioridade 0 assim que a média termina de baixar. O history sync por si não cria jobs: o backlog dos últimos 60 dias já baixados corre-se uma vez com `transcribe-backlog --days 60 --ready-only` (nunca pede redownload nem reenvio ao telemóvel; ignora expired/failed/not_available; é idempotente). Os jobs persistem na tabela e retomam depois de um reinício. Concorrência 1 ( `[transcribe] concurrency` / `WA_MCP_TRANSCRIBE_CONCURRENCY` ); o contentor whisper usa `WHISPER_THREADS` (omissão 4, para deixar folga num Mac de 10 núcleos). **Nenhum ficheiro de áudio é apagado** — não há GC de média. Nas ferramentas de leitura, `has_transcription` e `media.duration_s` ficam nos metadados e o texto em `untrusted_content` leva o prefixo `[áudio M:SS]`; a FTS indexa o texto sem prefixo. `get_connection_status` → `archive.pending_transcriptions_live` e `archive.oldest_pending_live_transcription_age_s` mostram se há áudio em tempo real à espera.
+
+### 11.1 Transcrição pelo Gemini Transcribe (opcional, com fallback para o whisper)
+
+Com `GEMINI_API_KEY` definida, o worker transcreve primeiro pelo **Gemini Transcribe** (`gemini-transcribe-1`, Gemini API REST, áudio inline, modo sempre `verbatim`) e, se a chamada falhar (rede, timeout, HTTP ≠ 200 incluindo 429/5xx, JSON inválido, texto vazio), **o mesmo job** transcreve pelo whisper local. Só se o whisper também falhar entra a retentativa normal. Sem chave, tudo fica como antes (só whisper, sem avisos por áudio). Áudios > 15 MB vão direto ao whisper (limite do envio inline).
+
+**Ativar** (um único reinício):
+
+1. No `.env` de runtime do deploy (fora do git; nunca no `.env.example` nem no repositório), acrescentar:
+   ```
+   GEMINI_API_KEY=<chave>
+   WA_MCP_GEMINI_CUSTOM_VOCABULARY=Acme,Zentrix,Foobar   # termos do domínio (csv, máx. 1000); exemplo fictício
+   ```
+   Opcionais (vazio = omissão): `WA_MCP_GEMINI_TRANSCRIBE_MODEL` (`gemini-transcribe-1`), `WA_MCP_GEMINI_LANGUAGE_CODES` (csv, `pt-BR`; `auto` = deteção automática), `WA_MCP_GEMINI_DIARIZATION` (`true`: com 2+ vozes o texto vem em linhas `Falante 1: …` / `Falante 2: …`; só em áudios até 15 min), `WA_MCP_GEMINI_TIMEOUT` (segundos ou duração Go, `300`). Os mesmos campos (menos a chave) existem em `[transcribe.gemini]` no `config.toml`.
+2. `deploy/scripts/up.sh --no-deps wa-mcp` (recria só o `wa-mcp`; o whisper continua a correr como fallback).
+
+**Verificar:**
+
+- Log de arranque: `docker compose logs wa-mcp | grep 'transcrição: provedor'` → `provedor gemini (fallback whisper.cpp)` com o modelo, línguas e **número** de termos do vocabulário (nunca a chave nem os termos). Sem chave: `provedor whisper.cpp`.
+- Por áudio: `docker compose exec -T wa-mcp /wa-mcp transcribe-queue` (2.ª tabela: transcrições por engine/modelo/língua, sem conteúdo; equivale a `SELECT engine, model, language, count(*) FROM media_text GROUP BY 1,2,3`) → `gemini | gemini-transcribe-1 | pt-BR` para o que veio do Gemini e `whisper.cpp | ggml-small-q5_1 | pt` para o que veio do whisper. `transcription_jobs.model/language` refletem o provedor realmente usado.
+- Fallbacks: linhas `WARN transcrição: provedor principal falhou; a usar whisper` com `reason` genérico (`gemini: http 429`, `gemini: timeout`, `gemini: erro de rede`, `gemini: resposta inválida`, `gemini: texto vazio`). Nunca contêm a chave, o corpo da resposta nem o texto transcrito.
+
+**Desligar:** apagar (ou esvaziar) `GEMINI_API_KEY` no `.env` de runtime e repetir o passo 2. O que já foi transcrito pelo Gemini fica em `media_text` (engine `gemini`) e continua a ser servido por `get_transcription`, pela pesquisa e pelo webhook; a deduplicação por sha256 aceita qualquer engine (um áudio já transcrito não volta a ser enviado a nenhum provedor).
+
+**Privacidade:** com a chave ligada, o áudio sai para a Google pela rede `edge` (HTTPS). A chave só vai no cabeçalho `x-goog-api-key` (nunca na URL) e não aparece em logs, erros, `transcription_jobs.error` nem estatísticas.
 
 ## 12. Nomes da agenda (contactos)
 

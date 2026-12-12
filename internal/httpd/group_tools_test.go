@@ -46,8 +46,14 @@ func (f *fakeWA) CreateGroup(ctx context.Context, name string, ps []string) (*wa
 	f.gcall("create")
 	return &wa.GroupState{JID: "120363000000000777@g.us", Name: name}, nil, nil
 }
-func (f *fakeWA) SetGroupName(ctx context.Context, jid, name string) error  { f.gcall("name"); return nil }
-func (f *fakeWA) SetGroupTopic(ctx context.Context, jid, topic string) error { f.gcall("topic"); return nil }
+func (f *fakeWA) SetGroupName(ctx context.Context, jid, name string) error {
+	f.gcall("name")
+	return nil
+}
+func (f *fakeWA) SetGroupTopic(ctx context.Context, jid, topic string) error {
+	f.gcall("topic")
+	return nil
+}
 func (f *fakeWA) SetGroupPhoto(ctx context.Context, jid string, jpeg []byte) (string, error) {
 	if jpeg == nil {
 		f.gcall("photo:remove")

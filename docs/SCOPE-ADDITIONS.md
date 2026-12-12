@@ -55,6 +55,8 @@ O esquema entrou já na migração `0002_scope_additions.sql` (Etapa 0); a confi
   backoff); arranca quando a média está em disco (`waiting_media` → `queued`).
 * Motor: **whisper.cpp** (`ggml-small-q5_1`, língua `pt`) no contentor `whisper` (rede interna, sem Internet),
   HTTP `/inference`. Resultado em `media_text` (engine `whisper.cpp`, por sha256 → dedupe) e indexado no FTS.
+* Opcional: **Gemini Transcribe** (`gemini-transcribe-1`) como provedor principal quando há `GEMINI_API_KEY`, com
+  fallback automático para o whisper no mesmo job; grava engine `gemini` (dedupe por sha256 entre engines). RUNBOOK §11.1.
 * Ferramenta MCP **`get_transcription(message_id | ref)`** (escopo `read`) → `{state, model, language,
   duration_s, untrusted_content:{transcription}}`; respeita a lista de exclusão.
 

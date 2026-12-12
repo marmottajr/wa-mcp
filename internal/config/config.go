@@ -1,5 +1,7 @@
 // Package config carrega config.toml + segredos (ficheiros /run/secrets) + overrides por env.
 // Nenhum segredo é lido de variáveis de ambiente: o env só aponta para FICHEIROS de segredo.
+// Exceção única: GEMINI_API_KEY (transcrição opcional pelo Gemini), que vem do .env de runtime fora do git
+// e só fica em memória (toml:"-": nunca vem do config.toml; nunca é logada).
 package config
 
 import (
@@ -109,6 +111,17 @@ type Config struct {
 		Language    string `toml:"language"` // pt
 		MaxAttempts int    `toml:"max_attempts"`
 		Concurrency int    `toml:"concurrency"` // workers em paralelo; omissão 1 (folga de CPU)
+		// Gemini Transcribe: provedor principal opcional com fallback para o whisper.cpp. Ligado só com GEMINI_API_KEY.
+		Gemini struct {
+			APIKey           string   `toml:"-"`                 // só env GEMINI_API_KEY; vazia = desligado
+			Model            string   `toml:"model"`             // WA_MCP_GEMINI_TRANSCRIBE_MODEL; gemini-transcribe-1
+			LanguageCodes    []string `toml:"language_codes"`    // WA_MCP_GEMINI_LANGUAGE_CODES (csv; "auto" = deteção); ["pt-BR"]
+			CustomVocabulary []string `toml:"custom_vocabulary"` // WA_MCP_GEMINI_CUSTOM_VOCABULARY (csv); vazio; máx. 1000
+			Diarization      bool     `toml:"diarization"`       // WA_MCP_GEMINI_DIARIZATION; true (só áudios ≤ 15 min)
+			TimeoutSec       int      `toml:"timeout_s"`         // WA_MCP_GEMINI_TIMEOUT (s ou duração Go); 300
+			BaseURL          string   `toml:"base_url"`          // WA_MCP_GEMINI_BASE_URL; https://generativelanguage.googleapis.com/v1beta
+			VocabularyCut    int      `toml:"-"`                 // termos descartados acima do limite (para o log de arranque)
+		} `toml:"gemini"`
 	} `toml:"transcribe"`
 }
 
@@ -164,6 +177,11 @@ func Defaults() *Config {
 	c.Transcribe.Language = "pt"
 	c.Transcribe.MaxAttempts = 5
 	c.Transcribe.Concurrency = 1
+	c.Transcribe.Gemini.Model = "gemini-transcribe-1"
+	c.Transcribe.Gemini.LanguageCodes = []string{"pt-BR"}
+	c.Transcribe.Gemini.Diarization = true
+	c.Transcribe.Gemini.TimeoutSec = 300
+	c.Transcribe.Gemini.BaseURL = "https://generativelanguage.googleapis.com/v1beta"
 	c.Session.KeepAliveMaxFailS = 120
 	c.Session.SilenceReconnectMin = 90
 	return c
@@ -243,7 +261,66 @@ func applyEnv(c *Config) {
 			c.Transcribe.Concurrency = n
 		}
 	}
+	// Gemini: variáveis vazias = omissão (o compose passa-as sempre, vazias quando não definidas no .env)
+	g := &c.Transcribe.Gemini
+	g.APIKey = strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))
+	if v := strings.TrimSpace(os.Getenv("WA_MCP_GEMINI_TRANSCRIBE_MODEL")); v != "" {
+		g.Model = v
+	}
+	if v := strings.TrimSpace(os.Getenv("WA_MCP_GEMINI_LANGUAGE_CODES")); v != "" {
+		g.LanguageCodes = csv(v)
+	}
+	if v := os.Getenv("WA_MCP_GEMINI_CUSTOM_VOCABULARY"); strings.TrimSpace(v) != "" {
+		g.CustomVocabulary = csv(v)
+	}
+	if v := strings.TrimSpace(os.Getenv("WA_MCP_GEMINI_DIARIZATION")); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			g.Diarization = b
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("WA_MCP_GEMINI_TIMEOUT")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			g.TimeoutSec = n
+		} else if d, err := time.ParseDuration(v); err == nil && d >= time.Second {
+			g.TimeoutSec = int(d / time.Second)
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("WA_MCP_GEMINI_BASE_URL")); v != "" {
+		g.BaseURL = v
+	}
+	normalizeGemini(c)
 }
+
+// normalizeGemini: termos sem espaços nas pontas, sem vazios, no máximo 1000; língua "auto" (ou lista vazia) =
+// deteção automática.
+func normalizeGemini(c *Config) {
+	g := &c.Transcribe.Gemini
+	clean := func(in []string) []string {
+		var out []string
+		for _, t := range in {
+			if t = strings.TrimSpace(t); t != "" {
+				out = append(out, t)
+			}
+		}
+		return out
+	}
+	g.LanguageCodes = clean(g.LanguageCodes)
+	if len(g.LanguageCodes) == 1 && strings.EqualFold(g.LanguageCodes[0], "auto") {
+		g.LanguageCodes = nil
+	}
+	g.CustomVocabulary = clean(g.CustomVocabulary)
+	g.VocabularyCut = 0
+	if n := len(g.CustomVocabulary); n > GeminiMaxVocabulary {
+		g.VocabularyCut = n - GeminiMaxVocabulary
+		g.CustomVocabulary = g.CustomVocabulary[:GeminiMaxVocabulary]
+	}
+	if g.Model == "" {
+		g.Model = "gemini-transcribe-1"
+	}
+}
+
+// GeminiMaxVocabulary: limite de termos de custom_vocabulary aceites pela API.
+const GeminiMaxVocabulary = 1000
 
 // Location devolve o fuso IANA configurado (vazio = UTC).
 func (c *Config) Location() (*time.Location, error) {
@@ -268,6 +345,9 @@ func (c *Config) validate() error {
 	}
 	if n := c.Groups.PhotoPerDay; n < 1 || n > 500 {
 		return fmt.Errorf("groups.photo_per_day=%d: tem de estar entre 1 e 500", n)
+	}
+	if g := c.Transcribe.Gemini; g.APIKey != "" && !strings.HasPrefix(g.BaseURL, "https://") && !strings.HasPrefix(g.BaseURL, "http://") {
+		return fmt.Errorf("transcribe.gemini.base_url inválido (tem de começar por https://)")
 	}
 	for _, t := range c.Send.AllowedChatTypes {
 		if t != "dm" && t != "group" {

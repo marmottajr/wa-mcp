@@ -157,3 +157,77 @@ func TestGroupsDefaultsEnvAndValidation(t *testing.T) {
 		t.Fatalf("photo_* do TOML: %+v %v", c.Groups, err)
 	}
 }
+
+func clearGeminiEnv(t *testing.T) {
+	for _, k := range []string{"GEMINI_API_KEY", "WA_MCP_GEMINI_TRANSCRIBE_MODEL", "WA_MCP_GEMINI_LANGUAGE_CODES", "WA_MCP_GEMINI_CUSTOM_VOCABULARY",
+		"WA_MCP_GEMINI_DIARIZATION", "WA_MCP_GEMINI_TIMEOUT", "WA_MCP_GEMINI_BASE_URL"} {
+		t.Setenv(k, "")
+	}
+}
+
+func TestGeminiDefaults(t *testing.T) {
+	clearGeminiEnv(t) // o compose passa as variáveis vazias: vazio = omissão
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := c.Transcribe.Gemini
+	if g.APIKey != "" || g.Model != "gemini-transcribe-1" || strings.Join(g.LanguageCodes, ",") != "pt-BR" || len(g.CustomVocabulary) != 0 ||
+		!g.Diarization || g.TimeoutSec != 300 || g.BaseURL != "https://generativelanguage.googleapis.com/v1beta" {
+		t.Fatalf("%+v", g)
+	}
+}
+
+func TestGeminiEnv(t *testing.T) {
+	clearGeminiEnv(t)
+	t.Setenv("GEMINI_API_KEY", " test-key ")
+	t.Setenv("WA_MCP_GEMINI_TRANSCRIBE_MODEL", "modelo-x")
+	t.Setenv("WA_MCP_GEMINI_LANGUAGE_CODES", "pt-BR, en-US")
+	t.Setenv("WA_MCP_GEMINI_CUSTOM_VOCABULARY", " Acme ,, Zentrix,Foobar , ")
+	t.Setenv("WA_MCP_GEMINI_DIARIZATION", "false")
+	t.Setenv("WA_MCP_GEMINI_TIMEOUT", "90s")
+	t.Setenv("WA_MCP_GEMINI_BASE_URL", "http://127.0.0.1:9/v1beta")
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := c.Transcribe.Gemini
+	if g.APIKey != "test-key" || g.Model != "modelo-x" || strings.Join(g.LanguageCodes, "|") != "pt-BR|en-US" ||
+		strings.Join(g.CustomVocabulary, "|") != "Acme|Zentrix|Foobar" || g.Diarization || g.TimeoutSec != 90 || g.BaseURL != "http://127.0.0.1:9/v1beta" {
+		t.Fatalf("%+v", g)
+	}
+	t.Setenv("WA_MCP_GEMINI_TIMEOUT", "120")
+	t.Setenv("WA_MCP_GEMINI_LANGUAGE_CODES", "auto")
+	c, _ = Load("")
+	if c.Transcribe.Gemini.TimeoutSec != 120 || c.Transcribe.Gemini.LanguageCodes != nil {
+		t.Fatalf("%+v", c.Transcribe.Gemini)
+	}
+}
+
+func TestGeminiVocabularyLimit(t *testing.T) {
+	clearGeminiEnv(t)
+	terms := make([]string, 1005)
+	for i := range terms {
+		terms[i] = "T" + strings.Repeat("x", i%7)
+	}
+	t.Setenv("WA_MCP_GEMINI_CUSTOM_VOCABULARY", strings.Join(terms, ","))
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(c.Transcribe.Gemini.CustomVocabulary); n != 1000 || c.Transcribe.Gemini.VocabularyCut != 5 {
+		t.Fatalf("%d %d", n, c.Transcribe.Gemini.VocabularyCut)
+	}
+}
+
+func TestGeminiTOMLCannotSetKey(t *testing.T) {
+	clearGeminiEnv(t)
+	p := write(t, "[transcribe.gemini]\nmodel = \"m2\"\ncustom_vocabulary = [\" Acme \", \"\"]\n")
+	c, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Transcribe.Gemini.APIKey != "" || c.Transcribe.Gemini.Model != "m2" || strings.Join(c.Transcribe.Gemini.CustomVocabulary, "|") != "Acme" {
+		t.Fatalf("%+v", c.Transcribe.Gemini)
+	}
+}

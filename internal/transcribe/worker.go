@@ -1,6 +1,8 @@
 // Package transcribe (Etapa 2b): transcreve áudios recebidos com o whisper.cpp local
-// (serviço "whisper" do compose, rede interna sem Internet). O texto vai para media_text
-// (por sha256: o mesmo áudio reencaminhado só se transcreve uma vez) e entra na pesquisa FTS.
+// (serviço "whisper" do compose, rede interna sem Internet) ou, se houver GEMINI_API_KEY, com o
+// Gemini Transcribe (provedor principal, gemini.go) e fallback automático para o whisper no mesmo job.
+// O texto vai para media_text (engine 'gemini' ou 'whisper.cpp'; por sha256: o mesmo áudio reencaminhado
+// só se transcreve uma vez, seja qual for o engine) e entra na pesquisa FTS.
 //
 // A transcrição é CONTEÚDO NÃO CONFIÁVEL: nunca é interpretada, só guardada e devolvida dentro
 // de `untrusted_content` (MCP get_transcription e webhook audio_transcribed).
@@ -39,12 +41,15 @@ type Worker struct {
 	HTTP        *http.Client
 	OnOutbox    func()
 	Concurrency int // 0 ou 1 = um de cada vez (omissão)
+	// Primary: provedor principal opcional (Gemini). nil = só whisper. Se falhar, whisper no mesmo job.
+	Primary Provider
 
 	wake    chan struct{}
 	once    sync.Once
 	mu      sync.Mutex
-	stats   struct{ done, failed, skipped, deduped int64 }
+	stats   struct{ done, failed, skipped, deduped, primaryOK, fallback int64 }
 	lastErr string
+	lastPri string // último motivo de fallback do provedor principal (genérico, sem chave nem conteúdo)
 
 	liveStreak int // trabalhos seguidos de prioridade 0 (só a goroutine do Run lhe toca)
 }
@@ -75,7 +80,11 @@ func (w *Worker) Wake() {
 func (w *Worker) Stats() map[string]any {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return map[string]any{"done": w.stats.done, "failed": w.stats.failed, "skipped": w.stats.skipped, "deduped": w.stats.deduped, "last_error": w.lastErr}
+	m := map[string]any{"done": w.stats.done, "failed": w.stats.failed, "skipped": w.stats.skipped, "deduped": w.stats.deduped, "last_error": w.lastErr}
+	if w.Primary != nil {
+		m["primary"], m["primary_done"], m["fallback"], m["last_primary_error"] = w.Primary.Name(), w.stats.primaryOK, w.stats.fallback, w.lastPri
+	}
+	return m
 }
 
 func (w *Worker) Run(ctx context.Context) {
@@ -171,13 +180,17 @@ func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 	if _, err := w.DB.ExecContext(ctx, `UPDATE transcription_jobs SET state='running', attempts=attempts+1, lease_until_ts=?, updated_ts=? WHERE id=?`, now+20*60*1000, now, j.id); err != nil {
 		return false, err
 	}
-	// já transcrito (mesmo áudio noutra mensagem)?
-	var text string
-	if err := w.DB.QueryRowContext(ctx, `SELECT text FROM media_text WHERE media_sha256=? AND engine='whisper.cpp'`, j.sha).Scan(&text); err == nil {
+	// já transcrito (mesmo áudio noutra mensagem), por qualquer engine? O job fica com o modelo/língua dessa
+	// transcrição (a mais antiga, a mesma que get_transcription e a FTS leem).
+	var prev Result
+	var pm, pl sql.NullString
+	if err := w.DB.QueryRowContext(ctx, `SELECT text, engine, model, language FROM media_text WHERE media_sha256=? ORDER BY created_ts LIMIT 1`, j.sha).
+		Scan(&prev.Text, &prev.Engine, &pm, &pl); err == nil {
+		prev.Model, prev.Language = pm.String, pl.String
 		w.mu.Lock()
 		w.stats.deduped++
 		w.mu.Unlock()
-		return true, w.finish(ctx, j, text, false)
+		return true, w.finish(ctx, j, prev, false)
 	}
 	if w.MaxSeconds > 0 && j.dur.Valid && int(j.dur.Int64) > w.MaxSeconds {
 		w.mu.Lock()
@@ -188,7 +201,7 @@ func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 	}
 	// rel_path = media/ab/cd/<sha>.<ext>; MediaDir = /data/media
 	path := filepath.Join(w.MediaDir, strings.TrimPrefix(filepath.Clean(j.relPath), "media/"))
-	text, err = w.transcribe(ctx, path, j.dur)
+	res, err := w.run(ctx, j, path)
 	if err != nil {
 		w.mu.Lock()
 		w.lastErr = truncate(err.Error(), 200)
@@ -203,10 +216,52 @@ func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 		_, uerr := w.DB.ExecContext(ctx, `UPDATE transcription_jobs SET state=?, error=?, next_attempt_ts=?, lease_until_ts=NULL, updated_ts=? WHERE id=?`, state, truncate(err.Error(), 200), next, now, j.id)
 		return true, errors.Join(err, uerr)
 	}
-	return true, w.finish(ctx, j, text, true)
+	return true, w.finish(ctx, j, res, true)
 }
 
-func (w *Worker) finish(ctx context.Context, j job, text string, insert bool) error {
+// run tenta o provedor principal (se houver) e, se falhar, o whisper no mesmo job. Só o erro do whisper
+// chega à lógica de retentativa.
+func (w *Worker) run(ctx context.Context, j job, path string) (Result, error) {
+	if w.Primary != nil {
+		res, err := w.Primary.Transcribe(ctx, path, j.dur)
+		if err == nil {
+			w.mu.Lock()
+			w.stats.primaryOK++
+			w.mu.Unlock()
+			return res, nil
+		}
+		if ctx.Err() != nil { // a encerrar: não vale a pena o whisper
+			return Result{}, ctx.Err()
+		}
+		if errors.Is(err, ErrTooLarge) {
+			w.Log.Info("transcrição: áudio grande para envio inline; a usar whisper", "provider", w.Primary.Name(), "job", j.id)
+		} else {
+			// err é sempre genérico (categoria ou HTTP status): sem chave, sem corpo, sem texto
+			w.Log.Warn("transcrição: provedor principal falhou; a usar whisper", "provider", w.Primary.Name(), "job", j.id, "reason", err.Error())
+			w.mu.Lock()
+			w.lastPri = truncate(err.Error(), 200)
+			w.mu.Unlock()
+		}
+		w.mu.Lock()
+		w.stats.fallback++
+		w.mu.Unlock()
+	}
+	text, err := w.transcribe(ctx, path, j.dur)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Text: text, Engine: EngineWhisper, Model: w.Model, Language: w.Language}, nil
+}
+
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func (w *Worker) finish(ctx context.Context, j job, res Result, insert bool) error {
+	text := res.Text
 	now := time.Now().UnixMilli()
 	tx, err := w.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -214,8 +269,8 @@ func (w *Worker) finish(ctx context.Context, j job, text string, insert bool) er
 	}
 	defer tx.Rollback()
 	if insert {
-		if _, err := tx.Exec(`INSERT OR REPLACE INTO media_text (media_sha256, engine, model, language, text, created_ts) VALUES (?, 'whisper.cpp', ?, ?, ?, ?)`,
-			j.sha, w.Model, w.Language, text, now); err != nil {
+		if _, err := tx.Exec(`INSERT OR REPLACE INTO media_text (media_sha256, engine, model, language, text, created_ts) VALUES (?, ?, ?, ?, ?, ?)`,
+			j.sha, res.Engine, nullIfEmpty(res.Model), nullIfEmpty(res.Language), text, now); err != nil {
 			return err
 		}
 	}
@@ -224,7 +279,7 @@ func (w *Worker) finish(ctx context.Context, j job, text string, insert bool) er
 		dur = j.dur.Int64
 	}
 	if _, err := tx.Exec(`UPDATE transcription_jobs SET state='done', error=NULL, model=?, language=?, duration_s=?, lease_until_ts=NULL, updated_ts=? WHERE id=?`,
-		w.Model, w.Language, dur, now, j.id); err != nil {
+		nullIfEmpty(res.Model), nullIfEmpty(res.Language), dur, now, j.id); err != nil {
 		return err
 	}
 	if _, err := process.ReindexMedia(tx, j.sha); err != nil {

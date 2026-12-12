@@ -83,6 +83,22 @@ func cmdTranscribeQueue(ctx context.Context, cfg *config.Config) {
 		fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%d\n", st, prio, c, age, att)
 	}
 	tw.Flush()
+	// transcrições guardadas por engine (gemini | whisper.cpp): confirma qual provedor está a ser usado
+	erows, err := db.QueryContext(ctx, `SELECT engine, COALESCE(model,''), COALESCE(language,''), count(*), MAX(created_ts) FROM media_text GROUP BY 1,2,3 ORDER BY 5 DESC`)
+	if err != nil {
+		die("%v", err)
+	}
+	defer erows.Close()
+	fmt.Println()
+	tw = tabwriter.NewWriter(os.Stdout, 2, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "ENGINE\tMODELO\tLÍNGUA\tN\tÚLTIMA")
+	for erows.Next() {
+		var eng, model, lang string
+		var c, last int64
+		_ = erows.Scan(&eng, &model, &lang, &c, &last)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\n", eng, model, lang, c, time.UnixMilli(last).UTC().Format(time.RFC3339))
+	}
+	tw.Flush()
 }
 
 func cmdTranscribeBacklog(ctx context.Context, cfg *config.Config, args []string) {

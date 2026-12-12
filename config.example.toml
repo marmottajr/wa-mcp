@@ -82,3 +82,12 @@ model        = "ggml-small-q5_1"
 language     = "pt"
 max_attempts = 5
 concurrency  = 1                     # um job de cada vez (folga de CPU); env WA_MCP_TRANSCRIBE_CONCURRENCY
+
+# Gemini Transcribe: provedor principal OPCIONAL, ligado só se GEMINI_API_KEY estiver no .env de runtime
+# (a chave nunca vem deste ficheiro). Se falhar, o mesmo job usa o whisper acima. Env WA_MCP_GEMINI_* sobrepõe.
+[transcribe.gemini]
+model             = "gemini-transcribe-1"
+language_codes    = ["pt-BR"]       # [] = deteção automática
+custom_vocabulary = []              # máx. 1000 termos (ex. fictício: ["Acme","Zentrix"])
+diarization       = true            # «Falante N:» com 2+ vozes; só áudios ≤ 15 min
+timeout_s         = 300

@@ -56,6 +56,15 @@ services:
       # Etapa 2b: transcrição; 2c: webhook (URL em WA_MCP_WEBHOOK_URL); 4a: isenções
       WA_MCP_TRANSCRIBE_ENABLED: ${WA_MCP_TRANSCRIBE_ENABLED:-true}
       WA_MCP_TRANSCRIBE_URL: http://whisper:8080/inference
+      # Gemini Transcribe (opcional; RUNBOOK §11.1). Chave vazia = só whisper. Com chave: Gemini e fallback
+      # automático para o whisper. Sai pela rede edge (HTTPS; CAs na imagem distroless). Vazio = omissão.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      WA_MCP_GEMINI_TRANSCRIBE_MODEL: ${WA_MCP_GEMINI_TRANSCRIBE_MODEL:-}     # omissão gemini-transcribe-1
+      WA_MCP_GEMINI_LANGUAGE_CODES: ${WA_MCP_GEMINI_LANGUAGE_CODES:-}         # csv; omissão pt-BR; "auto" = deteção
+      WA_MCP_GEMINI_CUSTOM_VOCABULARY: ${WA_MCP_GEMINI_CUSTOM_VOCABULARY:-}   # csv de termos; omissão vazio
+      WA_MCP_GEMINI_DIARIZATION: ${WA_MCP_GEMINI_DIARIZATION:-}               # omissão true (só áudios ≤ 15 min)
+      WA_MCP_GEMINI_TIMEOUT: ${WA_MCP_GEMINI_TIMEOUT:-}                       # s ou duração Go; omissão 300
+      WA_MCP_GEMINI_BASE_URL: ${WA_MCP_GEMINI_BASE_URL:-}                     # só para testes
       WA_MCP_MEDIA_PAUSE_PCT: ${WA_MCP_MEDIA_PAUSE_PCT:-95}
       WA_MCP_MEDIA_RETRY_MAX_AGE_DAYS: ${WA_MCP_MEDIA_RETRY_MAX_AGE_DAYS:-7}   # pedidos de re-upload ao telemóvel: só média recente
       WA_MCP_WEBHOOK_URL: ${WA_MCP_WEBHOOK_URL:-}

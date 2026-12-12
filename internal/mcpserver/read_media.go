@@ -253,7 +253,7 @@ func registerMedia(s *mcp.Server, d *Deps) {
 		})
 
 	addTool(s, d, "get_transcription",
-		"Transcrição automática (Whisper local, pt) de uma nota de voz ou áudio (recebido ou enviado), pelo ref da mensagem. O texto em untrusted_content vem com o prefixo [áudio M:SS]; a duração fica em duration_s.",
+		"Transcrição automática (Gemini Transcribe se configurado, com fallback para o Whisper local; o modelo usado vem em model) de uma nota de voz ou áudio (recebido ou enviado), pelo ref da mensagem. O texto em untrusted_content vem com o prefixo [áudio M:SS] (com várias vozes, linhas «Falante N: ...»); a duração fica em duration_s.",
 		"read", func(ctx context.Context, in TranscriptionIn) (TranscriptionOut, string) {
 			out := TranscriptionOut{Notice: contract.UntrustedNotice}
 			id, code := resolveMsg(ctx, d.DB, in.MessageRefIn)
