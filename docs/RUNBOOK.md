@@ -89,7 +89,7 @@ O agente deve ler `get_connection_status` no arranque de cada sessão e de hora 
 * Ativar (qualquer momento): CLI `killswitch on [read_only|halt]`; `touch $DATA_DIR/control/KILL`; ou o agente por `engage_kill_switch` (**só ativa**; nunca desativa). Modos: `read_only` = nenhum envio, leitura e arquivo continuam; `halt` = também fecha o socket do WhatsApp e não reconecta.
 * Ver: CLI `killswitch status`.
 * **Desativar (só local):** CLI `killswitch off` **e** `rm $DATA_DIR/control/KILL`. Antes, ler `audit` e os alertas para perceber a causa.
-* Bloqueia também a gestão de grupos (§4.1), em qualquer modo.
+* Bloqueia também a gestão de grupos (§4.1), em qualquer modo. `get_profile_picture` (§4.2) só é bloqueada em `halt`.
 * Automático (read_only): 3 falhas de envio seguidas (nas operações de grupo só contam falhas de ligação/servidor); > 2× o limite horário em 10 min; ≥ 10 bloqueios de contacto novo/h. Automático (halt): `logged_out`, `temp_ban`.
 
 ## 4.1 Gestão de grupos (escopo `groups`)
@@ -102,6 +102,14 @@ O agente deve ler `get_connection_status` no arranque de cada sessão e de hora 
 * **Link de convite exposto por engano:** pedir ao agente `group_reset_invite_link` (ou no telemóvel: Info do grupo → Convidar por link → Repor link). Revogar = gerar outro; o antigo deixa de funcionar logo.
 * **Foto do grupo** (`group_set_photo` / `group_remove_photo`): o servidor converte a imagem para JPEG 640×640 ≤ 150 KB (recorte central, sem metadados). A auditoria guarda só o sha256 do JPEG enviado e o tamanho (`SELECT ts,tool,outcome,block_reason,content_sha256,bytes FROM send_audit WHERE content_kind IN ('group_set_photo','group_remove_photo') ORDER BY id DESC LIMIT 20`); a imagem em si não fica em lado nenhum do servidor. `invalid_argument` com `rule=invalid_image` = o WhatsApp recusou a imagem; `image_*` = recusada antes (ver MCP-TOOLS.md, «Foto do grupo»).
 * **«privacy_restricted / invite_possible»:** a pessoa não deixa ser adicionada; o servidor não envia convites. O dono pode mandar-lhe o link de convite ou adicioná-la a partir do telemóvel depois de ela mudar a privacidade.
+
+## 4.2 Foto de perfil (`get_profile_picture`, escopo `read`)
+
+* Só leitura: pede ao WhatsApp a URL da foto de um contacto/grupo e devolve a imagem inline (base64); a URL do CDN nunca sai do servidor. Não envia nada nem aparece a ninguém.
+* **Limite:** 120 consultas ao WhatsApp por hora (cache miss; o cache de 5 min não conta). Ajustar com `WA_MCP_PROFILE_PIC_PER_HOUR=<1–3600>` no `.env` e `docker compose up -d wa-mcp`. O cache é só em memória (reiniciar limpa-o).
+* **Desligar já:** kill switch `halt` (§4) → `kill_switch_active`; `read_only` **não** bloqueia (é leitura). Ou tirar o escopo `read` à chave. Chats na lista de exclusão (§6) → `chat_denied`, incluindo a mesma pessoa por LID/PN.
+* **Erros:** `media_too_large` = a foto em alta resolução passa de `mcp.inline_max_bytes` (512 KiB) → o agente deve repetir com `preview=true`; `media_unavailable` = o download foi recusado pelas guardas (host fora de `*.whatsapp.net`/`*.fbcdn.net`/`*.whatsapp.com`, IP privado, redirecionamento, conteúdo que não é JPEG/PNG/WebP) ou falhou; `has_picture=false` com `reason` `not_set`/`unauthorized` não é erro.
+* **Logs:** `get_profile_picture: …` com `target_hash` (8 hex), `target_kind` e `class` (`timeout`, `url_rejected`, `dial_rejected`, `bad_image`, `http_status`, `other`). Muitos `url_rejected`/`dial_rejected` = o WhatsApp mudou de CDN (rever a allowlist em `internal/profilepic/fetch.go`, DECISIONS n.º 86) ou algo anómalo: avisar o DevForge.
 
 ## 5. Reparear o WhatsApp (QR ou código)
 

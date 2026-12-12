@@ -69,3 +69,12 @@ O esquema entrou já na migração `0002_scope_additions.sql` (Etapa 0); a confi
 * Todos os outros envios mantêm limites (40/h, 250/dia, 6/min por chat) e auditoria. **Os isentos também ficam
   em `send_audit`**, com `limit_exempt = 'self_chat' | 'allowlist'`. O kill switch aplica-se a todos, isentos
   incluídos.
+
+## 4) Foto de perfil — `get_profile_picture` (12/12/2026)
+
+* Ferramenta MCP **`get_profile_picture(jid | phone, preview?)`** (escopo `read`) → `{notice, jid, has_picture,
+  reason?, preview, picture_id, mime, size_bytes, sha256, image_base64, cached}`. Contactos (`@s.whatsapp.net`,
+  `@lid`, ou telefone E.164) e grupos (`@g.us`). Só leitura no WhatsApp; imagem sempre inline (nunca a URL do CDN).
+* Respeita a lista de exclusão (`chat_denied`) e o kill switch em `halt`; cache de 5 min e 120 consultas/h
+  (`WA_MCP_PROFILE_PIC_PER_HOUR`). Guardas do download (SSRF, 5 MiB, MIME pelo conteúdo): DECISIONS n.º 86;
+  operação: RUNBOOK §4.2.

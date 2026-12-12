@@ -67,6 +67,8 @@ func setupSend(t *testing.T) (*env, *fakeWA) {
 		CASPath: func(sha string) string { return CASPath(e.pub.MediaDir, sha) },
 		Groups:  &send.GroupService{Svc: svc, Client: fw, Cfg: send.GroupConfig{Enabled: true, Limits: send.DefaultGroupLimits()}}}
 	e.deps.SendEnabled = true
+	e.pic = &fakePic{}
+	e.deps.ProfilePic = newTestProfilePic(t, e.pic)
 	e.pub.MCP = mcpserver.New(e.deps)
 	return e, fw
 }

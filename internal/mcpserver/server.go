@@ -18,6 +18,7 @@ import (
 
 	"wa-mcp/internal/contract"
 	"wa-mcp/internal/killswitch"
+	"wa-mcp/internal/profilepic"
 	"wa-mcp/internal/state"
 )
 
@@ -38,6 +39,8 @@ type Deps struct {
 	Transcribe     func() // acorda o worker de transcrição (nil = transcrição desligada)
 	Backfill       func(ctx context.Context, chatJID string, count int) (anchorRef string, code string)
 	Send           *SendDeps // Etapa 4 (nil = ferramentas de envio não registadas)
+	// get_profile_picture (escopo read; nil = ferramenta não registada, ex. modo stub)
+	ProfilePic *profilepic.Service
 	// Etapa 5 (operação)
 	Alerts        *alert.Hub
 	MediaDir      string
@@ -168,6 +171,9 @@ func New(d *Deps) *mcp.Server {
 		registerSearch(s, d)
 		registerMedia(s, d)
 		registerBackfill(s, d)
+		if d.ProfilePic != nil {
+			registerProfilePic(s, d)
+		}
 		if d.Send != nil {
 			registerSend(s, d)
 		}

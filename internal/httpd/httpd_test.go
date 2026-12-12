@@ -33,6 +33,7 @@ type env struct {
 	pub    *Public
 	dir    string
 	deps   *mcpserver.Deps
+	pic    *fakePic // get_profile_picture (profilepic_tools_test.go); só em setupSend
 }
 
 func setup(t *testing.T) *env {

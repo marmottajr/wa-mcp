@@ -154,6 +154,7 @@ Todas as respostas seguem o contrato `untrusted_content` acima. Escopo entre par
 |---|---|---|
 | `get_connection_status` (read) | 0/1 | ✅ disponível |
 | `list_chats`, `get_chat`, `search_contacts`, `get_contact`, `list_groups`, `get_group_info` (read) | 3 | ✅ disponível |
+| `get_profile_picture` (read) — foto de perfil de contacto/grupo, inline em base64 (nunca a URL do WhatsApp); cache 5 min, 120 consultas/h | 3 (acréscimo 12/12/2026) | ✅ disponível |
 | `list_messages`, `get_message`, `get_message_context`, `search_messages`, `get_updates`, `request_history_backfill`, `get_archive_stats` (read) | 3 | ✅ disponível (backfill desligado por defeito) |
 | `get_transcription(message_id)` (read) — acréscimo de âmbito | 3 (dados da 2b) | ✅ disponível (também a pedido) |
 | `get_media`, `redownload_media` (media) | 3 | ✅ disponível |

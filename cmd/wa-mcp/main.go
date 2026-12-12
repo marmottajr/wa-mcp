@@ -35,6 +35,7 @@ import (
 	"wa-mcp/internal/killswitch"
 	"wa-mcp/internal/logredact"
 	"wa-mcp/internal/mcpserver"
+	"wa-mcp/internal/profilepic"
 	"wa-mcp/internal/session"
 	"wa-mcp/internal/signedurl"
 	"wa-mcp/internal/state"
@@ -244,6 +245,9 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 			SilenceReconnect: time.Duration(cfg.Session.SilenceReconnectMin) * time.Minute}
 		startStage2(ctx, cfg, db, ad, rs, sup, st, deps, log)
 		startSend(ctx, cfg, db, ad, rs, sup, ks, deps, sup.OnSaved, log)
+		// get_profile_picture (escopo read): só leitura no WhatsApp; download com guardas SSRF; cache 5 min; limite por hora
+		deps.ProfilePic = &profilepic.Service{Client: ad, Fetcher: profilepic.NewFetcher(), InlineMax: cfg.MCP.InlineMaxBytes,
+			PerHour: envInt("WA_MCP_PROFILE_PIC_PER_HOUR", profilepic.DefaultPerHour, 1, 3600), Log: log}
 	}
 	mcpserver.AppVersion = version
 	startHealth(ctx, cfg, hub, st, ks, deps, log)

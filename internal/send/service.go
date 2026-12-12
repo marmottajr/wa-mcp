@@ -205,6 +205,19 @@ var (
 	groupRe = regexp.MustCompile(`^[0-9]{5,25}(-[0-9]{5,15})?@g\.us$`)
 )
 
+// PhoneJID: telefone E.164 (+<cc><número>) ou só dígitos (com código do país) → JID PN, pela mesma regra
+// e164Re dos envios. Não consulta o WhatsApp (IsOnWhatsApp) nem conta para quotas.
+func PhoneJID(p string) (string, bool) {
+	p = strings.TrimSpace(p)
+	if p != "" && p[0] != '+' {
+		p = "+" + p
+	}
+	if !e164Re.MatchString(p) {
+		return "", false
+	}
+	return strings.TrimPrefix(p, "+") + "@s.whatsapp.net", true
+}
+
 func (s *Service) resolve(ctx context.Context, to string) (*target, *Err) {
 	to = strings.TrimSpace(to)
 	t := &target{}

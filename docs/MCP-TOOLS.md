@@ -164,6 +164,18 @@ Mensagens à volta de uma mensagem (antes e depois, ordem cronológica) no mesmo
 
 Resposta: `after`, `anchor`, `before`, `notice`.
 
+## `get_profile_picture`
+
+Foto de perfil de um contacto (jid @s.whatsapp.net/@lid ou phone E.164) ou de um grupo (@g.us), pedida ao WhatsApp (só leitura; nada é enviado). Devolve a imagem INLINE em image_base64 (JPEG/PNG/WebP validado pelo conteúdo), com mime, size_bytes, sha256 e picture_id; nunca devolve URLs do WhatsApp. Sem foto ou foto escondida pela privacidade: has_picture=false com reason not_set|unauthorized (não é erro). Alta resolução por defeito; se passar do limite inline (media_too_large) use preview=true (miniatura). Cache de 5 min por (jid, preview) e limite de chamadas ao WhatsApp por hora (rate_limited com retry_after_s). Chats na lista de exclusão → chat_denied.
+
+| Parâmetro | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `jid` | string |  | JID do contacto (…@s.whatsapp.net ou …@lid) ou do grupo (…@g.us); exatamente um de jid ou phone |
+| `phone` | string |  | alternativa ao jid: telefone E.164 (+<cc><número>) ou só dígitos com o código do país |
+| `preview` | boolean |  | true = miniatura (pequena); padrão false = alta resolução (se passar do limite inline → media_too_large: repita com preview=true) |
+
+Resposta: `cached`, `has_picture`, `image_base64`, `jid`, `mime`, `notice`, `picture_id`, `preview`, `reason`, `sha256`, `size_bytes`.
+
 ## `get_send_quota`
 
 Limites de envio configurados, utilização atual e quando as janelas reabrem. Sem parâmetros.
@@ -710,3 +722,38 @@ Não gastam a quota de mensagens (`global_per_hour/day`) nem são isentas (self-
 `group_remove`, `group_promote`, `group_demote`, `group_create`, `group_set_name`, `group_set_topic`,
 `group_invite_get`, `group_invite_reset`, `group_set_photo`, `group_remove_photo`, com `participants`, `participants_new` e `targets` (JIDs; os excluídos
 aparecem como `[excluído]`); nome/descrição novos (≤ 80 car.) em `untrusted_content.content_preview`.
+
+# Foto de perfil (`get_profile_picture`, escopo `read`) — detalhe
+
+Decisões: [DECISIONS.md](DECISIONS.md) n.º 86; operação: [RUNBOOK.md](RUNBOOK.md) §4.2.
+
+**Entrada:** exatamente um de `jid` (`…@s.whatsapp.net`, `…@lid` ou `…@g.us`, sem dispositivo) ou `phone`
+(E.164 `+<cc><número>` ou só dígitos com o código do país; não consulta `IsOnWhatsApp`). Nenhum, ambos ou formato
+inválido → `invalid_argument`. `preview` (padrão `false` = alta resolução; `true` = miniatura).
+
+**Resposta:**
+
+| Campo | Descrição |
+|---|---|
+| `notice` | aviso fixo (a imagem é conteúdo de terceiros) |
+| `jid` | JID canónico consultado (com `phone`, o JID PN resultante) |
+| `has_picture` | `false` quando não há foto visível (não é erro) |
+| `reason` | só com `has_picture=false`: `not_set` (sem foto) ou `unauthorized` (a privacidade esconde a foto ao dono) |
+| `preview` | eco do parâmetro |
+| `picture_id` | id da foto no WhatsApp (muda quando a foto muda) |
+| `mime` | detetado pelo conteúdo: `image/jpeg`, `image/png` ou `image/webp` |
+| `size_bytes`, `sha256` | dos bytes devolvidos |
+| `image_base64` | a imagem (base64 padrão), como `data_base64` em `get_media`; **nunca** há URL do WhatsApp na resposta |
+| `cached` | `true` se veio do cache em memória (≤ 5 min) ou de um pedido igual em curso, sem nova chamada ao WhatsApp |
+
+**Erros:** `chat_denied` (alvo, a mesma pessoa por LID/PN, ou grupo na lista de exclusão), `kill_switch_active`
+(só em `halt`), `not_connected`, `rate_limited` (120 consultas ao WhatsApp/h; `retry_after_s`,
+`details.rule=profile_picture_per_hour`), `media_too_large` (acima de `mcp.inline_max_bytes`, 512 KiB, ou do teto
+de download de 5 MiB; `details.hint="preview=true"`, `max_bytes`, `size_bytes`), `media_unavailable` (download
+recusado pelas guardas ou falhado), `internal`.
+
+**Segurança do download (SSRF):** só `https`, host por nome terminado exatamente em `.whatsapp.net`, `.fbcdn.net`
+ou `.whatsapp.com` (sem userinfo, porta 443), IP efetivo validado no dial (recusa loopback/privado/link-local/
+unspecified/multicast/reservados — protege de DNS rebinding), sem proxy, cookies ou credenciais, ≤ 3
+redirecionamentos revalidados, 15 s, ≤ 5 MiB, MIME pelo conteúdo.
+

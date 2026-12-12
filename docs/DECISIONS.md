@@ -491,3 +491,47 @@ Motivo: um agente não conseguiu adicionar uma pessoa a um grupo onde o dono é 
     * As chaves antigas `heal2-try:*` deixam de ser lidas e escritas; **não são apagadas**. `heal2:*` continua em uso.
     Pior caso agora: 2 ciclos/dia × 5 chats, e cada chat ≤ 3 pedidos/semana. Testes com relógio injetável
     (`Worker.Now`) em `internal/heal/heal_test.go`.
+
+## Registo de 12/12/2026 — foto de perfil (`get_profile_picture`)
+
+86. **`get_profile_picture` (escopo `read`; 40 ferramentas no total).** Foto de perfil de um contacto
+    (`jid` `@s.whatsapp.net`/`@lid` ou `phone`) ou de um grupo (`@g.us`). Escopo `read` (o mesmo de `get_contact`) para
+    as chaves de leitura existentes a usarem sem alterações. Só é registada quando há cliente WhatsApp (não no modo stub).
+    * **Entrada:** exatamente um de `jid`/`phone` (nenhum ou ambos → `invalid_argument`). `jid` passa pelo `validJID`
+      das outras ferramentas e tem de terminar em `@s.whatsapp.net`, `@lid` ou `@g.us` (sem dispositivo; broadcast,
+      newsletter e nomes → `invalid_argument`). `phone` usa a regra E.164 dos envios (`send.PhoneJID`, a mesma `e164Re`;
+      aceita também só dígitos com o código do país) e **não** chama `IsOnWhatsApp` (não gasta a quota de contactos
+      novos). `preview` (padrão `false` = alta resolução).
+    * **Lista de exclusão:** `chat_denied` se o alvo, ou outro JID da mesma pessoa (mesma identidade, ou LID↔PN em
+      `lid_pn_map`), ou o grupo, tiver `mcp_denied=1`. Verificado **antes** do cache: um chat excluído depois de
+      cacheado deixa de ser servido logo.
+    * **Kill switch:** `halt` → `kill_switch_active` (corta todo o tráfego para o WhatsApp); `read_only` não bloqueia
+      (é uma leitura, como as outras ferramentas `read`). Cliente offline → `not_connected` (o cache ainda serve).
+    * **Adaptador:** `wa.ProfilePictureClient` (interface pequena, fakes nos testes) → whatsmeow
+      `GetProfilePictureInfo(ctx, jid, &GetProfilePictureParams{Preview})` com timeout de 15 s.
+      `ErrProfilePictureNotSet` e `(nil, nil)` → `has_picture=false, reason=not_set`; `ErrProfilePictureUnauthorized`
+      → `reason=unauthorized` (não são erros da ferramenta). Outros erros → `internal` (sem detalhes).
+    * **Entrega inline, nunca a URL:** a URL do CDN (com tokens `oh`/`oe`) fica no servidor; a imagem volta em
+      `image_base64` (nome alinhado com `image_base64` de `group_set_photo` e com `data_base64` de `get_media`: é a
+      mesma ideia, mas o nome diz que é uma imagem), com `mime`, `size_bytes`, `sha256` e `picture_id`. Teto inline =
+      `mcp.inline_max_bytes` (o mesmo `InlineMax` de `get_media`, 512 KiB): acima → `media_too_large` com
+      `details.hint = "preview=true"`, `max_bytes`, `size_bytes`.
+    * **Download com guardas SSRF** (`internal/profilepic.Fetcher`): só `https`; host por nome (nunca IP literal), sem
+      userinfo, porta ausente ou 443, terminado exatamente em `.whatsapp.net`, `.fbcdn.net` ou `.whatsapp.com`
+      (comparação por sufixo com ponto, sem distinguir maiúsculas: `evilwhatsapp.net` e `whatsapp.net.evil.com` são
+      recusados). O IP é validado no `net.Dialer.Control`, **depois** da resolução DNS e sobre o endereço a que o
+      socket se liga (protege contra DNS rebinding): recusa loopback, privados, link-local, unspecified, multicast,
+      CGNAT e blocos reservados; porta 443. Sem proxy do ambiente, sem cookies (sem `Jar`), sem credenciais.
+      Redirecionamentos: no máximo 3, cada um revalidado com as mesmas regras. Timeout total 15 s; leitura por
+      `io.LimitReader` com teto de 5 MiB (acima → `media_too_large`). O MIME é detetado pelo **conteúdo**
+      (`http.DetectContentType`) e tem de ser `image/jpeg`, `image/png` ou `image/webp`; o cabeçalho é ignorado.
+      Recusa/falha do download → `media_unavailable`.
+    * **Anti-abuso:** cache em memória por (jid canónico, preview), TTL 5 min (também para `not_set`, `unauthorized` e
+      `media_too_large`), até 256 entradas e 32 MiB (sai a mais antiga), seguro para concorrência; pedidos iguais em
+      simultâneo partilham uma única chamada (singleflight). Limite de **120 chamadas ao WhatsApp por hora** (só cache
+      miss; hits e pedidos partilhados não contam) → `rate_limited` com `retry_after_s` e
+      `details.rule = profile_picture_per_hour`; ajustável por `WA_MCP_PROFILE_PIC_PER_HOUR` (1–3600).
+      Erros transitórios não são cacheados.
+    * **Logs:** só `target_hash` (8 hex do sha256 do JID), `target_kind` (pn/lid/group), `preview` e a classe do erro;
+      nunca a URL, os bytes, o JID nem o texto do erro. A chamada fica em `tool_calls` como as outras (argumentos
+      redigidos; não há base64 na entrada).
