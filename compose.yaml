@@ -1,0 +1,120 @@
+# docker compose up -d   (a partir da raiz do repositório; ver README)
+# Portável: só depende do Docker. Dados do utilizador em ${DATA_DIR} (bind mounts; no Mac Mini: /Volumes/Dock/wa-mcp-data);
+# bancos SQLite vivos SÓ no volume nomeado wa_db (nunca em bind mount do macOS — §1.7).
+name: wa-mcp
+services:
+  wa-mcp:
+    build:
+      context: .
+      args:
+        VERSION: ${TAG:-dev}
+    image: wa-mcp:${TAG:-dev}
+    command: run ${WA_MCP_RUN_FLAGS:-}
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=512m,mode=1777"]   # conversões ffmpeg (Etapa 4b)
+    # Todos os binds usam create_host_path:false — se o disco de dados (ex.: /Volumes/Dock) não
+    # estiver montado, o contentor NÃO arranca (o Docker não cria pastas no disco interno).
+    # Além disso o binário recusa arrancar sem o sentinela certo (internal/guard) e o healthcheck
+    # falha se o sentinela desaparecer.
+    volumes:
+      - wa_db:/data/db
+      - type: bind
+        source: ${DATA_DIR:?definir DATA_DIR no .env}/media
+        target: /data/media
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${DATA_DIR:?definir DATA_DIR no .env}/raw
+        target: /data/raw
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${DATA_DIR:?definir DATA_DIR no .env}/snapshots
+        target: /data/snapshots
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${DATA_DIR:?definir DATA_DIR no .env}/uploads
+        target: /data/uploads
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${DATA_DIR:?definir DATA_DIR no .env}/pair
+        target: /data/pair
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${DATA_DIR:?definir DATA_DIR no .env}/control
+        target: /data/control
+        bind: { create_host_path: false }
+      - ./config.toml:/etc/wa-mcp/config.toml:ro
+    secrets: [api_key_pepper, url_signing_key, webhook_secret, admin_api_key]
+    environment:
+      WA_MCP_TIMEZONE: ${WA_MCP_TIMEZONE:-}   # IANA; vazio = o do config.toml ([server] timezone; omissão UTC)
+      WA_MCP_WA_LOG: ${WA_MCP_WA_LOG:-WARN}   # INFO/DEBUG: logs da biblioteca whatsmeow (diagnóstico)
+      WA_MCP_SENTINEL_FILE: /data/control/.wa-mcp-volume
+      WA_MCP_SENTINEL_ID: ${WA_MCP_VOLUME_ID:?definir WA_MCP_VOLUME_ID no .env (bootstrap.sh)}
+      # Etapa 2b: transcrição; 2c: webhook (URL em WA_MCP_WEBHOOK_URL); 4a: isenções
+      WA_MCP_TRANSCRIBE_ENABLED: ${WA_MCP_TRANSCRIBE_ENABLED:-true}
+      WA_MCP_TRANSCRIBE_URL: http://whisper:8080/inference
+      # Gemini Transcribe (opcional; RUNBOOK §11.1). Chave vazia = só whisper. Com chave: Gemini e fallback
+      # automático para o whisper. Sai pela rede edge (HTTPS; CAs na imagem distroless). Vazio = omissão.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      WA_MCP_GEMINI_TRANSCRIBE_MODEL: ${WA_MCP_GEMINI_TRANSCRIBE_MODEL:-}     # omissão gemini-transcribe-1
+      WA_MCP_GEMINI_LANGUAGE_CODES: ${WA_MCP_GEMINI_LANGUAGE_CODES:-}         # csv; omissão pt-BR; "auto" = deteção
+      WA_MCP_GEMINI_CUSTOM_VOCABULARY: ${WA_MCP_GEMINI_CUSTOM_VOCABULARY:-}   # csv de termos; omissão vazio
+      WA_MCP_GEMINI_DIARIZATION: ${WA_MCP_GEMINI_DIARIZATION:-}               # omissão true (só áudios ≤ 15 min)
+      WA_MCP_GEMINI_TIMEOUT: ${WA_MCP_GEMINI_TIMEOUT:-}                       # s ou duração Go; omissão 300
+      WA_MCP_GEMINI_BASE_URL: ${WA_MCP_GEMINI_BASE_URL:-}                     # só para testes
+      WA_MCP_MEDIA_PAUSE_PCT: ${WA_MCP_MEDIA_PAUSE_PCT:-95}
+      WA_MCP_MEDIA_RETRY_MAX_AGE_DAYS: ${WA_MCP_MEDIA_RETRY_MAX_AGE_DAYS:-7}   # pedidos de re-upload ao telemóvel: só média recente
+      WA_MCP_WEBHOOK_URL: ${WA_MCP_WEBHOOK_URL:-}
+      WA_MCP_WEBHOOK_SECRET_FILE: /run/secrets/webhook_secret
+      WA_MCP_ADMIN_KEY_FILE: /run/secrets/admin_api_key   # Bearer da porta de administração (8081)
+      WA_MCP_WEBHOOK_TYPES: ${WA_MCP_WEBHOOK_TYPES:-text,audio,ptt,image,video,document,sticker,location,contact}
+      WA_MCP_SEND_EXEMPT_CHATS: ${WA_MCP_SEND_EXEMPT_CHATS:-}   # allowlist isenta de limites (JIDs, csv); vazia até o agente dar o JID
+      WA_MCP_SEND_ENABLED: ${WA_MCP_SEND_ENABLED:-}             # sobrepõe [send].enabled (true|false)
+    ports: ["127.0.0.1:8081:8081"]   # admin só no localhost E com Bearer (exceto /healthz); /mcp NÃO é publicado
+    networks: [edge, transcribe]
+    mem_limit: 1g
+    logging: { driver: json-file, options: { max-size: "20m", max-file: "5" } }
+
+  cloudflared:
+    image: cloudflare/cloudflared:${CLOUDFLARED_TAG:-2026.12.0}
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token-file /run/secrets/cf_tunnel_token
+    secrets: [cf_tunnel_token]
+    networks: [edge]
+    depends_on: [wa-mcp]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+
+  # Etapa 2b — transcrição local (whisper.cpp small pt). Rede interna sem Internet; modelo na imagem.
+  whisper:
+    build: { context: deploy/whisper }
+    image: wa-mcp-whisper:${WHISPER_TAG:-dev}
+    command: ["-t", "${WHISPER_THREADS:-4}"]
+    restart: unless-stopped
+    networks: [transcribe]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/tmp:size=512m,mode=1777"]
+    mem_limit: 2g
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+
+networks:
+  edge: {}
+  transcribe: { internal: true }
+
+volumes:
+  wa_db: {}
+
+secrets:
+  api_key_pepper:  { file: ./secrets/api_key_pepper }
+  url_signing_key: { file: ./secrets/url_signing_key }
+  cf_tunnel_token: { file: ./secrets/cf_tunnel_token }
+  admin_api_key:   { file: ./secrets/admin_api_key }    # bootstrap.sh gera (600); porta de administração 127.0.0.1:8081
+  webhook_secret:  { file: ./secrets/webhook_secret }   # bootstrap.sh gera (600); entregar à o agente só o caminho

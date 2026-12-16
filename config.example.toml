@@ -1,0 +1,93 @@
+# config.toml — SEM segredos (os segredos são ficheiros em ./secrets → /run/secrets).
+[server]
+listen            = ":8080"          # só alcançável pela rede Docker 'edge' (cloudflared)
+admin_listen      = ":8081"          # publicado só em 127.0.0.1 do host
+public_base_url   = "https://wa-XXXXXXXX.example.com"
+allowed_hosts     = ["wa-XXXXXXXX.example.com"]
+timezone          = "UTC"            # nome IANA (ex.: "Europe/Lisbon", "America/Sao_Paulo"); env WA_MCP_TIMEZONE; omissão = UTC
+trusted_proxy_hdr = "CF-Connecting-IP"
+require_proxy     = true             # pedidos sem CF-Connecting-IP → 404
+
+[session]                            # watchdog da ligação (docs/DECISIONS.md 68)
+keepalive_max_fail_s  = 120          # keepalives do WhatsApp sem resposta há mais de N s → força reconexão
+silence_reconnect_min = 90           # ligado mas sem nenhum evento há mais de N min → força reconexão (-1 desliga)
+
+[mcp]
+inline_max_bytes        = 524288
+inline_max_upload_bytes = 2097152
+allow_remote_pairing    = false
+signed_url_ttl_default  = 900
+signed_url_ttl_max      = 3600
+
+[auth]
+key_default_expiry_days  = 90
+warn_before_expiry_days  = 14
+max_failed_per_ip_10min  = 10
+rotate_overlap_days      = 7
+
+[archive]                            # decisões do dono (05/12/2026)
+status       = false                 # status/stories NUNCA (validação recusa true)
+newsletters  = false
+ephemeral    = true                  # temporárias guardadas e marcadas
+view_once    = true                  # visualização única guardada e marcada
+revoked      = true                  # apagadas: original preservado + revoked_ts
+history_depth = "max"
+
+[wa]
+device_name       = "wa-mcp (arquivo)"
+platform_type     = "DESKTOP"        # validar na Etapa 1 se entrega mais histórico
+require_full_sync = true
+
+[send]                               # Etapa 4a. Envio direto, sem passo de confirmação (não existe)
+enabled                       = true    # Etapa 4 implementada; env WA_MCP_SEND_ENABLED sobrepõe
+min_gap_ms        = 3000
+jitter_ms         = 2000
+per_chat_per_min  = 6                # opção A
+per_chat_per_hour = 60
+global_per_hour   = 40               # opção A
+global_per_day    = 250              # opção A
+max_text_chars    = 4096
+allowed_chat_types = ["dm", "group"] # nunca status/broadcast/newsletter
+exempt_self_chat  = true             # self-chat isento dos limites (continua auditado)
+exempt_chats      = []               # ou env WA_MCP_SEND_EXEMPT_CHATS (JIDs, csv) — ex.: grupo de resumos (só com o dono)
+
+[groups]                             # gestão de grupos (escopo `groups`; ver docs/DECISIONS.md e RUNBOOK §4.1)
+enabled                   = true     # exige também send.enabled; env WA_MCP_GROUPS_ENABLED sobrepõe (false = desliga já, com reinício)
+                                     # nenhuma chave tem o escopo `groups` por omissão: dar com `key scopes <key_id> add groups`
+max_participants_per_call = 20       # 1–50; por chamada de add/remove/promote/demote/create
+ops_per_hour              = 20       # todas as operações de grupo exceto consultar o link
+ops_per_day               = 60
+participants_per_hour     = 30       # soma dos participantes pedidos (add/remove/promote/demote/create)
+participants_per_day      = 100
+new_participants_per_day  = 10       # participantes desconhecidos do arquivo adicionados (add/create) — anti-spam
+invite_link_per_hour      = 10       # consultar + revogar/gerar link de convite
+create_per_day            = 3
+photo_per_hour            = 5        # 1–60; group_set_photo + group_remove_photo (contam também em ops_per_*)
+photo_per_day             = 20       # 1–500; a imagem segue o limite mcp.inline_max_upload_bytes
+
+[webhook]                            # Etapa 2c. URL/segredo/tipos também por env
+enabled         = false
+url             = ""
+secret_file     = "/run/secrets/webhook_secret"
+types           = ["text","audio","ptt","image","video","document","sticker","location","contact"]
+include_from_me = false
+max_attempts    = 12
+timeout_s       = 10
+
+[transcribe]                         # Etapa 2b. Transcrição automática de todo áudio/PTT novo (recebido e enviado)
+enabled      = true                  # env WA_MCP_TRANSCRIBE_ENABLED sobrepõe; o compose usa true por omissão
+engine       = "whisper.cpp"
+url          = "http://whisper:8080/inference"
+model        = "ggml-small-q5_1"
+language     = "pt"
+max_attempts = 5
+concurrency  = 1                     # um job de cada vez (folga de CPU); env WA_MCP_TRANSCRIBE_CONCURRENCY
+
+# Gemini Transcribe: provedor principal OPCIONAL, ligado só se GEMINI_API_KEY estiver no .env de runtime
+# (a chave nunca vem deste ficheiro). Se falhar, o mesmo job usa o whisper acima. Env WA_MCP_GEMINI_* sobrepõe.
+[transcribe.gemini]
+model             = "gemini-transcribe-1"
+language_codes    = ["pt-BR"]       # [] = deteção automática
+custom_vocabulary = []              # máx. 1000 termos (ex. fictício: ["Acme","Zentrix"])
+diarization       = true            # «Falante N:» com 2+ vozes; só áudios ≤ 15 min
+timeout_s         = 300

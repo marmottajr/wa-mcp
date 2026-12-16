@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>@LABEL@</string>
+  <key>ProgramArguments</key><array>
+    <string>/bin/bash</string><string>@ROOT@/deploy/scripts/@SCRIPT@</string>@ARGS@
+  </array>
+  <key>WorkingDirectory</key><string>@ROOT@</string>
+  <key>EnvironmentVariables</key><dict>
+    <key>PATH</key><string>/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>@SKEY@</key>@SCHEDULE@
+  @EXTRA@
+  <key>StandardOutPath</key><string>@HOME@/Library/Logs/wa-mcp-@NAME@.launchd.log</string>
+  <key>StandardErrorPath</key><string>@HOME@/Library/Logs/wa-mcp-@NAME@.launchd.log</string>
+  <key>ProcessType</key><string>Background</string>
+  <key>LowPriorityIO</key><true/>
+  <key>Nice</key><integer>10</integer>
+</dict></plist>
