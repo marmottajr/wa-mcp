@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Teste ponta a ponta das ferramentas de leitura (Etapa 3) pelo URL público.
+"""End-to-end test of the read tools (Stage 3) via the public URL.
 
-Lê a chave de secrets/client_api_key e o URL de config.toml SEM os imprimir. Só imprime
-metadados (códigos, contagens, latências, nomes de campos) — nunca conteúdo de mensagens,
-nomes ou números. Uso: python3 deploy/scripts/e2e-read.py [caminho-da-chave]
+Reads the key from secrets/client_api_key and the URL from config.toml WITHOUT printing them. Only prints
+metadata (codes, counts, latencies, field names) — never message content,
+names or numbers. Usage: python3 deploy/scripts/e2e-read.py [key-path]
 """
 import json, os, re, subprocess, sys, time, urllib.request, urllib.error
 
@@ -36,7 +36,7 @@ def rpc(method, params=None):
 
 
 def leaks(v, path="", inside=False):
-    """Campos de texto livre fora de untrusted_content."""
+    """Free-text fields outside untrusted_content."""
     out = []
     if isinstance(v, dict):
         for k, x in v.items():
@@ -71,15 +71,15 @@ def call(name, args=None, expect=None):
 
 
 res, ms, err = rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "e2e", "version": "1"}})
-print(f"initialize: {err or 'ok'} {ms:.0f} ms, versão {res and res['result'].get('protocolVersion')}")
+print(f"initialize: {err or 'ok'} {ms:.0f} ms, version {res and res['result'].get('protocolVersion')}")
 res, ms, _ = rpc("tools/list")
 names = sorted(t["name"] for t in res["result"]["tools"])
-print(f"tools/list: {len(names)} ferramentas ({ms:.0f} ms): {', '.join(names)}")
+print(f"tools/list: {len(names)} tools ({ms:.0f} ms): {', '.join(names)}")
 
 st = call("get_connection_status")
-for k in ("alerts", "disk", "backup"):  # Etapa 5: operação lida pelo o agente
+for k in ("alerts", "disk", "backup"):  # Stage 5: operations data read by the agent
     if k not in (st or {}):
-        fails.append("get_connection_status sem o campo " + k)
+        fails.append("get_connection_status missing field " + k)
 call("get_archive_stats")
 chats = call("list_chats", {"limit": 100})
 call("list_chats", {"type": "group", "limit": 5})
@@ -108,7 +108,7 @@ call("search_messages", {"query": "ok", "sort": "recent", "limit": 20})
 up = call("get_updates", {"after_seq": 0, "limit": 50})
 if up:
     call("get_updates", {"after_seq": up["last_seq"]})
-# média: a imagem mais recente pronta e a nota de voz mais recente (com transcrição)
+# media: the most recent ready image and the most recent voice note (with transcription)
 if dm:
     imgs = call("list_messages", {"chat_jid": dm["chat_jid"], "types": ["image"], "limit": 5})
     for m in (imgs or {}).get("messages", []):
@@ -128,11 +128,11 @@ if dm:
         if md.get("state") == "ready" and 0 < (md.get("duration_s") or 0) <= 40:
             tr = call("get_transcription", {"ref": m["ref"], "wait_seconds": 60})
             if tr:
-                print(f"      transcrição: estado={tr.get('state')} modelo={tr.get('model')} língua={tr.get('language')} "
-                      f"duração={tr.get('duration_s')}s caracteres={len(tr.get('untrusted_content', {}).get('text', ''))}")
+                print(f"      transcription: state={tr.get('state')} model={tr.get('model')} language={tr.get('language')} "
+                      f"duration={tr.get('duration_s')}s characters={len(tr.get('untrusted_content', {}).get('text', ''))}")
             break
-# --- critérios da Etapa 3 ---
-print("\n[1] 200 mensagens com paginação e filtros")
+# --- Stage 3 criteria ---
+print("\n[1] 200 messages with pagination and filters")
 big = sorted((c for c in chats["chats"]), key=lambda c: c.get("last_message_ts", {}).get("ts_ms", 0), reverse=True)
 target = dm["chat_jid"]
 seen, cur = set(), None
@@ -148,21 +148,21 @@ for _ in range(4):
         break
 one = call("list_messages", {"chat_jid": target, "limit": 200})
 same = seen == {m["ref"] for m in one["messages"]}
-print(f"      4×50 = {len(seen)} refs únicas; limit=200 devolve as mesmas: {same}")
+print(f"      4×50 = {len(seen)} unique refs; limit=200 returns the same ones: {same}")
 if not same:
-    fails.append("paginação 4x50 != 200")
+    fails.append("pagination 4x50 != 200")
 sender = next((m["sender_jid"] for m in one["messages"] if not m["flags"]["from_me"]), None)
 if sender:
     r = call("list_messages", {"chat_jid": target, "sender_jid": sender, "limit": 50})
     if any(m["sender_jid"] != sender for m in r["messages"]):
-        fails.append("filtro sender_jid")
+        fails.append("sender_jid filter")
 mid = one["messages"][100]["ts"]["iso"] if len(one["messages"]) > 100 else None
 if mid:
     r = call("list_messages", {"chat_jid": target, "until": mid, "limit": 50})
     if any(m["ts"]["iso"] > mid for m in r["messages"]):
-        fails.append("filtro until")
+        fails.append("until filter")
 
-print("\n[1b] descarregar imagem, PDF e áudio por URL assinada; inline < 512 KiB")
+print("\n[1b] download image, PDF and audio via signed URL; inline < 512 KiB")
 def find_media(kinds, mime_pred=lambda m: True):
     for c in big[:60]:
         res, _, err = rpc("tools/call", {"name": "list_messages", "arguments": {"chat_jid": c["chat_jid"], "types": kinds, "limit": 50}})
@@ -182,15 +182,15 @@ def fetch(url, rng=None):
             return r.status, len(r.read())
     except urllib.error.HTTPError as e:
         return e.code, 0
-for label, kinds, pred in (("imagem", ["image"], lambda md: True), ("PDF", ["document"], lambda md: md.get("mime") == "application/pdf"),
-                           ("áudio", ["ptt", "audio"], lambda md: True)):
+for label, kinds, pred in (("image", ["image"], lambda md: True), ("PDF", ["document"], lambda md: md.get("mime") == "application/pdf"),
+                           ("audio", ["ptt", "audio"], lambda md: True)):
     m = find_media(kinds, pred)
     if not m:
-        print(f"      {label}: nenhuma pronta encontrada"); fails.append(f"sem {label} pronta"); continue
+        print(f"      {label}: no ready one found"); fails.append(f"no ready {label}"); continue
     g = call("get_media", {"ref": m["ref"], "wait_seconds": 0})
     st, n = fetch(g["download_url"])
     ok = st == 200 and n == g["size_bytes"]
-    print(f"      {label}: mime={g['mime']} tamanho={g['size_bytes']} GET={st} bytes={n} {'OK' if ok else 'ERR'}")
+    print(f"      {label}: mime={g['mime']} size={g['size_bytes']} GET={st} bytes={n} {'OK' if ok else 'ERR'}")
     if not ok:
         fails.append(f"download {label}")
     if g["size_bytes"] < 512 * 1024:
@@ -198,18 +198,18 @@ for label, kinds, pred in (("imagem", ["image"], lambda md: True), ("PDF", ["doc
         if not gi.get("data_base64"):
             fails.append(f"inline {label}")
 
-print("\n[2] single_use e Range")
+print("\n[2] single_use and Range")
 m = find_media(["image"])
 g = call("get_media", {"ref": m["ref"], "single_use": True, "wait_seconds": 0})
 s1, _ = fetch(g["download_url"]); s2, _ = fetch(g["download_url"])
 g2 = call("get_media", {"ref": m["ref"], "wait_seconds": 0})
 s3, n3 = fetch(g2["download_url"], "bytes=0-99")
 bad = fetch(g2["download_url"][:-3] + "AAA")[0]
-print(f"      single_use: 1.ª={s1} 2.ª={s2}; Range 0-99: {s3} ({n3} bytes); token adulterado: {bad}")
+print(f"      single_use: 1st={s1} 2nd={s2}; Range 0-99: {s3} ({n3} bytes); tampered token: {bad}")
 if (s1, s2, s3, n3, bad) != (200, 403, 206, 100, 403):
-    fails.append("single_use/Range/adulterado")
+    fails.append("single_use/Range/tampered")
 
-print("\n[3] lista de exclusão ativada sem redeploy (chat DM menos ativo, ~10 s)")
+print("\n[3] deny list activated without redeploy (least active DM chat, ~10 s)")
 quiet = [c for c in chats["chats"] if c["type"] == "dm"][-1]["chat_jid"]
 def cli(*a):
     return subprocess.run(["docker", "compose", "exec", "-T", "wa-mcp", "/wa-mcp", "chat", *a], capture_output=True, text=True).returncode
@@ -219,18 +219,18 @@ if cli("deny", quiet) == 0:
         r2 = call("list_messages", {"chat_jid": quiet}, expect="chat_denied")
         lc = call("list_chats", {"limit": 100})
         vis = any(c["chat_jid"] == quiet for c in lc["chats"])
-        print(f"      visível em list_chats: {vis}")
+        print(f"      visible in list_chats: {vis}")
         if vis:
-            fails.append("chat negado visível em list_chats")
+            fails.append("denied chat visible in list_chats")
         sc = call("search_contacts", {"query": quiet.split("@")[0][-6:]})
         if any(x.get("dm_chat_jid") == quiet for x in sc["contacts"]):
-            fails.append("chat negado visível em search_contacts")
+            fails.append("denied chat visible in search_contacts")
     finally:
-        print(f"      repor: {'ok' if cli('allow', quiet) == 0 else 'FALHOU — repor à mão: wa-mcp chat allow'}")
+        print(f"      restore: {'ok' if cli('allow', quiet) == 0 else 'FAILED — restore by hand: wa-mcp chat allow'}")
     call("get_chat", {"chat_jid": quiet})
 else:
-    fails.append("CLI chat deny falhou")
+    fails.append("CLI chat deny failed")
 
 call("request_history_backfill", {"chat_jid": dm["chat_jid"] if dm else "x@s.whatsapp.net"}, expect="disabled")
 call("get_message", {"ref": "m_999999999"}, expect="not_found")
-print("\nFALHAS:" if fails else "\nsem falhas", *fails, sep="\n  ")
+print("\nFAILURES:" if fails else "\nno failures", *fails, sep="\n  ")

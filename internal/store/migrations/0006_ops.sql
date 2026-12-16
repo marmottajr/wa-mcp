@@ -1,9 +1,9 @@
--- 0006 — Etapa 5 (operação): índice em quoted_message_id, alertas persistentes e registo das execuções de backup.
+-- 0006 — Stage 5 (operation): index on quoted_message_id, persistent alerts and a log of backup runs.
 
--- Fusões/consultas "quem cita esta mensagem" sem varrimento completo (pendente da Etapa 3).
+-- Merges/queries "who quotes this message" without a full scan (pending from Stage 3).
 CREATE INDEX IF NOT EXISTS ix_msg_quoted_id ON messages(quoted_message_id) WHERE quoted_message_id IS NOT NULL;
 
--- Alertas: um aberto por código (reabrir = atualizar last_ts/count). Texto fixo, nunca conteúdo de mensagens.
+-- Alerts: one open per code (reopen = update last_ts/count). Fixed text, never message content.
 CREATE TABLE IF NOT EXISTS alerts (
   id           INTEGER PRIMARY KEY,
   code         TEXT NOT NULL,
@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS alerts (
 CREATE UNIQUE INDEX IF NOT EXISTS ux_alerts_open ON alerts(code) WHERE resolved_ts IS NULL;
 CREATE INDEX IF NOT EXISTS ix_alerts_ts ON alerts(first_ts);
 
--- Cada execução dos scripts de backup/restauro regista-se aqui (via `wa-mcp backup-report`).
+-- Each run of the backup/restore scripts is recorded here (via `wa-mcp backup-report`).
 CREATE TABLE IF NOT EXISTS backup_runs (
   id           INTEGER PRIMARY KEY,
   ts           INTEGER NOT NULL,

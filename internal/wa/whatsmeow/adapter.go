@@ -1,4 +1,4 @@
-// Package whatsmeow é o ÚNICO pacote que importa go.mau.fi/whatsmeow.
+// Package whatsmeow is the ONLY package that imports go.mau.fi/whatsmeow.
 package whatsmeow
 
 import (
@@ -39,10 +39,10 @@ type Adapter struct {
 	device  *store.Device
 	handler wa.Handler
 	cont    *sqlstore.Container
-	base    context.Context // vida do processo: o socket do whatsmeow fica ligado a este contexto
+	base    context.Context // process lifetime: the whatsmeow socket is bound to this context
 }
 
-// ConfigureDeviceProps aplica o perfil do dispositivo ANTES de emparelhar (§1.10).
+// ConfigureDeviceProps applies the device profile BEFORE pairing (§1.10).
 func ConfigureDeviceProps(o Options) {
 	store.SetOSInfo(o.DeviceName, [3]uint32{1, 0, 0})
 	if v, ok := waCompanionReg.DeviceProps_PlatformType_value[strings.ToUpper(o.PlatformType)]; ok {
@@ -50,13 +50,13 @@ func ConfigureDeviceProps(o Options) {
 	}
 	store.DeviceProps.RequireFullSync = proto.Bool(o.RequireFullSync)
 	h := store.DeviceProps.HistorySyncConfig
-	h.FullSyncDaysLimit = proto.Uint32(3650) // pedir o máximo (o telemóvel decide)
+	h.FullSyncDaysLimit = proto.Uint32(3650) // request the maximum (the phone decides)
 	h.FullSyncSizeMbLimit = proto.Uint32(10240)
 	h.StorageQuotaMb = proto.Uint32(10240)
 	h.RecentSyncDaysLimit = proto.Uint32(3650)
 }
 
-// New abre o session.db (já aberto como *sql.DB, driver "sqlite") e prepara o cliente.
+// New opens session.db (already opened as *sql.DB, driver "sqlite") and prepares the client.
 func New(ctx context.Context, sessionDB *sql.DB, o Options) (*Adapter, error) {
 	ConfigureDeviceProps(o)
 	log := o.Log
@@ -72,8 +72,8 @@ func New(ctx context.Context, sessionDB *sql.DB, o Options) (*Adapter, error) {
 		return nil, err
 	}
 	cli := whatsmeow.NewClient(dev, log.Sub("client"))
-	cli.EnableAutoReconnect = false // o supervisor faz backoff exponencial com jitter (§1.10)
-	cli.SynchronousAck = true       // ack só depois de gravado (sem perdas em kill -9)
+	cli.EnableAutoReconnect = false // the supervisor does exponential backoff with jitter (§1.10)
+	cli.SynchronousAck = true       // ack only after storing (no losses on kill -9)
 	cli.AutomaticMessageRerequestFromPhone = true
 	a := &Adapter{cli: cli, device: dev, cont: cont, base: ctx}
 	cli.AddEventHandler(a.dispatch)
@@ -104,9 +104,9 @@ func (a *Adapter) Version() string {
 	return "unknown"
 }
 
-// Connect: o contexto passado ao whatsmeow governa a VIDA do socket (handler queue, keepalive);
-// cancelá-lo após Connect() derruba a ligação logo a seguir (bug de 05/12: "disconnected" em
-// ciclo). Por isso usa-se o contexto do processo e o ctx do chamador só limita o tempo de ligar.
+// Connect: the context passed to whatsmeow governs the socket's LIFETIME (handler queue, keepalive);
+// cancelling it after Connect() drops the connection right afterwards (bug of 05/12: "disconnected" in
+// a loop). Hence the process context is used, and the caller's ctx only bounds the connect time.
 func (a *Adapter) Connect(ctx context.Context) error {
 	done := make(chan error, 1)
 	go func() { done <- a.cli.ConnectContext(a.base) }()
@@ -121,7 +121,7 @@ func (a *Adapter) Connect(ctx context.Context) error {
 
 func (a *Adapter) StartPairing(ctx context.Context) (<-chan wa.QRItem, error) {
 	if a.IsPaired() {
-		return nil, errors.New("já emparelhado")
+		return nil, errors.New("already paired")
 	}
 	ch, err := a.cli.GetQRChannel(ctx)
 	if err != nil {
@@ -157,13 +157,13 @@ func jidStr(j types.JID) string {
 	return j.ToNonAD().String()
 }
 
-// rawMessage é o formato persistido de events.Message: info (JSON) + mensagem (protobuf).
+// rawMessage is the persisted format of events.Message: info (JSON) + message (protobuf).
 type rawMessage struct {
 	Info       types.MessageInfo `json:"info"`
 	Message    []byte            `json:"message_pb"`
 	IsEdit     bool              `json:"is_edit,omitempty"`
 	RetryCount int               `json:"retry_count,omitempty"`
-	SentVia    string            `json:"sent_via,omitempty"` // "wa-mcp": enviada por este serviço (Etapa 4)
+	SentVia    string            `json:"sent_via,omitempty"` // "wa-mcp": sent by this service (Stage 4)
 }
 
 func (a *Adapter) emit(ev wa.Event) {
@@ -174,8 +174,8 @@ func (a *Adapter) emit(ev wa.Event) {
 		return
 	}
 	if err := h(context.Background(), ev); err != nil {
-		// Devolver erro não impede o ack da biblioteca; o handler é responsável por gravar
-		// de forma durável. Erros ficam no log do handler.
+		// Returning an error does not prevent the library's ack; the handler is responsible for storing
+		// durably. Errors go to the handler's log.
 		_ = err
 	}
 }
@@ -232,9 +232,9 @@ func (a *Adapter) dispatch(raw any) {
 			HistoryType: e.Data.GetSyncType().String(), HistoryChunk: int(e.Data.GetChunkOrder()), HistoryProgress: int(e.Data.GetProgress()),
 			HistoryConvs: len(e.Data.GetConversations()), HistoryMsgs: msgs})
 	case *events.QR:
-		// sem gravação
+		// not stored
 	default:
-		// Outros eventos (grupos, contactos, app-state, chamadas, fotos…) → raw_events "other".
+		// Other events (groups, contacts, app-state, calls, photos…) → raw_events "other".
 		b, err := json.Marshal(e)
 		if err != nil {
 			return
@@ -243,8 +243,8 @@ func (a *Adapter) dispatch(raw any) {
 	}
 }
 
-// contentMark: marca curta do conteúdo (protobuf) de uma mensagem; distingue o evento «só chave de remetente»
-// do evento com o conteúdo, que partilham o id.
+// contentMark: short mark of a message's content (protobuf); distinguishes the "sender key only" event
+// from the event with the content, which share the same id.
 func contentMark(pb []byte) string {
 	h := sha256.Sum256(pb)
 	return hex.EncodeToString(h[:8])

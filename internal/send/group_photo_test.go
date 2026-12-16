@@ -19,7 +19,7 @@ import (
 	"wa-mcp/internal/wa"
 )
 
-// Imagens de teste geradas em código (nada de ficheiros binários no repositório).
+// Test images generated in code (no binary files in the repository).
 
 func solid(w, h int, c color.Color) *image.NRGBA {
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
@@ -51,7 +51,7 @@ func encPNG(t *testing.T, img image.Image) []byte {
 
 func b64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
 
-// pngChunk monta um bloco PNG com CRC correto.
+// pngChunk builds a PNG chunk with a correct CRC.
 func pngChunk(typ string, data []byte) []byte {
 	var b bytes.Buffer
 	_ = binary.Write(&b, binary.BigEndian, uint32(len(data)))
@@ -64,7 +64,7 @@ func pngChunk(typ string, data []byte) []byte {
 	return b.Bytes()
 }
 
-// pngHeaderOnly: assinatura + IHDR (sem dados de imagem) — só serve para DecodeConfig.
+// pngHeaderOnly: signature + IHDR (no image data) — only useful for DecodeConfig.
 func pngHeaderOnly(w, h uint32) []byte {
 	ihdr := make([]byte, 13)
 	binary.BigEndian.PutUint32(ihdr[0:], w)
@@ -76,11 +76,11 @@ func pngHeaderOnly(w, h uint32) []byte {
 func decodeOut(t *testing.T, b []byte) image.Image {
 	t.Helper()
 	if len(b) > GroupPhotoMaxJPEG {
-		t.Fatalf("JPEG final com %d bytes (> %d)", len(b), GroupPhotoMaxJPEG)
+		t.Fatalf("final JPEG has %d bytes (> %d)", len(b), GroupPhotoMaxJPEG)
 	}
 	img, err := jpeg.Decode(bytes.NewReader(b))
 	if err != nil {
-		t.Fatalf("saída não é JPEG válido: %v", err)
+		t.Fatalf("output is not a valid JPEG: %v", err)
 	}
 	return img
 }
@@ -92,50 +92,50 @@ func near(c color.Color, r, g, b uint8) bool {
 }
 
 func TestGroupPhotoProcessing(t *testing.T) {
-	// não quadrada → recorte central + 640×640
+	// non-square → centred crop + 640×640
 	wide := image.NewNRGBA(image.Rect(0, 0, 1800, 900))
 	for y := 0; y < 900; y++ {
 		for x := 0; x < 1800; x++ {
-			c := color.NRGBA{0, 200, 0, 255} // centro verde
+			c := color.NRGBA{0, 200, 0, 255} // green centre
 			if x < 450 {
-				c = color.NRGBA{0, 0, 220, 255} // faixa esquerda azul (cortada)
+				c = color.NRGBA{0, 0, 220, 255} // blue left strip (cropped)
 			} else if x >= 1350 {
-				c = color.NRGBA{220, 0, 0, 255} // faixa direita vermelha (cortada)
+				c = color.NRGBA{220, 0, 0, 255} // red right strip (cropped)
 			}
 			wide.Set(x, y, c)
 		}
 	}
 	p, err := processGroupPhoto(b64(encJPEG(t, wide)), "image/jpeg", 0)
 	if err != nil {
-		t.Fatalf("jpeg largo: %+v", err)
+		t.Fatalf("wide jpeg: %+v", err)
 	}
 	out := decodeOut(t, p.JPEG)
 	if b := out.Bounds(); b.Dx() != 640 || b.Dy() != 640 || p.Info.Width != 640 || p.Info.Height != 640 {
-		t.Fatalf("dimensões: %v %+v", out.Bounds(), p.Info)
+		t.Fatalf("dimensions: %v %+v", out.Bounds(), p.Info)
 	}
 	for _, pt := range []image.Point{{40, 320}, {320, 320}, {600, 320}} {
 		if !near(out.At(pt.X, pt.Y), 0, 200, 0) {
-			t.Fatalf("recorte central: pixel %v = %v (esperado verde)", pt, out.At(pt.X, pt.Y))
+			t.Fatalf("centre crop: pixel %v = %v (expected green)", pt, out.At(pt.X, pt.Y))
 		}
 	}
 	if p.Info.Bytes != len(p.JPEG) || p.Info.SHA256 != sha256Hex(p.JPEG) || p.InputSHA == p.Info.SHA256 || len(p.InputSHA) != 64 {
-		t.Fatalf("metadados: %+v in=%s", p.Info, p.InputSHA)
+		t.Fatalf("metadata: %+v in=%s", p.Info, p.InputSHA)
 	}
 
-	// pequena: não é ampliada (só recortada ao quadrado)
+	// small: not upscaled (only cropped to a square)
 	p, err = processGroupPhoto(b64(encPNG(t, solid(150, 100, color.NRGBA{10, 20, 200, 255}))), "image/png", 0)
 	if err != nil || p.Info.Width != 100 || p.Info.Height != 100 {
-		t.Fatalf("pequena: %+v %+v", p, err)
+		t.Fatalf("small: %+v %+v", p, err)
 	}
 	if b := decodeOut(t, p.JPEG).Bounds(); b.Dx() != 100 || b.Dy() != 100 {
-		t.Fatalf("pequena ampliada: %v", b)
+		t.Fatalf("small image upscaled: %v", b)
 	}
 
-	// PNG transparente → JPEG com fundo branco
+	// transparent PNG → JPEG with white background
 	tr := image.NewNRGBA(image.Rect(0, 0, 200, 200))
 	for y := 0; y < 200; y++ {
 		for x := 100; x < 200; x++ {
-			tr.Set(x, y, color.NRGBA{220, 0, 0, 255}) // metade direita vermelha; esquerda totalmente transparente
+			tr.Set(x, y, color.NRGBA{220, 0, 0, 255}) // red right half; left fully transparent
 		}
 	}
 	p, err = processGroupPhoto(b64(encPNG(t, tr)), "image/png", 0)
@@ -144,10 +144,10 @@ func TestGroupPhotoProcessing(t *testing.T) {
 	}
 	out = decodeOut(t, p.JPEG)
 	if !near(out.At(20, 100), 255, 255, 255) || !near(out.At(180, 100), 220, 0, 0) {
-		t.Fatalf("transparência: %v / %v", out.At(20, 100), out.At(180, 100))
+		t.Fatalf("transparency: %v / %v", out.At(20, 100), out.At(180, 100))
 	}
 
-	// ruído (o pior caso para JPEG): a qualidade desce (e, no limite, o lado) até caber em 150 KB
+	// noise (the worst case for JPEG): the quality drops (and, at the limit, the side) until it fits in 150 KB
 	rnd := rand.New(rand.NewSource(1))
 	noise := image.NewNRGBA(image.Rect(0, 0, 900, 900))
 	rnd.Read(noise.Pix)
@@ -156,22 +156,22 @@ func TestGroupPhotoProcessing(t *testing.T) {
 	}
 	p, err = processGroupPhoto(b64(encPNG(t, noise)), "image/png", 4<<20)
 	if err != nil {
-		t.Fatalf("ruído: %+v", err)
+		t.Fatalf("noise: %+v", err)
 	}
 	if b := decodeOut(t, p.JPEG).Bounds(); b.Dx() != p.Info.Width || b.Dx() != b.Dy() || p.Info.Width > GroupPhotoSide || p.Info.Bytes > GroupPhotoMaxJPEG {
-		t.Fatalf("ruído: %v %+v", b, p.Info)
+		t.Fatalf("noise: %v %+v", b, p.Info)
 	}
 
-	// metadados (EXIF) não sobrevivem: o JPEG final é reencodado
+	// metadata (EXIF) does not survive: the final JPEG is re-encoded
 	src := encJPEG(t, solid(300, 300, color.NRGBA{100, 100, 100, 255}))
 	exif := append([]byte{0xFF, 0xE1, 0x00, 0x16}, append([]byte("Exif\x00\x00"), []byte("GPS-SECRETO-12345")[:14]...)...)
 	withExif := append(append(append([]byte{}, src[:2]...), exif...), src[2:]...)
 	p, err = processGroupPhoto(b64(withExif), "image/jpeg", 0)
 	if err != nil {
-		t.Fatalf("jpeg com exif: %+v", err)
+		t.Fatalf("jpeg with exif: %+v", err)
 	}
 	if bytes.Contains(p.JPEG, []byte("Exif")) || bytes.Contains(p.JPEG, []byte("GPS-SECRETO")) {
-		t.Fatal("metadados EXIF no JPEG final")
+		t.Fatal("EXIF metadata in final JPEG")
 	}
 }
 
@@ -188,42 +188,42 @@ func TestGroupPhotoValidation(t *testing.T) {
 	}{
 		{"mime gif", b64(gif), "image/gif", 0, "image_mime_unsupported"},
 		{"mime webp", b64(webp), "image/webp", 0, "image_mime_unsupported"},
-		{"mime vazio", b64(okPNG), "", 0, "image_mime_unsupported"},
+		{"empty mime", b64(okPNG), "", 0, "image_mime_unsupported"},
 		{"png declarado jpeg", b64(okPNG), "image/jpeg", 0, "image_mime_mismatch"},
-		{"jpeg declarado png", b64(okJPEG), "image/png", 0, "image_mime_mismatch"},
-		{"gif declarado png", b64(gif), "image/png", 0, "image_mime_unsupported"},
-		{"webp declarado jpeg", b64(webp), "image/jpeg", 0, "image_mime_unsupported"},
+		{"jpeg declared png", b64(okJPEG), "image/png", 0, "image_mime_mismatch"},
+		{"gif declared png", b64(gif), "image/png", 0, "image_mime_unsupported"},
+		{"webp declared jpeg", b64(webp), "image/jpeg", 0, "image_mime_unsupported"},
 		{"png animado", b64(apng), "image/png", 0, "image_mime_unsupported"},
-		{"base64 inválido", "isto não é base64!!", "image/png", 0, "image_base64_invalid"},
-		{"base64 vazio", "", "image/png", 0, "image_base64_invalid"},
-		{"não é imagem", b64([]byte("texto qualquer, sem bytes mágicos de imagem")), "image/png", 0, "image_decode_failed"},
-		{"jpeg truncado", b64(okJPEG[:len(okJPEG)/2]), "image/jpeg", 0, "image_decode_failed"},
-		{"bytes acima do limite", b64(okPNG), "image/png", int64(len(okPNG) - 1), "image_too_large"},
-		// o tamanho do base64 é verificado ANTES de decodificar: lixo enorme → image_too_large, não base64_invalid
-		{"base64 acima do limite", strings.Repeat("!", 5000), "image/png", 1000, "image_too_large"},
-		{"pequena demais", b64(encPNG(t, solid(GroupPhotoMinSide-1, 300, color.White))), "image/png", 0, "image_dimensions"},
-		{"lado acima do máximo", b64(pngHeaderOnly(GroupPhotoMaxSide+1, 100)), "image/png", 0, "image_dimensions"},
-		// 7000×7000 = 49 MP: recusada pelo cabeçalho, sem nunca decodificar (o ficheiro nem tem dados de imagem)
-		{"bomba de descompressão", b64(pngHeaderOnly(7000, 7000)), "image/png", 0, "image_dimensions"},
+		{"invalid base64", "isto não é base64!!", "image/png", 0, "image_base64_invalid"},
+		{"empty base64", "", "image/png", 0, "image_base64_invalid"},
+		{"not an image", b64([]byte("texto qualquer, sem bytes mágicos de imagem")), "image/png", 0, "image_decode_failed"},
+		{"truncated jpeg", b64(okJPEG[:len(okJPEG)/2]), "image/jpeg", 0, "image_decode_failed"},
+		{"bytes over the limit", b64(okPNG), "image/png", int64(len(okPNG) - 1), "image_too_large"},
+		// the base64 size is checked BEFORE decoding: huge garbage → image_too_large, not base64_invalid
+		{"base64 over the limit", strings.Repeat("!", 5000), "image/png", 1000, "image_too_large"},
+		{"too small", b64(encPNG(t, solid(GroupPhotoMinSide-1, 300, color.White))), "image/png", 0, "image_dimensions"},
+		{"side over the maximum", b64(pngHeaderOnly(GroupPhotoMaxSide+1, 100)), "image/png", 0, "image_dimensions"},
+		// 7000×7000 = 49 MP: rejected from the header, without ever decoding (the file has no image data at all)
+		{"decompression bomb", b64(pngHeaderOnly(7000, 7000)), "image/png", 0, "image_dimensions"},
 	} {
 		_, err := processGroupPhoto(c.b64, c.mime, c.max)
 		if code(err) != "invalid_argument" || err.Rule != c.rule {
-			t.Fatalf("%s: esperado invalid_argument/%s, veio %+v", c.name, c.rule, err)
+			t.Fatalf("%s: expected invalid_argument/%s, got %+v", c.name, c.rule, err)
 		}
 		if c.name == "png animado" && err.Extra["reason"] != "animated" {
-			t.Fatalf("png animado: %+v", err.Extra)
+			t.Fatalf("animated png: %+v", err.Extra)
 		}
 		if c.name == "png declarado jpeg" && (err.Extra["detected"] != "image/png" || err.Extra["declared"] != "image/jpeg") {
 			t.Fatalf("mismatch: %+v", err.Extra)
 		}
 	}
-	// o cabeçalho de 7000×7000 é válido para DecodeConfig (confirma que o teste exercita o limite e não um erro de parsing)
+	// the 7000×7000 header is valid for DecodeConfig (confirms the test exercises the limit and not a parsing error)
 	if cfg, err := png.DecodeConfig(bytes.NewReader(pngHeaderOnly(7000, 7000))); err != nil || cfg.Width != 7000 {
-		t.Fatalf("cabeçalho sintético: %+v %v", cfg, err)
+		t.Fatalf("synthetic header: %+v %v", cfg, err)
 	}
 }
 
-// ---------- serviço (guardas) ----------
+// ---------- service (guards) ----------
 
 func photoReq(t *testing.T, kind string, img []byte, mime string) GroupRequest {
 	r := greq(kind)
@@ -246,48 +246,48 @@ func TestGroupSetPhotoFlow(t *testing.T) {
 		t.Fatalf("set_photo: %+v %v", res, err)
 	}
 	if len(e.fg.photos) != 1 || len(e.fg.photos[0]) != res.Image.Bytes || sha256Hex(e.fg.photos[0]) != res.Image.SHA256 {
-		t.Fatalf("o cliente não recebeu o JPEG processado: %v", e.fg.calls)
+		t.Fatalf("client did not receive the processed JPEG: %v", e.fg.calls)
 	}
 	decodeOut(t, e.fg.photos[0])
-	// auditoria: só sha256 e tamanho; nunca bytes/base64
+	// audit: only sha256 and size; never bytes/base64
 	var kind, sha, preview, outcome string
 	var n int
 	if err := e.db.QueryRow(`SELECT content_kind, content_sha256, bytes, content_preview, outcome FROM send_audit WHERE id=?`, res.AuditID).
 		Scan(&kind, &sha, &n, &preview, &outcome); err != nil {
 		t.Fatal(err)
 	}
-	if kind != GroupKindSetPhoto || sha != res.Image.SHA256 || n != res.Image.Bytes || outcome != "sent" || !strings.HasPrefix(preview, "[foto do grupo: 640x640") {
-		t.Fatalf("auditoria: %s %s %d %q %s", kind, sha, n, preview, outcome)
+	if kind != GroupKindSetPhoto || sha != res.Image.SHA256 || n != res.Image.Bytes || outcome != "sent" || !strings.HasPrefix(preview, "[group photo: 640x640") {
+		t.Fatalf("audit: %s %s %d %q %s", kind, sha, n, preview, outcome)
 	}
 	probe := r.ImageBase64[20:60]
 	var leaked int
 	_ = e.db.QueryRow(`SELECT (SELECT COUNT(*) FROM send_audit WHERE content_preview LIKE '%'||?||'%' OR targets LIKE '%'||?||'%')
 		+ (SELECT COUNT(*) FROM outbox WHERE result_json LIKE '%'||?||'%')`, probe, probe, probe).Scan(&leaked)
 	if leaked != 0 {
-		t.Fatal("base64 da imagem gravado na base de dados")
+		t.Fatal("image base64 stored in the database")
 	}
 
-	// remover: SetGroupPhoto(nil)
+	// remove: SetGroupPhoto(nil)
 	res, err = e.gs.Execute(ctx, photoReq(t, GroupKindRemovePhoto, nil, ""))
 	if err != nil || res.Status != "done" || res.PictureID != "remove" || res.Image != nil {
 		t.Fatalf("remove_photo: %+v %v", res, err)
 	}
 	if len(e.fg.photos) != 2 || e.fg.photos[1] != nil || e.fg.calls[1] != "photo:remove" {
-		t.Fatalf("remove devia chamar com nil: %v", e.fg.calls)
+		t.Fatalf("remove should call with nil: %v", e.fg.calls)
 	}
-	// imagem não é aceite em outras operações
+	// image is not accepted in other operations
 	rn := greq(GroupKindSetName)
 	rn.Name, rn.ImageBase64, rn.ImageMime = "X", b64(img), "image/png"
 	if _, err := e.gs.Execute(ctx, rn); code(err) != "invalid_argument" || err.Rule != "image_not_allowed" {
-		t.Fatalf("imagem em set_name: %+v", err)
+		t.Fatalf("image in set_name: %+v", err)
 	}
-	// imagem inválida: bloqueada e auditada, sem chamar o WhatsApp
+	// invalid image: blocked and audited, without calling WhatsApp
 	before := e.fg.n()
 	if _, err := e.gs.Execute(ctx, photoReq(t, GroupKindSetPhoto, img, "image/jpeg")); code(err) != "invalid_argument" || err.Rule != "image_mime_mismatch" {
 		t.Fatalf("mismatch: %+v", err)
 	}
 	if e.fg.n() != before || auditRows(t, e, `outcome='blocked' AND block_reason='invalid_argument:image_mime_mismatch' AND content_kind='group_set_photo'`) != 1 {
-		t.Fatalf("imagem inválida: calls=%v", e.fg.calls)
+		t.Fatalf("invalid image: calls=%v", e.fg.calls)
 	}
 }
 
@@ -305,28 +305,28 @@ func TestGroupPhotoDryRunNeverCallsWhatsApp(t *testing.T) {
 	if res, err := e.gs.Execute(ctx, rr); err != nil || res.Status != "would_apply" {
 		t.Fatalf("dry_run remove: %+v %v", res, err)
 	}
-	// dono membro (pelo arquivo): como set_name, o dry_run não sabe se o grupo está trancado → passa com admin_check=archive
+	// owner is a member (per the archive): as with set_name, dry_run does not know whether the group is locked → passes with admin_check=archive
 	if _, err := e.db.Exec(`INSERT INTO chat_participants(chat_id,jid,role) VALUES((SELECT id FROM chats WHERE jid=?),?,'member')`, group, ownPN); err != nil {
 		t.Fatal(err)
 	}
 	if res, err := e.gs.Execute(ctx, r); err != nil || res.AdminCheck != "archive" {
-		t.Fatalf("dry_run membro: %+v %v", res, err)
+		t.Fatalf("dry_run member: %+v %v", res, err)
 	}
-	// dry_run também valida a imagem
+	// dry_run also validates the image
 	bad := r
 	bad.ImageMime = "image/png"
 	if _, err := e.gs.Execute(ctx, bad); code(err) != "invalid_argument" || err.Rule != "image_mime_mismatch" {
-		t.Fatalf("dry_run com imagem inválida: %+v", err)
+		t.Fatalf("dry_run with invalid image: %+v", err)
 	}
 	if e.fg.n() != 0 || e.fg.stateCalls != 0 || auditRows(t, e, "1=1") != 0 {
-		t.Fatalf("dry_run chamou o WhatsApp ou auditou: %v state=%d", e.fg.calls, e.fg.stateCalls)
+		t.Fatalf("dry_run called WhatsApp or audited: %v state=%d", e.fg.calls, e.fg.stateCalls)
 	}
 }
 
 func TestGroupPhotoGuards(t *testing.T) {
 	ctx := context.Background()
 	img := encPNG(t, solid(300, 300, color.NRGBA{1, 1, 1, 255}))
-	// kill switch: as duas ações, também em dry_run
+	// kill switch: both actions, also in dry_run
 	e := setupGroups(t)
 	if _, err := e.ks.Engage(ctx, "read_only", "teste", "cli"); err != nil {
 		t.Fatal(err)
@@ -341,19 +341,19 @@ func TestGroupPhotoGuards(t *testing.T) {
 		}
 	}
 	if e.fg.n() != 0 || e.fg.stateCalls != 0 {
-		t.Fatalf("kill switch não bloqueou: %v", e.fg.calls)
+		t.Fatalf("kill switch did not block: %v", e.fg.calls)
 	}
-	// lista de exclusão (mcp_denied) no grupo
+	// exclusion list (mcp_denied) on the group
 	e = setupGroups(t)
 	if _, err := e.db.Exec(`UPDATE chats SET mcp_denied=1 WHERE jid=?`, group); err != nil {
 		t.Fatal(err)
 	}
 	for _, r := range []GroupRequest{photoReq(t, GroupKindSetPhoto, img, "image/png"), photoReq(t, GroupKindRemovePhoto, nil, "")} {
 		if _, err := e.gs.Execute(ctx, r); code(err) != "chat_denied" {
-			t.Fatalf("grupo excluído %s: %+v", r.Kind, err)
+			t.Fatalf("excluded group %s: %+v", r.Kind, err)
 		}
 	}
-	// group_jid inválido / desconhecido; groups.enabled=false
+	// invalid / unknown group_jid; groups.enabled=false
 	e = setupGroups(t)
 	r := photoReq(t, GroupKindRemovePhoto, nil, "")
 	r.GroupJID = known(1)
@@ -362,35 +362,35 @@ func TestGroupPhotoGuards(t *testing.T) {
 	}
 	r.GroupJID = "120363000000000099@g.us"
 	if _, err := e.gs.Execute(ctx, r); code(err) != "not_found" {
-		t.Fatalf("grupo desconhecido: %+v", err)
+		t.Fatalf("unknown group: %+v", err)
 	}
 	e.gs.Cfg.Enabled = false
 	if _, err := e.gs.Execute(ctx, photoReq(t, GroupKindRemovePhoto, nil, "")); code(err) != "disabled" {
-		t.Fatalf("groups desligado: %+v", err)
+		t.Fatalf("groups disabled: %+v", err)
 	}
 	e.gs.Cfg.Enabled = true
-	// admin: grupo trancado e dono sem admin → not_group_admin; fora do grupo → not_in_group
+	// admin: locked group and owner without admin → not_group_admin; outside the group → not_in_group
 	e.fg.state.Participants[0].IsAdmin = false
 	e.fg.state.Locked = true
 	for _, r := range []GroupRequest{photoReq(t, GroupKindSetPhoto, img, "image/png"), photoReq(t, GroupKindRemovePhoto, nil, "")} {
 		if _, err := e.gs.Execute(ctx, r); code(err) != "not_group_admin" || err.Rule != "group_locked" {
-			t.Fatalf("%s sem admin: %+v", r.Kind, err)
+			t.Fatalf("%s without admin: %+v", r.Kind, err)
 		}
 	}
 	e.fg.state.Participants = e.fg.state.Participants[1:]
 	if _, err := e.gs.Execute(ctx, photoReq(t, GroupKindSetPhoto, img, "image/png")); code(err) != "not_in_group" {
-		t.Fatalf("fora do grupo: %+v", err)
+		t.Fatalf("not in the group: %+v", err)
 	}
 	if e.fg.n() != 0 {
-		t.Fatalf("guardas deixaram chegar ao WhatsApp: %v", e.fg.calls)
+		t.Fatalf("guards let calls reach WhatsApp: %v", e.fg.calls)
 	}
-	// grupo não trancado: membro comum pode (igual a set_name)
+	// unlocked group: a regular member may (same as set_name)
 	e = setupGroups(t)
 	e.fg.state.Participants[0].IsAdmin = false
 	if _, err := e.gs.Execute(ctx, photoReq(t, GroupKindRemovePhoto, nil, "")); err != nil {
-		t.Fatalf("grupo aberto: %v", err)
+		t.Fatalf("unlocked group: %v", err)
 	}
-	// recusa da imagem pelo WhatsApp → invalid_argument/invalid_image (não ativa o kill switch automático)
+	// image rejected by WhatsApp → invalid_argument/invalid_image (does not trigger the automatic kill switch)
 	e.fg.callErr = fmt.Errorf("%w: 406", wa.ErrGroupInvalidImage)
 	for i := 0; i < 3; i++ {
 		if _, err := e.gs.Execute(ctx, photoReq(t, GroupKindSetPhoto, img, "image/png")); code(err) != "invalid_argument" || err.Rule != "invalid_image" {
@@ -398,10 +398,10 @@ func TestGroupPhotoGuards(t *testing.T) {
 		}
 	}
 	if st, _ := e.ks.Get(ctx); st.State != "off" {
-		t.Fatalf("kill switch ativado por recusa de imagem: %+v", st)
+		t.Fatalf("kill switch triggered by image rejection: %+v", st)
 	}
 	if n := auditRows(t, e, `outcome='failed' AND block_reason='invalid_image' AND content_kind='group_set_photo'`); n != 3 {
-		t.Fatalf("auditoria invalid_image = %d", n)
+		t.Fatalf("invalid_image audit = %d", n)
 	}
 }
 
@@ -414,29 +414,29 @@ func TestGroupPhotoIdempotency(t *testing.T) {
 	r.ClientRequestID = "p-1"
 	a, err := e.gs.Execute(ctx, r)
 	if err != nil || a.Duplicate {
-		t.Fatalf("1.º: %+v %v", a, err)
+		t.Fatalf("1st: %+v %v", a, err)
 	}
 	b, err := e.gs.Execute(ctx, r)
 	if err != nil || !b.Duplicate || b.AuditID != a.AuditID || b.PictureID != a.PictureID || b.Image == nil || b.Image.SHA256 != a.Image.SHA256 {
-		t.Fatalf("repetição: %+v %v", b, err)
+		t.Fatalf("repeat: %+v %v", b, err)
 	}
 	if e.fg.n() != 1 || auditRows(t, e, "1=1") != 1 {
-		t.Fatalf("repetição chamou o WhatsApp: %v", e.fg.calls)
+		t.Fatalf("repeat called WhatsApp: %v", e.fg.calls)
 	}
-	// mesmo id, outra imagem → duplicate_request
+	// same id, different image → duplicate_request
 	r2 := photoReq(t, GroupKindSetPhoto, imgB, "image/png")
 	r2.ClientRequestID = "p-1"
 	if _, err := e.gs.Execute(ctx, r2); code(err) != "duplicate_request" {
-		t.Fatalf("outra imagem: %+v", err)
+		t.Fatalf("different image: %+v", err)
 	}
-	// mesmo id, outra ação → duplicate_request
+	// same id, different action → duplicate_request
 	r3 := photoReq(t, GroupKindRemovePhoto, nil, "")
 	r3.ClientRequestID = "p-1"
 	if _, err := e.gs.Execute(ctx, r3); code(err) != "duplicate_request" {
-		t.Fatalf("outra ação: %+v", err)
+		t.Fatalf("different action: %+v", err)
 	}
 	if e.fg.n() != 1 {
-		t.Fatalf("conflitos chegaram ao WhatsApp: %v", e.fg.calls)
+		t.Fatalf("conflicts reached WhatsApp: %v", e.fg.calls)
 	}
 }
 
@@ -447,7 +447,7 @@ func TestGroupPhotoLimits(t *testing.T) {
 	e.gs.Cfg.Limits.PhotoPerHour = 2
 	q0 := e.gs.quota(ctx)
 	if q0.PhotoHourRemaining != 2 || q0.PhotoDayRemaining != 20 {
-		t.Fatalf("quota inicial: %+v", q0)
+		t.Fatalf("initial quota: %+v", q0)
 	}
 	for _, r := range []GroupRequest{photoReq(t, GroupKindSetPhoto, img, "image/png"), photoReq(t, GroupKindRemovePhoto, nil, "")} {
 		if _, err := e.gs.Execute(ctx, r); err != nil {
@@ -456,41 +456,41 @@ func TestGroupPhotoLimits(t *testing.T) {
 	}
 	q := e.gs.quota(ctx)
 	if q.PhotoHourRemaining != 0 || q.PhotoDayRemaining != 18 || q.OpsHourRemaining != q0.OpsHourRemaining-2 {
-		t.Fatalf("quota depois de 2 (conta também nas operações gerais): %+v", q)
+		t.Fatalf("quota after 2 (also counts towards general operations): %+v", q)
 	}
 	_, err := e.gs.Execute(ctx, photoReq(t, GroupKindSetPhoto, img, "image/png"))
 	if code(err) != "rate_limited" || err.Rule != "group_photo_per_hour" || err.RetryAfter < 1 {
-		t.Fatalf("photo/hora: %+v", err)
+		t.Fatalf("photo/hour: %+v", err)
 	}
-	// outras operações de grupo continuam
+	// other group operations still work
 	rn := greq(GroupKindSetName)
 	rn.Name = "Outro nome"
 	if _, err := e.gs.Execute(ctx, rn); err != nil {
-		t.Fatalf("set_name travado pelo limite de fotos: %v", err)
+		t.Fatalf("set_name blocked by the photo limit: %v", err)
 	}
 	e.advance(time.Hour + time.Minute)
 	if _, err := e.gs.Execute(ctx, photoReq(t, GroupKindRemovePhoto, nil, "")); err != nil {
-		t.Fatalf("janela reaberta: %v", err)
+		t.Fatalf("window reopened: %v", err)
 	}
-	// por dia
+	// per day
 	e = setupGroups(t)
 	e.gs.Cfg.Limits.PhotoPerDay = 1
 	if _, err := e.gs.Execute(ctx, photoReq(t, GroupKindRemovePhoto, nil, "")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.gs.Execute(ctx, photoReq(t, GroupKindRemovePhoto, nil, "")); code(err) != "rate_limited" || err.Rule != "group_photo_per_day" {
-		t.Fatalf("photo/dia: %+v", err)
+		t.Fatalf("photo/day: %+v", err)
 	}
-	// e o limite geral de operações também se aplica às fotos
+	// and the general operations limit also applies to photos
 	e = setupGroups(t)
 	e.gs.Cfg.Limits.OpsPerHour = 1
 	if _, err := e.gs.Execute(ctx, rn); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.gs.Execute(ctx, photoReq(t, GroupKindRemovePhoto, nil, "")); code(err) != "rate_limited" || err.Rule != "group_ops_per_hour" {
-		t.Fatalf("ops/hora com foto: %+v", err)
+		t.Fatalf("ops/hour with photo: %+v", err)
 	}
 	if rep := e.gs.Report(ctx); rep.Limits.PhotoPerHour != 5 || rep.Limits.PhotoPerDay != 20 {
-		t.Fatalf("relatório: %+v", rep.Limits)
+		t.Fatalf("report: %+v", rep.Limits)
 	}
 }

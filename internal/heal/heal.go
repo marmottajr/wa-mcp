@@ -1,22 +1,22 @@
-// Package heal recupera mensagens que chegaram ao serviço mas não foram arquivadas.
+// Package heal recovers messages that reached the service but were not archived.
 //
-// Origem do problema (07/12/2026): numa mensagem de grupo o WhatsApp entrega duas cifras com o mesmo id —
-// a chave de remetente (SKDM, "pkmsg") e o conteúdo ("skmsg"). A biblioteca emite um evento por cifra e o bruto
-// deduplicava eventos de mensagem só por (chat, remetente, id): o evento da chave chegava primeiro e o do conteúdo
-// era descartado. Corrigido em raw.naturalKey; o que já se perdeu fica como evento «só chave» sem mensagem
-// correspondente — este pacote encontra-o e pede ao telemóvel principal (nunca a terceiros) o histórico recente
-// desse chat, ancorado na mensagem em falta. As respostas entram pelo caminho normal do history sync.
+// Origin of the problem (07/12/2026): for a group message WhatsApp delivers two ciphertexts with the same id —
+// the sender key (SKDM, "pkmsg") and the content ("skmsg"). The library emits one event per ciphertext and the raw store
+// deduplicated message events only by (chat, sender, id): the key event arrived first and the content event
+// was discarded. Fixed in raw.naturalKey; what was already lost remains as a «key only» event with no matching
+// message — this package finds it and asks the primary phone (never third parties) for the recent history
+// of that chat, anchored on the missing message. The responses come in through the normal history sync path.
 //
-// Cada pedido aparece no iPhone como «sincronização» (e, se não terminar, «sincronização interrompida»), por isso
-// os pedidos são poucos e estritamente limitados (correção de 11/12/2026, DECISIONS n.º 85):
-//   - no máximo 3 pedidos por mensagem em falta (chave chat+id, sync_state heal3-try:<hash>), verificado ANTES de
-//     enviar; só conta um pedido enviado com sucesso; ao fim de 3 a mensagem fica tratada e nunca mais é pedida;
-//   - no máximo 3 pedidos por chat em 7 dias (sync_state heal3-chat:<hash>), para chats que nunca respondem;
-//   - um ciclo a cada 12 h (WA_MCP_HEAL_INTERVAL, mínimo 1 h), no máximo 5 chats por ciclo (WA_MCP_HEAL_MAX_CHATS);
-//   - o instante do último ciclo fica em sync_state (heal-last-run): reiniciar não provoca um ciclo extra.
+// Each request shows up on the phone as «sincronização» ("syncing"; and, if it does not finish, «sincronização
+// interrompida», "sync interrupted"), so requests are few and strictly limited (fix of 11/12/2026, DECISIONS no. 85):
+//   - at most 3 requests per missing message (key chat+id, sync_state heal3-try:<hash>), checked BEFORE
+//     sending; only a successfully sent request counts; after 3 the message is marked handled and never requested again;
+//   - at most 3 requests per chat in 7 days (sync_state heal3-chat:<hash>), for chats that never respond;
+//   - one cycle every 12 h (WA_MCP_HEAL_INTERVAL, minimum 1 h), at most 5 chats per cycle (WA_MCP_HEAL_MAX_CHATS);
+//   - the time of the last cycle is kept in sync_state (heal-last-run): restarting does not cause an extra cycle.
 //
-// As chaves antigas heal2-try:<chat> (contador por chat, cumulativo, que não impedia o envio) já não são lidas nem
-// escritas; ficam no banco tal como estão. heal2:<chat> (último evento bruto tratado) continua em uso.
+// The old heal2-try:<chat> keys (per-chat counter, cumulative, which did not block sending) are no longer read or
+// written; they stay in the database as they are. heal2:<chat> (last raw event handled) is still in use.
 package heal
 
 import (
@@ -37,18 +37,18 @@ import (
 )
 
 const (
-	// DefaultInterval entre ciclos (antes 1 h).
+	// DefaultInterval between cycles (previously 1 h).
 	DefaultInterval = 12 * time.Hour
-	// MinInterval: abaixo disto o valor configurado é subido para o mínimo (evita rajadas de pedidos ao telemóvel).
+	// MinInterval: below this the configured value is raised to the minimum (avoids bursts of requests to the phone).
 	MinInterval = time.Hour
-	// DefaultMaxChats por ciclo (antes 15).
+	// DefaultMaxChats per cycle (previously 15).
 	DefaultMaxChats = 5
-	// MaxMaxChats: teto do valor configurável.
+	// MaxMaxChats: cap on the configurable value.
 	MaxMaxChats = 50
 
-	// maxMsgTries: pedidos enviados por mensagem em falta (chat + id).
+	// maxMsgTries: requests sent per missing message (chat + id).
 	maxMsgTries = 3
-	// maxChatRequests pedidos por chat em chatWindow.
+	// maxChatRequests requests per chat in chatWindow.
 	maxChatRequests = 3
 	chatWindow      = 7 * 24 * time.Hour
 
@@ -63,7 +63,7 @@ type Requester interface {
 	RequestHistory(ctx context.Context, chatJID, anchorID, anchorSender string, anchorFromMe bool, anchorTS int64, count int) error
 }
 
-// Orphan — evento de mensagem «só chave» sem mensagem arquivada com o mesmo id.
+// Orphan — a «key only» message event with no archived message with the same id.
 type Orphan struct {
 	RawID    int64
 	ChatJID  string
@@ -78,11 +78,11 @@ type Worker struct {
 	Dec       Decoder
 	Req       Requester
 	Connected func() bool
-	Window    time.Duration // só eventos recentes; 14 dias
-	Interval  time.Duration // entre ciclos; 12 h (DefaultInterval)
-	Startup   time.Duration // espera após arrancar, se o último ciclo foi há >= Interval (ou nunca); 3 min
-	Gap       time.Duration // entre pedidos; 30 s
-	MaxChats  int           // pedidos por ciclo; 5 (DefaultMaxChats)
+	Window    time.Duration // recent events only; 14 days
+	Interval  time.Duration // between cycles; 12 h (DefaultInterval)
+	Startup   time.Duration // wait after startup, if the last cycle was >= Interval ago (or never); 3 min
+	Gap       time.Duration // between requests; 30 s
+	MaxChats  int           // requests per cycle; 5 (DefaultMaxChats)
 	Now       func() time.Time
 	Log       *slog.Logger
 }
@@ -111,8 +111,8 @@ func (w *Worker) defaults() {
 	}
 }
 
-// ParseInterval interpreta WA_MCP_HEAL_INTERVAL (time.ParseDuration). Vazio → DefaultInterval sem aviso.
-// Inválido ou ≤ 0 → DefaultInterval e aviso; abaixo de MinInterval → MinInterval e aviso. warn vazio = sem aviso.
+// ParseInterval parses WA_MCP_HEAL_INTERVAL (time.ParseDuration). Empty → DefaultInterval without a warning.
+// Invalid or ≤ 0 → DefaultInterval and a warning; below MinInterval → MinInterval and a warning. Empty warn = no warning.
 func ParseInterval(v string) (d time.Duration, warn string) {
 	v = strings.TrimSpace(v)
 	if v == "" {
@@ -120,16 +120,16 @@ func ParseInterval(v string) (d time.Duration, warn string) {
 	}
 	d, err := time.ParseDuration(v)
 	if err != nil || d <= 0 {
-		return DefaultInterval, fmt.Sprintf("WA_MCP_HEAL_INTERVAL inválido; a usar %s", DefaultInterval)
+		return DefaultInterval, fmt.Sprintf("invalid WA_MCP_HEAL_INTERVAL; using %s", DefaultInterval)
 	}
 	if d < MinInterval {
-		return MinInterval, fmt.Sprintf("WA_MCP_HEAL_INTERVAL abaixo do mínimo; a usar %s", MinInterval)
+		return MinInterval, fmt.Sprintf("WA_MCP_HEAL_INTERVAL below the minimum; using %s", MinInterval)
 	}
 	return d, ""
 }
 
-// ParseMaxChats interpreta WA_MCP_HEAL_MAX_CHATS (inteiro 1..MaxMaxChats). Vazio → DefaultMaxChats sem aviso;
-// inválido ou fora do intervalo → DefaultMaxChats e aviso.
+// ParseMaxChats parses WA_MCP_HEAL_MAX_CHATS (integer 1..MaxMaxChats). Empty → DefaultMaxChats without a warning;
+// invalid or out of range → DefaultMaxChats and a warning.
 func ParseMaxChats(v string) (n int, warn string) {
 	v = strings.TrimSpace(v)
 	if v == "" {
@@ -137,7 +137,7 @@ func ParseMaxChats(v string) (n int, warn string) {
 	}
 	n, err := strconv.Atoi(v)
 	if err != nil || n < 1 || n > MaxMaxChats {
-		return DefaultMaxChats, fmt.Sprintf("WA_MCP_HEAL_MAX_CHATS inválido (1..%d); a usar %d", MaxMaxChats, DefaultMaxChats)
+		return DefaultMaxChats, fmt.Sprintf("invalid WA_MCP_HEAL_MAX_CHATS (1..%d); using %d", MaxMaxChats, DefaultMaxChats)
 	}
 	return n, ""
 }
@@ -155,8 +155,8 @@ func (w *Worker) Run(ctx context.Context) {
 	}
 }
 
-// firstDelay: se o último ciclo (heal-last-run) foi há menos de Interval, espera o que falta (um restart/deploy não
-// provoca um ciclo extra); se nunca correu ou já passou o Interval, só o Startup.
+// firstDelay: if the last cycle (heal-last-run) was less than Interval ago, waits for the remainder (a restart/deploy does not
+// cause an extra cycle); if it never ran or Interval has already passed, only Startup.
 func (w *Worker) firstDelay(ctx context.Context) time.Duration {
 	w.defaults()
 	last, ok := w.getInt(ctx, keyLastRun)
@@ -164,7 +164,7 @@ func (w *Worker) firstDelay(ctx context.Context) time.Duration {
 		return w.Startup
 	}
 	elapsed := w.Now().Sub(time.UnixMilli(last))
-	if elapsed < 0 { // relógio andou para trás: não há como saber, espera um intervalo inteiro
+	if elapsed < 0 { // clock went backwards: no way to know, wait a full interval
 		return w.Interval
 	}
 	if elapsed >= w.Interval {
@@ -176,7 +176,7 @@ func (w *Worker) firstDelay(ctx context.Context) time.Duration {
 	return w.Startup
 }
 
-// cycle corre um ciclo (se ligado) e regista o instante em heal-last-run.
+// cycle runs one cycle (if enabled) and records the time in heal-last-run.
 func (w *Worker) cycle(ctx context.Context) {
 	w.defaults()
 	if w.Connected != nil && !w.Connected() {
@@ -187,14 +187,14 @@ func (w *Worker) cycle(ctx context.Context) {
 		w.setState(ctx, keyLastRun, strconv.FormatInt(w.Now().UnixMilli(), 10))
 	}
 	if err != nil {
-		w.Log.Warn("recuperação: ciclo falhou", "err", err)
+		w.Log.Warn("recovery: cycle failed", "err", err)
 	} else if n > 0 {
-		w.Log.Info("recuperação: histórico pedido ao telemóvel", "mensagens_em_falta", n, "chats", chats)
+		w.Log.Info("recovery: history requested from the phone", "missing_messages", n, "chats", chats)
 	}
 }
 
-// Orphans devolve os eventos «só chave» sem mensagem, mais recentes primeiro, ainda não tratados
-// (raw id acima do último tratado por chat, heal2:<chat>).
+// Orphans returns the «key only» events without a message, newest first, not yet handled
+// (raw id above the last handled one per chat, heal2:<chat>).
 func (w *Worker) Orphans(ctx context.Context) ([]Orphan, error) {
 	w.defaults()
 	zd, err := zstd.NewReader(nil)
@@ -239,15 +239,15 @@ func (w *Worker) Orphans(ctx context.Context) ([]Orphan, error) {
 	return out, nil
 }
 
-// Once pede o histórico dos chats com mensagens em falta. Devolve (mensagens em falta nos chats pedidos, chats pedidos).
+// Once requests the history of chats with missing messages. Returns (missing messages in the requested chats, requested chats).
 //
-// Regras (por chat, do mais recente para o mais antigo, até MaxChats pedidos enviados):
-//   - a «mensagem em falta» do chat é a órfã mais recente; é ELA que conta para o limite por mensagem, seja qual for
-//     a âncora enviada (ver abaixo) — assim o limite é estável mesmo que a âncora mude entre ciclos;
-//   - antes de enviar: se essa mensagem já tem maxMsgTries pedidos → não pede e marca todas as órfãs do chat como
-//     tratadas (motivo limite_msg); se o chat já tem maxChatRequests pedidos na janela de 7 dias → não pede e não
-//     marca nada (motivo limite_chat; volta a ser considerado quando a janela expirar, se ainda estiver nos 14 dias);
-//   - os contadores só incrementam depois de RequestHistory devolver sucesso; não há outro caminho que chame
+// Rules (per chat, newest to oldest, up to MaxChats requests sent):
+//   - the chat's «missing message» is the newest orphan; IT is what counts towards the per-message limit, whatever
+//     anchor is sent (see below) — so the limit is stable even if the anchor changes between cycles;
+//   - before sending: if that message already has maxMsgTries requests → do not request, and mark all the chat's orphans as
+//     handled (reason msg_limit); if the chat already has maxChatRequests requests in the 7-day window → do not request and
+//     mark nothing (reason chat_limit; it is considered again when the window expires, if still within the 14 days);
+//   - the counters only increment after RequestHistory returns success; there is no other path that calls
 //     RequestHistory.
 func (w *Worker) Once(ctx context.Context) (int, int, error) {
 	w.defaults()
@@ -284,20 +284,20 @@ func (w *Worker) Once(ctx context.Context) (int, int, error) {
 			return total, chats, ctx.Err()
 		}
 		chatH, msgH := short(g.chat), short(g.newest.WAID)
-		// limite por mensagem: verificado antes de tudo
+		// per-message limit: checked before anything else
 		msgKey := "heal3-try:" + key16(g.chat+"\x00"+g.newest.WAID)
 		tries, _ := w.getInt(ctx, msgKey)
 		if tries >= maxMsgTries {
 			w.markAll(ctx, g.chat, byChat[g.chat])
-			w.Log.Info("recuperação: pedido saltado", "motivo", "limite_msg", "chat", chatH, "msg_id", msgH, "tentativas_msg", tries)
+			w.Log.Info("recovery: request skipped", "reason", "msg_limit", "chat", chatH, "msg_id", msgH, "msg_attempts", tries)
 			continue
 		}
-		// teto por chat (janela de 7 dias a contar do primeiro pedido da janela)
+		// per-chat cap (7-day window counted from the window's first request)
 		chatKey := "heal3-chat:" + key16(g.chat)
 		winCount, winStart := w.chatWindow(ctx, chatKey)
 		if winCount >= maxChatRequests {
-			w.Log.Info("recuperação: pedido saltado", "motivo", "limite_chat", "chat", chatH, "msg_id", msgH,
-				"pedidos_chat_janela", winCount, "janela_ate", time.UnixMilli(winStart).Add(chatWindow).UTC().Format(time.RFC3339))
+			w.Log.Info("recovery: request skipped", "reason", "chat_limit", "chat", chatH, "msg_id", msgH,
+				"chat_window_requests", winCount, "window_until", time.UnixMilli(winStart).Add(chatWindow).UTC().Format(time.RFC3339))
 			continue
 		}
 
@@ -311,10 +311,10 @@ func (w *Worker) Once(ctx context.Context) (int, int, error) {
 		if count > 100 {
 			count = 100
 		}
-		// O telemóvel devolve as mensagens ANTERIORES à âncora: se já há uma mensagem arquivada mais recente que a
-		// mais recente em falta, usa-se essa (apanha-a; âncora «posterior»); senão a própria em falta («em_falta»; a
-		// última do chat só se recupera quando chegar outra depois — por isso até maxMsgTries tentativas, uma por
-		// ciclo). Em ambos os casos a tentativa conta para a mensagem em falta (g.newest), não para a âncora.
+		// The phone returns the messages BEFORE the anchor: if there is already an archived message newer than the
+		// newest missing one, that one is used (it catches it; «posterior» anchor); otherwise the missing one itself («em_falta»; the
+		// chat's last message is only recovered when another one arrives after it — hence up to maxMsgTries attempts, one per
+		// cycle). In both cases the attempt counts towards the missing message (g.newest), not towards the anchor.
 		anchor := Orphan{ChatJID: g.chat, WAID: g.newest.WAID, Sender: g.newest.Sender, FromMe: g.newest.FromMe, TSMillis: g.newest.TSMillis}
 		later := false
 		var wid, snd string
@@ -326,10 +326,10 @@ func (w *Worker) Once(ctx context.Context) (int, int, error) {
 			later = true
 		}
 		if err := w.Req.RequestHistory(ctx, g.chat, anchor.WAID, anchor.Sender, anchor.FromMe, anchor.TSMillis, count); err != nil {
-			w.Log.Warn("recuperação: pedido falhou", "chat", chatH, "msg_id", msgH, "err", err)
+			w.Log.Warn("recovery: request failed", "chat", chatH, "msg_id", msgH, "err", err)
 			continue
 		}
-		// enviado: só agora contam as tentativas
+		// sent: only now do the attempts count
 		tries++
 		w.setState(ctx, msgKey, strconv.FormatInt(tries, 10))
 		now := w.Now()
@@ -338,15 +338,15 @@ func (w *Worker) Once(ctx context.Context) (int, int, error) {
 		}
 		winCount++
 		w.setState(ctx, chatKey, strconv.Itoa(winCount)+":"+strconv.FormatInt(winStart, 10))
-		ancora := "em_falta"
+		anchorKind := "missing"
 		if later {
-			ancora = "posterior"
+			anchorKind = "later"
 		}
-		w.Log.Info("recuperação: pedido de histórico", "chat", chatH, "msg_id", msgH, "tentativa_msg", tries,
-			"pedidos_chat_janela", winCount, "count", count, "ancora", ancora)
+		w.Log.Info("recovery: history request", "chat", chatH, "msg_id", msgH, "msg_attempt", tries,
+			"chat_window_requests", winCount, "count", count, "anchor", anchorKind)
 
-		// dá-se por tratado tudo o que é mais antigo que a âncora (com âncora posterior: todas as órfãs do chat);
-		// a mais recente em falta, sem mensagem posterior, repete até maxMsgTries pedidos
+		// everything older than the anchor is considered handled (with a later anchor: all the chat's orphans);
+		// the newest missing one, with no later message, is retried up to maxMsgTries requests
 		var maxID int64
 		for _, o := range byChat[g.chat] {
 			if o.TSMillis < anchor.TSMillis && o.RawID > maxID {
@@ -365,7 +365,7 @@ func (w *Worker) Once(ctx context.Context) (int, int, error) {
 	return total, chats, nil
 }
 
-// markAll dá por tratadas todas as órfãs atuais do chat (heal2:<chat> = maior raw id).
+// markAll marks all of the chat's current orphans as handled (heal2:<chat> = highest raw id).
 func (w *Worker) markAll(ctx context.Context, chat string, os []Orphan) {
 	var maxID int64
 	for _, o := range os {
@@ -378,7 +378,7 @@ func (w *Worker) markAll(ctx context.Context, chat string, os []Orphan) {
 	}
 }
 
-// chatWindow devolve (pedidos na janela atual, início da janela em ms); janela expirada ou ausente → (0, 0).
+// chatWindow returns (requests in the current window, window start in ms); expired or missing window → (0, 0).
 func (w *Worker) chatWindow(ctx context.Context, key string) (int, int64) {
 	var v string
 	if w.DB.QueryRowContext(ctx, `SELECT value FROM sync_state WHERE key=?`, key).Scan(&v) != nil {
@@ -411,14 +411,14 @@ func (w *Worker) getInt(ctx context.Context, key string) (int64, bool) {
 func (w *Worker) setState(ctx context.Context, key, val string) {
 	_, err := w.DB.ExecContext(ctx, `INSERT INTO sync_state (key, value, updated_ts) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_ts=excluded.updated_ts`, key, val, w.Now().UnixMilli())
 	if err != nil {
-		w.Log.Warn("recuperação: estado não gravado", "err", err)
+		w.Log.Warn("recovery: state not saved", "err", err)
 	}
 }
 
-// short: 8 hex do sha256 (para logs; nunca o JID nem o id).
+// short: 8 hex chars of the sha256 (for logs; never the JID or the id).
 func short(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:4]) }
 
-// key16: 16 hex do sha256 (chaves de sync_state).
+// key16: 16 hex chars of the sha256 (sync_state keys).
 func key16(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:8]) }
 
 func sleep(ctx context.Context, d time.Duration) bool {

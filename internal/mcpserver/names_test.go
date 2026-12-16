@@ -8,8 +8,8 @@ import (
 	"wa-mcp/internal/store/sqlite"
 )
 
-// O nome de um DM é o da pessoa (agenda > comercial > push); o nome que o histórico trouxe
-// para o chat só entra se não houver nome de contacto. Grupos mantêm o nome do grupo.
+// A DM's name is the person's (address book > business > push); the name that history brought
+// for the chat is only used if there is no contact name. Groups keep the group name.
 func TestChatNamePrecedence(t *testing.T) {
 	db, err := sqlite.OpenArchive(filepath.Join(t.TempDir(), "a.db"))
 	if err != nil {
@@ -39,11 +39,11 @@ func TestChatNamePrecedence(t *testing.T) {
 		t.Fatal(err)
 	}
 	if dm != "Contacto Exemplo" || grp != "Grupo Exemplo" {
-		t.Fatalf("dm=%q grupo=%q", dm, grp)
+		t.Fatalf("dm=%q group=%q", dm, grp)
 	}
 	ex(`UPDATE identities SET display_name=NULL WHERE id=1`)
 	ex(`DELETE FROM contact_names`)
 	if err := db.QueryRow(`SELECT ` + chatNameSQL + ` FROM chats c WHERE c.id=1`).Scan(&dm); err != nil || dm != "Nome do Histórico" {
-		t.Fatalf("sem nome de contacto: %q %v", dm, err)
+		t.Fatalf("no contact name: %q %v", dm, err)
 	}
 }

@@ -9,11 +9,11 @@ import (
 	"time"
 )
 
-// TestListMessagesPerf: list_messages p95 < 100 ms num chat com 200 mil mensagens (critério da Etapa 3).
-// Só corre com WA_MCP_PERF=1 (demora ~1 min a gerar os dados).
+// TestListMessagesPerf: list_messages p95 < 100 ms in a chat with 200 thousand messages (Stage 3 criterion).
+// Only runs with WA_MCP_PERF=1 (takes ~1 min to generate the data).
 func TestListMessagesPerf(t *testing.T) {
 	if os.Getenv("WA_MCP_PERF") != "1" {
-		t.Skip("WA_MCP_PERF=1 para correr")
+		t.Skip("set WA_MCP_PERF=1 to run")
 	}
 	e := setup(t)
 	seed(t, e)

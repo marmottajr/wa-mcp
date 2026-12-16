@@ -18,7 +18,7 @@ import (
 	"wa-mcp/internal/contract"
 )
 
-// ---------- cursores (opacos, válidos 24 h; os filtros são sempre reaplicados) ----------
+// ---------- cursors (opaque, valid for 24 h; filters are always reapplied) ----------
 
 type cursorData struct {
 	TS  int64 `json:"t,omitempty"`
@@ -48,7 +48,7 @@ func decCursor(s string) (*cursorData, bool) {
 	return &c, true
 }
 
-// ---------- timestamps de entrada: ISO-8601 com offset ou epoch ms ----------
+// ---------- input timestamps: ISO-8601 with offset or epoch ms ----------
 
 func parseTSIn(s string) (int64, bool) {
 	s = strings.TrimSpace(s)
@@ -87,15 +87,15 @@ func parseRef(s string) (int64, bool) {
 	return n, err == nil && n > 0
 }
 
-// MessageRefIn — {ref} ou {chat_jid, message_id[, sender_jid]}.
+// MessageRefIn — {ref} or {chat_jid, message_id[, sender_jid]}.
 type MessageRefIn struct {
-	Ref       string `json:"ref,omitempty" jsonschema:"ref opaca devolvida pelas outras ferramentas (ex. m_123)"`
-	ChatJID   string `json:"chat_jid,omitempty" jsonschema:"alternativa ao ref: JID do chat"`
-	MessageID string `json:"message_id,omitempty" jsonschema:"alternativa ao ref: ID WhatsApp da mensagem"`
-	SenderJID string `json:"sender_jid,omitempty" jsonschema:"opcional: remetente, se houver ambiguidade num grupo"`
+	Ref       string `json:"ref,omitempty" jsonschema:"opaque ref returned by the other tools (e.g. m_123)"`
+	ChatJID   string `json:"chat_jid,omitempty" jsonschema:"alternative to ref: chat JID"`
+	MessageID string `json:"message_id,omitempty" jsonschema:"alternative to ref: WhatsApp message ID"`
+	SenderJID string `json:"sender_jid,omitempty" jsonschema:"optional: sender, if ambiguous in a group"`
 }
 
-// resolveMsg devolve messages.id respeitando a lista de exclusão.
+// resolveMsg returns messages.id respecting the exclusion list.
 func resolveMsg(ctx context.Context, db *sql.DB, r MessageRefIn) (int64, string) {
 	var id int64
 	var denied int
@@ -130,7 +130,7 @@ func resolveMsg(ctx context.Context, db *sql.DB, r MessageRefIn) (int64, string)
 	return id, ""
 }
 
-// chatByJID devolve chats.id respeitando a lista de exclusão.
+// chatByJID returns chats.id respecting the exclusion list.
 func chatByJID(ctx context.Context, db *sql.DB, jid string) (int64, string) {
 	if !validJID(jid) {
 		return 0, "invalid_argument"
@@ -175,10 +175,10 @@ func tsPtr(v sql.NullInt64, loc *time.Location) *contract.Timestamp {
 
 func ns(v sql.NullString) string { return v.String }
 
-// fold: minúsculas sem acentos (pesquisa por nome).
-// Os transformadores de golang.org/x/text guardam estado interno e NÃO podem ser usados por
-// várias goroutines ao mesmo tempo (cada pedido MCP corre na sua goroutine). Usa-se um sync.Pool:
-// cada chamada tira um transformador exclusivo e devolve-o no fim. transform.String faz Reset().
+// fold: lowercase without accents (name search).
+// The golang.org/x/text transformers keep internal state and must NOT be used by
+// several goroutines at the same time (each MCP request runs in its own goroutine). A sync.Pool is used:
+// each call takes an exclusive transformer and returns it at the end. transform.String does Reset().
 var folderPool = sync.Pool{New: func() any {
 	return transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
 }}

@@ -5,17 +5,17 @@ import (
 	"time"
 )
 
-// Etapa 4 — envio. O SendClient só é usado por internal/send, depois de TODAS as guardas
-// (kill switch, validação, quotas, limites, auditoria). Nenhum outro pacote envia.
+// Stage 4 — sending. SendClient is only used by internal/send, after ALL the guards
+// (kill switch, validation, quotas, limits, auditing). No other package sends.
 
-// OutQuote — mensagem citada (resposta).
+// OutQuote — quoted message (reply).
 type OutQuote struct {
 	MessageID string
-	SenderJID string // remetente da citada (o próprio, se from_me)
-	Text      string // texto/legenda da citada (só para a pré-visualização da citação)
+	SenderJID string // sender of the quoted message (self, if from_me)
+	Text      string // text/caption of the quoted message (only for the quote preview)
 }
 
-// OutTarget — alvo de reação/edição.
+// OutTarget — target of a reaction/edit.
 type OutTarget struct {
 	MessageID string
 	SenderJID string
@@ -33,14 +33,14 @@ type OutMedia struct {
 	Height   int
 	Thumb    []byte // JPEG
 	ViewOnce bool
-	Animated bool // sticker animado
+	Animated bool // animated sticker
 }
 
-// OutMessage — mensagem canónica a enviar. Kind: text|image|video|document|audio|ptt|sticker|reaction|edit.
+// OutMessage — canonical message to send. Kind: text|image|video|document|audio|ptt|sticker|reaction|edit.
 type OutMessage struct {
 	Kind     string
 	ChatJID  string
-	ID       string // gerado antes (fica no outbox: recuperação sem reenviar)
+	ID       string // generated beforehand (kept in the outbox: recovery without resending)
 	Text     string
 	Mentions []string
 	Quote    *OutQuote
@@ -49,19 +49,19 @@ type OutMessage struct {
 	Emoji    string
 }
 
-// SentMessage — resposta do servidor + bruto (formato events.Message) para gravar no arquivo.
+// SentMessage — server response + raw (events.Message format) to store in the archive.
 type SentMessage struct {
 	ID      string
 	TS      time.Time
 	ChatJID string
-	Raw     Event // EvMessage pronto a gravar em raw_events (sent_via=wa-mcp)
+	Raw     Event // EvMessage ready to store in raw_events (sent_via=wa-mcp)
 }
 
 type SendClient interface {
 	NewMessageID() string
 	Send(ctx context.Context, m OutMessage) (SentMessage, error)
 	MarkRead(ctx context.Context, chatJID, senderJID string, ids []string, ts time.Time) error
-	// ResolvePhone: IsOnWhatsApp para um único número E.164 (conta para a quota de novos).
+	// ResolvePhone: IsOnWhatsApp for a single E.164 number (counts toward the new-contacts quota).
 	ResolvePhone(ctx context.Context, e164 string) (jid string, onWA bool, err error)
 	IsConnected() bool
 	OwnJIDs() (pn, lid string)

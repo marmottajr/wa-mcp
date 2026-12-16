@@ -16,23 +16,23 @@ func TestSignVerify(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := s.Verify(tok, "u"); err == nil {
-		t.Fatal("tipo errado aceite")
+		t.Fatal("wrong type accepted")
 	}
-	// adulterado
+	// tampered
 	b := []byte(tok)
 	b[3] ^= 1
 	if _, err := s.Verify(string(b), "m"); err == nil {
-		t.Fatal("adulterado aceite")
+		t.Fatal("tampered token accepted")
 	}
-	// expirado
+	// expired
 	s.Now = func() time.Time { return time.Now().Add(2 * time.Minute) }
 	if _, err := s.Verify(tok, "m"); err != ErrExpired {
-		t.Fatalf("esperava expirado: %v", err)
+		t.Fatalf("expected expired: %v", err)
 	}
-	// outra chave
+	// different key
 	o := &Signer{Key: []byte(strings.Repeat("x", 32))}
 	if _, err := o.Verify(tok, "m"); err == nil {
-		t.Fatal("chave diferente aceite")
+		t.Fatal("different key accepted")
 	}
 }
 
@@ -45,8 +45,8 @@ func FuzzVerify(f *testing.F) {
 	f.Fuzz(func(t *testing.T, in string) {
 		c, err := s.Verify(in, "m")
 		if err == nil && in != tok && c.Ref != "x" {
-			// só tokens assinados por nós podem passar
-			t.Fatalf("aceitou %q", in)
+			// only tokens signed by us may pass
+			t.Fatalf("accepted %q", in)
 		}
 	})
 }

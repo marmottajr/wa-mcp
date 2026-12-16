@@ -1,4 +1,4 @@
-// Package state guarda o estado de ligação em memória (lido por get_connection_status).
+// Package state keeps the connection state in memory (read by get_connection_status).
 package state
 
 import (

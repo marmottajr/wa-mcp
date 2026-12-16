@@ -20,7 +20,7 @@ type prioEnv struct {
 	db    *sql.DB
 	w     *Worker
 	mu    sync.Mutex
-	order []string // etiquetas pela ordem em que o whisper recebeu os áudios
+	order []string // labels in the order whisper received the audio
 	label map[string]string
 	next  int
 }
@@ -58,7 +58,7 @@ func newPrioEnv(t *testing.T) *prioEnv {
 	return e
 }
 
-// add cria uma mensagem de áudio com ts (ms) e um job em fila com a prioridade dada.
+// add creates an audio message with ts (ms) and a queued job with the given priority.
 func (e *prioEnv) add(t *testing.T, label string, ts int64, prio int) int64 {
 	e.next++
 	id := int64(e.next)
@@ -94,7 +94,7 @@ func (e *prioEnv) drain(t *testing.T) []string {
 	return e.order
 }
 
-// O caso reportado: áudios antigos (backfill) na fila e chega um áudio novo → o novo passa à frente.
+// The reported case: old audio (backfill) in the queue and a new audio arrives → the new one jumps ahead.
 func TestLiveAudioJumpsAheadOfBackfill(t *testing.T) {
 	e := newPrioEnv(t)
 	for i := 1; i <= 5; i++ {
@@ -102,13 +102,13 @@ func TestLiveAudioJumpsAheadOfBackfill(t *testing.T) {
 	}
 	e.add(t, "LIVE", 9_000_000, 0)
 	got := strings.Join(e.drain(t), ",")
-	// o live primeiro; depois o backfill com as mensagens mais recentes primeiro
+	// live first; then the backfill with the most recent messages first
 	if want := "LIVE,old5,old4,old3,old2,old1"; got != want {
-		t.Fatalf("ordem %s, esperava %s", got, want)
+		t.Fatalf("order %s, expected %s", got, want)
 	}
 }
 
-// Sem starvation total: com muitos live em fila, o backfill avança 1 em cada 5.
+// No total starvation: with many live jobs queued, the backfill advances 1 in every 5.
 func TestBackfillNotStarved(t *testing.T) {
 	e := newPrioEnv(t)
 	e.add(t, "B1", 1000, 2)
@@ -118,22 +118,22 @@ func TestBackfillNotStarved(t *testing.T) {
 	}
 	got := strings.Join(e.drain(t), ",")
 	if want := "L1,L2,L3,L4,B2,L5,L6,L7,L8,B1,L9,L10"; got != want {
-		t.Fatalf("ordem %s, esperava %s", got, want)
+		t.Fatalf("order %s, expected %s", got, want)
 	}
 }
 
-// Pedido a pedido (get_transcription) fica entre o tempo real e o backfill.
+// On demand (get_transcription) sits between real time and backfill.
 func TestOnDemandBetweenLiveAndBackfill(t *testing.T) {
 	e := newPrioEnv(t)
 	e.add(t, "B", 1000, 2)
 	e.add(t, "OD", 500, 1)
 	e.add(t, "L", 9_000_000, 0)
 	if got, want := strings.Join(e.drain(t), ","), "L,OD,B"; got != want {
-		t.Fatalf("ordem %s, esperava %s", got, want)
+		t.Fatalf("order %s, expected %s", got, want)
 	}
 }
 
-// Só backfill na fila: é servido normalmente (o contador de live não bloqueia nada) e gera o webhook.
+// Only backfill in the queue: it is served normally (the live counter blocks nothing) and triggers the webhook.
 func TestBackfillOnlyIsServedAndWebhooked(t *testing.T) {
 	e := newPrioEnv(t)
 	e.add(t, "B", 1000, 2)
@@ -149,12 +149,12 @@ func TestBackfillOnlyIsServedAndWebhooked(t *testing.T) {
 
 func TestJobTimeout(t *testing.T) {
 	if jobTimeout(sql.NullInt64{}) != 0 {
-		t.Fatal("sem duração devia usar o limite do cliente")
+		t.Fatal("without a duration it should use the client limit")
 	}
 	if d := jobTimeout(sql.NullInt64{Int64: 5, Valid: true}); d.Minutes() != 3 {
-		t.Fatalf("áudio curto: %v", d)
+		t.Fatalf("short audio: %v", d)
 	}
 	if d := jobTimeout(sql.NullInt64{Int64: 100000, Valid: true}); d.Minutes() != 15 {
-		t.Fatalf("teto: %v", d)
+		t.Fatalf("cap: %v", d)
 	}
 }

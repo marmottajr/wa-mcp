@@ -2,16 +2,16 @@ package wa
 
 import "time"
 
-// Tipos canónicos produzidos pelo descodificador do adaptador (internal/wa/whatsmeow/decode.go)
-// e consumidos pela ingestão (internal/ingest/process). Nenhum outro pacote vê protobufs.
+// Canonical types produced by the adapter's decoder (internal/wa/whatsmeow/decode.go)
+// and consumed by ingestion (internal/ingest/process). No other package sees protobufs.
 //
-// Todo o texto aqui (Text, Caption, FileName, PushName, nomes…) é CONTEÚDO NÃO CONFIÁVEL: a ingestão
-// só o grava; nunca o interpreta nem o usa para decidir ações.
+// All text here (Text, Caption, FileName, PushName, names…) is UNTRUSTED CONTENT: ingestion
+// only stores it; it never interprets it or uses it to decide actions.
 
-// MsgInfo — metadados confiáveis (vêm do protocolo, não do conteúdo).
+// MsgInfo — trusted metadata (comes from the protocol, not from the content).
 type MsgInfo struct {
 	ChatJID      string
-	ChatAltJID   string // DM: o JID alternativo do chat (PN↔LID), se conhecido
+	ChatAltJID   string // DM: the chat's alternative JID (PN↔LID), if known
 	SenderJID    string
 	SenderAltJID string
 	FromMe       bool
@@ -19,13 +19,13 @@ type MsgInfo struct {
 	IsBroadcast  bool
 	WAMessageID  string
 	TS           time.Time
-	PushName     string // não confiável
-	SenderDevice int    // 0 = telemóvel principal
-	FromHistory  bool   // definido pela ingestão para itens do history sync
-	SentVia      string // "wa-mcp" se foi enviada por este serviço (Etapa 4)
+	PushName     string // untrusted
+	SenderDevice int    // 0 = primary phone
+	FromHistory  bool   // set by ingestion for history sync items
+	SentVia      string // "wa-mcp" if it was sent by this service (Stage 4)
 }
 
-// Media — referência para descarregar (media_key é sensível; nunca sai pelo MCP).
+// Media — reference for downloading (media_key is sensitive; never leaves via MCP).
 type Media struct {
 	Kind          string // image|video|gif|ptv|audio|ptt|document|sticker
 	Mimetype      string
@@ -67,18 +67,18 @@ type Poll struct {
 
 type Reaction struct {
 	ReactorJID string
-	Emoji      string // "" = removida
+	Emoji      string // "" = removed
 	TS         time.Time
 }
 
-// Message — mensagem com conteúdo (ou evento de sistema) a guardar em messages.
+// Message — message with content (or system event) to store in messages.
 type Message struct {
 	Type             string // text|image|video|gif|ptv|audio|ptt|document|sticker|location|live_location|contact|contacts|poll|system|revoked|unknown
 	Text             string
 	Caption          string
 	QuotedID         string
 	QuotedSender     string
-	QuotedSnapshot   []byte // protobuf da mensagem citada (cópia)
+	QuotedSnapshot   []byte // protobuf of the quoted message (copy)
 	Mentions         []string
 	IsForwarded      bool
 	ForwardingScore  int
@@ -90,53 +90,53 @@ type Message struct {
 	Location         *Location
 	Contacts         []ContactCard
 	Poll             *Poll
-	// Só no history sync:
+	// History sync only:
 	Status    string // pending|server_ack|delivered|read|played
 	Starred   bool
-	Revoked   bool // stub de "apagada para todos"
+	Revoked   bool // "deleted for everyone" stub
 	Reactions []Reaction
 }
 
-// Mutation — altera uma mensagem existente (pode chegar antes dela: fora de ordem).
+// Mutation — changes an existing message (may arrive before it: out of order).
 type Mutation struct {
 	Kind         string // edit|revoke|reaction|ephemeral_setting|unsupported
 	TargetChat   string
-	TargetSender string // remetente da mensagem alvo (vazio = deduzir)
+	TargetSender string // sender of the target message (empty = infer)
 	TargetFromMe bool
 	TargetID     string
 	Text         string // edit
 	Caption      string // edit
-	Emoji        string // reaction ("" = removida)
+	Emoji        string // reaction ("" = removed)
 	Seconds      int    // ephemeral_setting
-	Detail       string // unsupported: nome do tipo
+	Detail       string // unsupported: type name
 }
 
-// Parsed — resultado da descodificação de uma mensagem (ao vivo ou do histórico).
+// Parsed — result of decoding a message (live or from history).
 type Parsed struct {
 	Info     MsgInfo
-	Msg      *Message  // não nil se é mensagem a guardar
-	Mut      *Mutation // não nil se é mutação
-	Ignored  string    // protocolo sem valor de arquivo (ex.: "sender_key_distribution")
-	Edited   bool      // ao vivo: events.Message.IsEdit
+	Msg      *Message  // non-nil if it is a message to store
+	Mut      *Mutation // non-nil if it is a mutation
+	Ignored  string    // protocol message with no archival value (e.g. "sender_key_distribution")
+	Edited   bool      // live: events.Message.IsEdit
 	EditTS   time.Time
-	RawProto []byte // protobuf da mensagem desembrulhada (para reprocessar/inspecionar)
+	RawProto []byte // protobuf of the unwrapped message (for reprocessing/inspection)
 }
 
-// Receipt — recibo de entrega/leitura.
+// Receipt — delivery/read receipt.
 type Receipt struct {
 	ChatJID   string
-	SenderJID string // quem leu/recebeu
-	FromMe    bool   // recibo emitido por outro dispositivo meu (li no telemóvel)
+	SenderJID string // who read/received it
+	FromMe    bool   // receipt emitted by another of my own devices (read on the phone)
 	IDs       []string
 	Type      string // delivered|read|played|other
 	TS        time.Time
 }
 
-// HistoryConversation — um chat do history sync.
+// HistoryConversation — a chat from the history sync.
 type HistoryConversation struct {
 	ChatJID          string
-	ChatAltJID       string // PN↔LID do chat, se o WhatsApp o deu
-	Name             string // não confiável
+	ChatAltJID       string // PN↔LID of the chat, if WhatsApp provided it
+	Name             string // untrusted
 	EphemeralSeconds int
 	Archived         bool
 	Pinned           bool
@@ -145,7 +145,7 @@ type HistoryConversation struct {
 	LastMsgTS        int64
 	Participants     []Participant
 	Messages         []Parsed
-	Errors           int // mensagens que não foi possível descodificar
+	Errors           int // messages that could not be decoded
 }
 
 type Participant struct {
@@ -162,19 +162,19 @@ type HistoryBatch struct {
 
 type PushName struct {
 	JID  string
-	Name string // não confiável
+	Name string // untrusted
 }
 
-// OtherInfo — eventos "other" úteis à ingestão (contactos, nomes, grupos, media retry).
+// OtherInfo — "other" events useful to ingestion (contacts, names, groups, media retry).
 type OtherInfo struct {
 	Kind        string // contact|push_name|group_info|media_retry|picture|unknown
 	JID         string
 	AltJID      string
-	Name        string // não confiável
+	Name        string // untrusted
 	FirstName   string
-	Removed     bool    // contact: o contacto saiu da agenda (ação vazia)
-	GroupName   *string // não confiável
-	GroupTopic  *string // não confiável
+	Removed     bool    // contact: the contact left the address book (empty action)
+	GroupName   *string // untrusted
+	GroupTopic  *string // untrusted
 	Join, Leave []string
 	Promote     []string
 	Demote      []string
@@ -182,38 +182,38 @@ type OtherInfo struct {
 	MediaRetry  *MediaRetry
 }
 
-// ContactEntry — o que a biblioteca sabe de um contacto (nomes não confiáveis).
-// AgendaName/AgendaFirst vêm do app state do telemóvel principal (nome na agenda).
+// ContactEntry — what the library knows about a contact (untrusted names).
+// AgendaName/AgendaFirst come from the primary phone's app state (address-book name).
 type ContactEntry struct {
 	JID          string `json:"jid"`
-	AltJID       string `json:"alt_jid,omitempty"` // LID↔PN do mesmo contacto, se a biblioteca o mapeia
+	AltJID       string `json:"alt_jid,omitempty"` // LID↔PN of the same contact, if the library maps it
 	AgendaName   string `json:"agenda_name,omitempty"`
 	AgendaFirst  string `json:"agenda_first,omitempty"`
 	BusinessName string `json:"business_name,omitempty"`
 	PushName     string `json:"push_name,omitempty"`
 }
 
-// ContactsSnapshot — um lote do estado de contactos da biblioteca (gravado como bruto
-// "other:ContactsSnapshot"; a ingestão aplica-o como qualquer outro evento).
+// ContactsSnapshot — a batch of the library's contact state (stored as raw
+// "other:ContactsSnapshot"; ingestion applies it like any other event).
 type ContactsSnapshot struct {
-	TakenNS  int64          `json:"taken_ns"` // torna cada lote único (o bruto deduplica por conteúdo)
+	TakenNS  int64          `json:"taken_ns"` // makes each batch unique (raw storage dedupes by content)
 	Contacts []ContactEntry `json:"contacts"`
 }
 
-// MediaRetry — resposta do telemóvel a um pedido de re-upload (§1.10, media retry).
+// MediaRetry — the phone's response to a re-upload request (§1.10, media retry).
 type MediaRetry struct {
 	MessageID string
 	ChatJID   string
 	SenderJID string
 	FromMe    bool
-	Raw       []byte // evento serializado: o adaptador decifra com a media_key
+	Raw       []byte // serialised event: the adapter decrypts it with the media_key
 }
 
-// GroupMeta — informação de grupo pedida ao servidor.
+// GroupMeta — group information requested from the server.
 type GroupMeta struct {
 	JID          string
-	Name         string // não confiável
-	Topic        string // não confiável
+	Name         string // untrusted
+	Topic        string // untrusted
 	CreatedTS    int64
 	CreatorJID   string
 	Announce     bool
@@ -223,7 +223,7 @@ type GroupMeta struct {
 	Participants []Participant
 }
 
-// MediaDownloadRef — o necessário para descarregar uma média.
+// MediaDownloadRef — what is needed to download a media item.
 type MediaDownloadRef struct {
 	Kind          string
 	DirectPath    string
@@ -231,7 +231,7 @@ type MediaDownloadRef struct {
 	FileSHA256    []byte
 	FileEncSHA256 []byte
 	FileLength    int64
-	// Para media retry:
+	// For media retry:
 	MessageID string
 	ChatJID   string
 	SenderJID string
@@ -239,7 +239,7 @@ type MediaDownloadRef struct {
 	IsGroup   bool
 }
 
-// Source: "history_sync" para mutações vindas do histórico (marcadas pelo descodificador), senão "live".
+// Source: "history_sync" for mutations coming from history (marked by the decoder), otherwise "live".
 func (i MsgInfo) Source() string {
 	if i.FromHistory {
 		return "history_sync"

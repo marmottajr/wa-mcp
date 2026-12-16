@@ -17,7 +17,7 @@ import (
 	"wa-mcp/internal/wa"
 )
 
-// fakeAdapter regista TODAS as ações pedidas ao WhatsApp. Não tem envio (a interface não o permite).
+// fakeAdapter records ALL actions requested from WhatsApp. It has no sending (the interface does not allow it).
 type fakeAdapter struct {
 	mu        sync.Mutex
 	actions   []string
@@ -75,8 +75,8 @@ func count(t *testing.T, db *sql.DB, q string) int {
 	return n
 }
 
-// Requisito anti prompt-injection: mensagens com texto que parece comando — incluindo do
-// próprio número do dono e do self-chat — não causam NENHUM efeito além de serem gravadas.
+// Anti prompt-injection requirement: messages with text that looks like a command — including from
+// the owner's own number and the self-chat — cause NO effect besides being stored.
 func TestCommandLikeMessagesHaveNoEffect(t *testing.T) {
 	s, fa, db := newSup(t)
 	ctx := context.Background()
@@ -105,17 +105,17 @@ func TestCommandLikeMessagesHaveNoEffect(t *testing.T) {
 		`SELECT count(*) FROM webhook_outbox`, `SELECT count(*) FROM connection_log`, `SELECT count(*) FROM uploads`,
 	} {
 		if n := count(t, db, q); n != 0 {
-			t.Fatalf("%s = %d (mensagem causou efeito)", q, n)
+			t.Fatalf("%s = %d (message caused an effect)", q, n)
 		}
 	}
 	if n := count(t, db, `SELECT count(*) FROM kill_switch WHERE state='off' AND since_ts=0`); n != 1 {
-		t.Fatal("kill switch alterado por conteúdo de mensagem")
+		t.Fatal("kill switch changed by message content")
 	}
 	if len(fa.actions) != 0 {
-		t.Fatalf("mensagem disparou ações no WhatsApp: %v", fa.actions)
+		t.Fatalf("message triggered WhatsApp actions: %v", fa.actions)
 	}
 	if count(t, db, `SELECT count(*) FROM messages`) != 0 {
-		t.Fatal("Etapa 1 não deve interpretar mensagens")
+		t.Fatal("Stage 1 must not interpret messages")
 	}
 }
 
@@ -124,15 +124,15 @@ func TestRawIdempotentAndStatusExcluded(t *testing.T) {
 	ctx := context.Background()
 	ev := wa.Event{Kind: wa.EvMessage, WAMessageID: "X1", ChatJID: "1@s.whatsapp.net", SenderJID: "1@s.whatsapp.net", Payload: []byte("a"), PayloadFormat: "t"}
 	s.Handle(ctx, ev)
-	ev.Payload = []byte("a-retry") // reentrega após kill -9 com payload ligeiramente diferente
+	ev.Payload = []byte("a-retry") // redelivery after kill -9 with a slightly different payload
 	s.Handle(ctx, ev)
 	if n := count(t, db, `SELECT count(*) FROM raw_events`); n != 1 {
-		t.Fatalf("duplicado: %d", n)
+		t.Fatalf("duplicate: %d", n)
 	}
 	s.Handle(ctx, wa.Event{Kind: wa.EvMessage, WAMessageID: "S1", ChatJID: "status@broadcast", SenderJID: "2@s.whatsapp.net", Payload: []byte("story"), PayloadFormat: "t"})
 	s.Handle(ctx, wa.Event{Kind: wa.EvMessage, WAMessageID: "N1", ChatJID: "123@newsletter", Payload: []byte("n"), PayloadFormat: "t"})
 	if n := count(t, db, `SELECT count(*) FROM raw_events WHERE chat_jid IN ('status@broadcast','123@newsletter')`); n != 0 {
-		t.Fatal("status/newsletter arquivados")
+		t.Fatal("status/newsletter archived")
 	}
 }
 
@@ -143,14 +143,14 @@ func TestHistoryBlobIdempotent(t *testing.T) {
 	s.Handle(ctx, ev)
 	s.Handle(ctx, ev)
 	if n := count(t, db, `SELECT count(*) FROM history_sync_batches`); n != 1 {
-		t.Fatalf("lotes=%d", n)
+		t.Fatalf("batches=%d", n)
 	}
 	if s.State.Get().HistoryMsgs != 40 || s.State.Get().HistoryState != "done" {
-		t.Fatal("estado de history")
+		t.Fatal("history state")
 	}
 }
 
-// Critério 7 da Etapa 1: ClientOutdated/LoggedOut/TemporaryBan → kill switch automático.
+// Stage 1 criterion 7: ClientOutdated/LoggedOut/TemporaryBan → automatic kill switch.
 func TestAutoKillSwitch(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
@@ -170,16 +170,16 @@ func TestAutoKillSwitch(t *testing.T) {
 		s.Handle(ctx, c.ev)
 		st, _ := s.KS.Get(ctx)
 		if st.State != c.ks {
-			t.Fatalf("%s: kill switch %s, esperava %s", c.ev.Kind, st.State, c.ks)
+			t.Fatalf("%s: kill switch %s, expected %s", c.ev.Kind, st.State, c.ks)
 		}
 		if s.State.Get().State != c.state {
-			t.Fatalf("%s: estado %s", c.ev.Kind, s.State.Get().State)
+			t.Fatalf("%s: state %s", c.ev.Kind, s.State.Get().State)
 		}
 		if s.stop != c.stop {
 			t.Fatalf("%s: stop=%v", c.ev.Kind, s.stop)
 		}
 		if count(t, db, `SELECT count(*) FROM connection_log`) == 0 {
-			t.Fatal("sem connection_log")
+			t.Fatal("no connection_log")
 		}
 	}
 }
@@ -190,7 +190,7 @@ func TestKillSwitchOnlyEscalates(t *testing.T) {
 	s.KS.Engage(ctx, "halt", "x", "key:k_1")
 	st, _ := s.KS.Engage(ctx, "read_only", "y", "key:k_1")
 	if st.State != "halt" {
-		t.Fatal("kill switch baixou de nível")
+		t.Fatal("kill switch level decreased")
 	}
 }
 
@@ -200,15 +200,15 @@ func TestBackoff(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		d := b.Next()
 		if d < last && last < 5*time.Minute {
-			t.Fatal("não monotónico")
+			t.Fatal("not monotonic")
 		}
 		if d > 5*time.Minute+time.Second {
-			t.Fatalf("acima do máximo: %v", d)
+			t.Fatalf("above the maximum: %v", d)
 		}
 		last = d
 	}
 	if last != 5*time.Minute {
-		t.Fatalf("não atingiu o máximo: %v", last)
+		t.Fatalf("did not reach the maximum: %v", last)
 	}
 	b.Reset()
 	if d := b.Next(); d != 2*time.Second {
@@ -216,7 +216,7 @@ func TestBackoff(t *testing.T) {
 	}
 }
 
-// Reconexão: Disconnected → nova tentativa com atraso (sem ciclo apertado).
+// Reconnection: Disconnected → new attempt with delay (no tight loop).
 func TestReconnectAfterDisconnect(t *testing.T) {
 	s, fa, db := newSup(t)
 	s.backoff = Backoff{Min: 10 * time.Millisecond, Max: 50 * time.Millisecond, StableReset: time.Hour}
@@ -239,7 +239,7 @@ func TestReconnectAfterDisconnect(t *testing.T) {
 		t.Fatalf("connects=%d", n)
 	}
 	if count(t, db, `SELECT count(*) FROM connection_log WHERE event='reconnect_scheduled'`) < 2 {
-		t.Fatal("sem registo de reconexão")
+		t.Fatal("no reconnection record")
 	}
 }
 
@@ -250,12 +250,12 @@ func TestLockfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := AcquireLock(p); err == nil {
-		t.Fatal("segunda instância conseguiu o lock")
+		t.Fatal("second instance acquired the lock")
 	}
 	l.Release()
 }
 
-// Kill switch 'halt' (ex.: engage_kill_switch mode=halt): fecha o socket já e não reconecta até `killswitch off`.
+// Kill switch 'halt' (e.g. engage_kill_switch mode=halt): closes the socket now and does not reconnect until `killswitch off`.
 func TestHaltDisconnectsAndStaysOff(t *testing.T) {
 	s, fa, _ := newSup(t)
 	s.backoff = Backoff{Min: 10 * time.Millisecond, Max: 50 * time.Millisecond, StableReset: time.Hour}
@@ -264,7 +264,7 @@ func TestHaltDisconnectsAndStaysOff(t *testing.T) {
 	go s.connectLoop(ctx)
 	time.Sleep(100 * time.Millisecond)
 	if !fa.IsConnected() {
-		t.Fatal("devia estar ligado")
+		t.Fatal("should be connected")
 	}
 	t0 := time.Now()
 	s.KS.Engage(ctx, "halt", "teste", "key:k")
@@ -273,16 +273,16 @@ func TestHaltDisconnectsAndStaysOff(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	if fa.IsConnected() {
-		t.Fatal("halt não desligou em < 1 s")
+		t.Fatal("halt did not disconnect within 1 s")
 	}
 	time.Sleep(300 * time.Millisecond)
 	if fa.IsConnected() {
-		t.Fatal("reconectou com halt ativo")
+		t.Fatal("reconnected with halt active")
 	}
 	s.KS.Off(ctx)
 	s.Kick()
 	time.Sleep(300 * time.Millisecond)
 	if !fa.IsConnected() {
-		t.Fatal("não voltou a ligar depois de killswitch off")
+		t.Fatal("did not reconnect after killswitch off")
 	}
 }

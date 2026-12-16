@@ -11,17 +11,17 @@ import (
 	"wa-mcp/internal/wa"
 )
 
-// Gestão de grupos. Só chamado por internal/send.GroupService depois das guardas (escopo `groups`).
+// Group management. Only called by internal/send.GroupService after the guards (scope `groups`).
 
 var _ wa.GroupAdminClient = (*Adapter)(nil)
 
-// groupErr traduz os erros da whatsmeow para os erros canónicos de wa (o resto passa tal como está
-// e é classificado como timeout/not_connected/server_error pelo serviço).
+// groupErr translates whatsmeow errors into wa's canonical errors (the rest passes through as is
+// and is classified as timeout/not_connected/server_error by the service).
 func groupErr(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, whatsmeow.ErrInvalidImageFormat): // antes de ErrIQNotAcceptable (a whatsmeow embrulha o 406)
+	case errors.Is(err, whatsmeow.ErrInvalidImageFormat): // before ErrIQNotAcceptable (whatsmeow wraps the 406)
 		return fmt.Errorf("%w: %v", wa.ErrGroupInvalidImage, err)
 	case errors.Is(err, whatsmeow.ErrGroupNotFound), errors.Is(err, whatsmeow.ErrIQNotFound):
 		return fmt.Errorf("%w: %v", wa.ErrGroupNotFound, err)
@@ -41,7 +41,7 @@ func groupJID(s string) (types.JID, error) {
 		return types.JID{}, err
 	}
 	if j.Server != types.GroupServer {
-		return types.JID{}, fmt.Errorf("não é um JID de grupo")
+		return types.JID{}, fmt.Errorf("not a group JID")
 	}
 	return j, nil
 }
@@ -54,7 +54,7 @@ func userJIDs(in []string) ([]types.JID, error) {
 			return nil, err
 		}
 		if j.Server != types.DefaultUserServer && j.Server != types.HiddenUserServer {
-			return nil, fmt.Errorf("participante com servidor inesperado")
+			return nil, fmt.Errorf("participant with unexpected server")
 		}
 		out = append(out, j.ToNonAD())
 	}
@@ -65,7 +65,7 @@ func groupState(g *types.GroupInfo) *wa.GroupState {
 	st := &wa.GroupState{JID: js(g.JID), Name: g.Name, Topic: g.Topic, Locked: g.IsLocked, Announce: g.IsAnnounce, IsCommunity: g.IsParent}
 	for _, p := range g.Participants {
 		if p.Error != 0 {
-			continue // CreateGroup: participantes que falharam não estão no grupo
+			continue // CreateGroup: participants that failed are not in the group
 		}
 		st.Participants = append(st.Participants, wa.GroupMember{JID: js(p.JID), PhoneJID: js(p.PhoneNumber), LIDJID: js(p.LID),
 			IsAdmin: p.IsAdmin || p.IsSuperAdmin, IsSuperAdmin: p.IsSuperAdmin})
@@ -113,7 +113,7 @@ func (a *Adapter) UpdateGroupParticipants(ctx context.Context, jid string, parti
 	case wa.GroupActionDemote:
 		change = whatsmeow.ParticipantChangeDemote
 	default:
-		return nil, fmt.Errorf("ação de grupo desconhecida")
+		return nil, fmt.Errorf("unknown group action")
 	}
 	us, err := userJIDs(participants)
 	if err != nil {
@@ -160,11 +160,11 @@ func (a *Adapter) SetGroupTopic(ctx context.Context, jid, topic string) error {
 	if err != nil {
 		return err
 	}
-	// previousID/newID vazios: a whatsmeow lê o id do tópico atual e gera um novo.
+	// empty previousID/newID: whatsmeow reads the current topic id and generates a new one.
 	return groupErr(a.cli.SetGroupTopic(ctx, j, "", "", topic))
 }
 
-// SetGroupPhoto: jpeg nil remove a foto (a whatsmeow devolve "remove"); senão devolve o id da nova imagem.
+// SetGroupPhoto: jpeg nil removes the photo (whatsmeow returns "remove"); otherwise returns the id of the new image.
 func (a *Adapter) SetGroupPhoto(ctx context.Context, jid string, jpeg []byte) (string, error) {
 	j, err := groupJID(jid)
 	if err != nil {

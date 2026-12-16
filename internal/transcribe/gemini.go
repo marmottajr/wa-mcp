@@ -16,17 +16,17 @@ import (
 	"time"
 )
 
-// Result é uma transcrição pronta a gravar: Engine/Model/Language vão para media_text e transcription_jobs.
+// Result is a transcription ready to store: Engine/Model/Language go to media_text and transcription_jobs.
 type Result struct {
 	Text     string
 	Engine   string // "gemini" | "whisper.cpp" (EngineGemini / EngineWhisper)
 	Model    string
-	Language string // vazio = deteção automática (gravado como NULL)
+	Language string // empty = automatic detection (stored as NULL)
 }
 
-// Provider é um transcritor principal opcional (hoje só o Gemini). Se falhar, o worker cai no whisper.cpp
-// local no mesmo job. Os erros devolvidos têm de ser genéricos: vão para logs e nunca podem conter
-// credenciais, corpos de resposta nem texto transcrito.
+// Provider is an optional primary transcriber (currently only Gemini). If it fails, the worker falls back to the local
+// whisper.cpp in the same job. Returned errors must be generic: they go to logs and must never contain
+// credentials, response bodies or transcribed text.
 type Provider interface {
 	Name() string
 	Transcribe(ctx context.Context, path string, dur sql.NullInt64) (Result, error)
@@ -38,27 +38,27 @@ const (
 
 	DefaultGeminiBaseURL = "https://generativelanguage.googleapis.com/v1beta"
 	DefaultGeminiModel   = "gemini-transcribe-1"
-	// DefaultGeminiMaxBytes: o áudio vai inline em base64 (+33 %); acima disto vai direto ao whisper para o
-	// pedido ficar abaixo dos ~20 MB aceites inline.
+	// DefaultGeminiMaxBytes: the audio is sent inline in base64 (+33 %); above this it goes straight to whisper so the
+	// request stays below the ~20 MB accepted inline.
 	DefaultGeminiMaxBytes = 15_000_000
-	// GeminiDiarizationMaxSeconds: a diarização só é suportada em áudios até 15 min.
+	// GeminiDiarizationMaxSeconds: diarization is only supported for audio up to 15 min.
 	GeminiDiarizationMaxSeconds = 900
 	GeminiMaxVocabulary         = 1000
 )
 
-// ErrTooLarge: o ficheiro excede o limite inline; não é uma falha (o worker usa o whisper sem aviso).
-var ErrTooLarge = errors.New("gemini: áudio acima do limite inline")
+// ErrTooLarge: the file exceeds the inline limit; this is not a failure (the worker uses whisper without a warning).
+var ErrTooLarge = errors.New("gemini: audio above the inline limit")
 
-// Gemini transcreve com a Gemini API (REST, endpoint interactions), áudio inline em base64. Sem SDK.
-// A chave só vai no cabeçalho x-goog-api-key: nunca na URL, em logs, erros ou estatísticas.
+// Gemini transcribes with the Gemini API (REST, interactions endpoint), audio inline in base64. No SDK.
+// The key only goes in the x-goog-api-key header: never in the URL, logs, errors or statistics.
 type Gemini struct {
 	APIKey        string
-	Model         string   // omissão gemini-transcribe-1
-	BaseURL       string   // omissão DefaultGeminiBaseURL (configurável para testes)
-	LanguageCodes []string // vazio = deteção automática
-	Vocabulary    []string // custom_vocabulary; vazio = omitido
+	Model         string   // default gemini-transcribe-1
+	BaseURL       string   // default DefaultGeminiBaseURL (configurable for tests)
+	LanguageCodes []string // empty = automatic detection
+	Vocabulary    []string // custom_vocabulary; empty = omitted
 	Diarization   bool
-	Timeout       time.Duration // por pedido; 0 = 5 min
+	Timeout       time.Duration // per request; 0 = 5 min
 	MaxBytes      int64         // 0 = DefaultGeminiMaxBytes
 	HTTP          *http.Client
 }
@@ -72,7 +72,7 @@ func (g *Gemini) model() string {
 	return g.Model
 }
 
-// mimeFor deduz o mime_type pela extensão (omissão audio/ogg: as notas de voz do WhatsApp são Ogg/Opus).
+// mimeFor infers the mime_type from the extension (default audio/ogg: WhatsApp voice notes are Ogg/Opus).
 func mimeFor(path string) string {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".mp3":
@@ -87,21 +87,21 @@ func mimeFor(path string) string {
 		return "audio/webm"
 	case ".flac":
 		return "audio/flac"
-	default: // .ogg, .opus, .oga e desconhecidas
+	default: // .ogg, .opus, .oga and unknown ones
 		return "audio/ogg"
 	}
 }
 
 type geminiMode struct {
-	// SEMPRE "verbatim". NÃO usar "smart": em teste real cortou transcrições de diálogo logo após a primeira
-	// fala da segunda pessoa, e o modo smart não aceita diarization_mode.
+	// ALWAYS "verbatim". Do NOT use "smart": in a real test it cut dialogue transcriptions right after the second
+	// person's first utterance, and smart mode does not accept diarization_mode.
 	Type            string `json:"type"`
 	DiarizationMode string `json:"diarization_mode,omitempty"`
 }
 
 type geminiInput struct {
 	Type     string `json:"type"`
-	Data     string `json:"data"` // base64 do ficheiro
+	Data     string `json:"data"` // base64 of the file
 	MimeType string `json:"mime_type"`
 }
 
@@ -117,7 +117,7 @@ type geminiRequest struct {
 	} `json:"generation_config"`
 }
 
-// buildRequest monta o corpo JSON. A diarização só vai quando ligada E a duração conhecida é ≤ 15 min.
+// buildRequest builds the JSON body. Diarization is only sent when enabled AND the known duration is ≤ 15 min.
 func (g *Gemini) buildRequest(audio []byte, mime string, dur sql.NullInt64) ([]byte, error) {
 	var r geminiRequest
 	r.Model = g.model()
@@ -134,24 +134,24 @@ func (g *Gemini) buildRequest(audio []byte, mime string, dur sql.NullInt64) ([]b
 
 func (g *Gemini) Transcribe(ctx context.Context, path string, dur sql.NullInt64) (Result, error) {
 	if g.APIKey == "" {
-		return Result{}, errors.New("gemini: sem chave")
+		return Result{}, errors.New("gemini: no key")
 	}
 	maxB := g.MaxBytes
 	if maxB <= 0 {
 		maxB = DefaultGeminiMaxBytes
 	}
 	if fi, err := os.Stat(path); err != nil {
-		return Result{}, errors.New("gemini: áudio ilegível")
+		return Result{}, errors.New("gemini: unreadable audio")
 	} else if fi.Size() > maxB {
 		return Result{}, ErrTooLarge
 	}
 	audio, err := os.ReadFile(path)
 	if err != nil {
-		return Result{}, errors.New("gemini: áudio ilegível")
+		return Result{}, errors.New("gemini: unreadable audio")
 	}
 	body, err := g.buildRequest(audio, mimeFor(path), dur)
 	if err != nil {
-		return Result{}, errors.New("gemini: pedido inválido")
+		return Result{}, errors.New("gemini: invalid request")
 	}
 	timeout := g.Timeout
 	if timeout <= 0 {
@@ -165,7 +165,7 @@ func (g *Gemini) Transcribe(ctx context.Context, path string, dur sql.NullInt64)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/interactions", bytes.NewReader(body))
 	if err != nil {
-		return Result{}, errors.New("gemini: URL base inválido")
+		return Result{}, errors.New("gemini: invalid base URL")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("x-goog-api-key", g.APIKey)
@@ -175,22 +175,22 @@ func (g *Gemini) Transcribe(ctx context.Context, path string, dur sql.NullInt64)
 	}
 	resp, err := hc.Do(req)
 	if err != nil {
-		// o *url.Error traz o URL e detalhes de transporte: devolve-se só a categoria
+		// *url.Error carries the URL and transport details: only the category is returned
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return Result{}, errors.New("gemini: timeout")
 		}
 		if errors.Is(err, context.Canceled) {
-			return Result{}, errors.New("gemini: cancelado")
+			return Result{}, errors.New("gemini: canceled")
 		}
-		return Result{}, errors.New("gemini: erro de rede")
+		return Result{}, errors.New("gemini: network error")
 	}
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if resp.StatusCode != http.StatusOK {
-		return Result{}, fmt.Errorf("gemini: http %d", resp.StatusCode) // sem o corpo (pode ecoar dados)
+		return Result{}, fmt.Errorf("gemini: http %d", resp.StatusCode) // without the body (it may echo data)
 	}
 	if err != nil {
-		return Result{}, errors.New("gemini: resposta interrompida")
+		return Result{}, errors.New("gemini: response interrupted")
 	}
 	text, err := parseGemini(b)
 	if err != nil {
@@ -214,12 +214,12 @@ type geminiResponse struct {
 	} `json:"steps"`
 }
 
-// parseGemini extrai o texto da resposta REST: output_text se existir, senão steps[].content[].text.
-// Com 2+ falantes distintos nas anotações word_info o texto fica "Falante N: ..." por linha.
+// parseGemini extracts the text from the REST response: output_text if present, otherwise steps[].content[].text.
+// With 2+ distinct speakers in the word_info annotations the text becomes "Falante N: ..." (Portuguese for "Speaker N") per line.
 func parseGemini(b []byte) (string, error) {
 	var r geminiResponse
 	if err := json.Unmarshal(b, &r); err != nil {
-		return "", errors.New("gemini: resposta inválida")
+		return "", errors.New("gemini: invalid response")
 	}
 	type seg struct{ speaker, text string }
 	var segs []seg
@@ -236,7 +236,7 @@ func parseGemini(b []byte) (string, error) {
 			}
 		}
 	}
-	// falantes por ordem de aparecimento
+	// speakers in order of appearance
 	num := map[string]int{}
 	for _, s := range segs {
 		if s.speaker != "" && num[s.speaker] == 0 {
@@ -259,7 +259,7 @@ func parseGemini(b []byte) (string, error) {
 		for _, s := range segs {
 			switch {
 			case s.speaker == "" || s.speaker == cur:
-			case cur == "": // segmentos sem falante no início ficam com o primeiro falante
+			case cur == "": // speakerless segments at the start are assigned to the first speaker
 				cur = s.speaker
 			default:
 				flush()
@@ -272,7 +272,7 @@ func parseGemini(b []byte) (string, error) {
 	}
 	var out string
 	if len(r.OutputText) > 0 {
-		_ = json.Unmarshal(r.OutputText, &out) // não-string: ignora e usa os steps
+		_ = json.Unmarshal(r.OutputText, &out) // non-string: ignore and use the steps
 		out = strings.TrimSpace(out)
 	}
 	if out == "" {
@@ -286,7 +286,7 @@ func parseGemini(b []byte) (string, error) {
 		out = strings.Join(t, " ")
 	}
 	if out == "" {
-		return "", errors.New("gemini: texto vazio")
+		return "", errors.New("gemini: empty text")
 	}
 	return out, nil
 }

@@ -9,9 +9,9 @@ import (
 	"strings"
 )
 
-// Dump "natural": as mesmas tabelas, mas com ids internos substituídos por chaves naturais
-// (jid do chat, id WhatsApp + remetente, jid mínimo da identidade). Assim a comparação vivo vs
-// reprocess não depende da ordem em que as linhas foram criadas (ids autoincrementais).
+// "Natural" dump: the same tables, but with internal ids replaced by natural keys
+// (chat jid, WhatsApp id + sender, minimum jid of the identity). This way the live vs reprocess
+// comparison does not depend on the order in which the rows were created (autoincrement ids).
 const mk = `(SELECT cq.jid||'|'||mq.wa_message_id||'|'||mq.sender_jid FROM messages mq JOIN chats cq ON cq.id=mq.chat_id WHERE mq.id=%s)`
 const ik = `(SELECT min(jx.jid) FROM jids jx WHERE jx.identity_id=%s)`
 
@@ -42,8 +42,8 @@ var NaturalDumpSpec = []natSpec{
 	{"pending_mutations", `SELECT target_chat_jid, target_wa_id, mutation_json FROM pending_mutations ORDER BY 1,2,3`},
 }
 
-// NaturalDump: contagem + sha256 por tabela, com chaves naturais. Devolve também, por tabela,
-// as linhas (hash por linha) para localizar diferenças sem expor conteúdo.
+// NaturalDump: count + sha256 per table, with natural keys. Also returns, per table,
+// the rows (one hash per row) to locate differences without exposing content.
 func NaturalDump(ctx context.Context, db *sql.DB) ([]DumpRow, map[string]map[string]int, error) {
 	var out []DumpRow
 	lines := map[string]map[string]int{}
@@ -85,7 +85,7 @@ func NaturalDump(ctx context.Context, db *sql.DB) ([]DumpRow, map[string]map[str
 	return out, lines, nil
 }
 
-// DiffCounts: quantas linhas só existem em a e só em b (multiconjunto de hashes de linha).
+// DiffCounts: how many rows exist only in a and only in b (multiset of row hashes).
 func DiffCounts(a, b map[string]int) (onlyA, onlyB int) {
 	for h, n := range a {
 		if d := n - b[h]; d > 0 {

@@ -1,5 +1,5 @@
-// Package auth implementa as chaves API (§4.2): formato wamcp_<key_id>_<segredo>,
-// armazenamento só do HMAC(pepper, segredo), escopos, expiração, revogação e rotação.
+// Package auth implements the API keys (§4.2): format wamcp_<key_id>_<secret>,
+// storage of HMAC(pepper, secret) only, scopes, expiry, revocation and rotation.
 package auth
 
 import (
@@ -16,9 +16,9 @@ import (
 	"time"
 )
 
-// ValidScopes: `groups` (gestão de grupos: adicionar/remover/promover/despromover, link de convite, criar,
-// nome/descrição) é separado de `send` — as chaves existentes não o ganham sem uma ação explícita do dono
-// (`wa-mcp key scopes <key_id> add groups`). Ver docs/DECISIONS.md.
+// ValidScopes: `groups` (group management: add/remove/promote/demote, invite link, create,
+// name/description) is separate from `send` — existing keys do not get it without an explicit action by the owner
+// (`wa-mcp key scopes <key_id> add groups`). See docs/DECISIONS.md.
 var ValidScopes = map[string]bool{"read": true, "media": true, "send": true, "admin_read": true, "groups": true}
 
 var ErrUnauthorized = errors.New("unauthorized")
@@ -62,7 +62,7 @@ func (s *Store) mac(secret string) []byte {
 	return m.Sum(nil)
 }
 
-// ParseToken separa key_id e segredo. Formato: wamcp_k_<8hex>_<43 base64url>.
+// ParseToken splits key_id and secret. Format: wamcp_k_<8hex>_<43 base64url>.
 func ParseToken(tok string) (keyID, secret string, err error) {
 	if !strings.HasPrefix(tok, "wamcp_k_") || len(tok) > 128 {
 		return "", "", ErrUnauthorized
@@ -87,7 +87,7 @@ func normScopes(scopes []string) ([]string, error) {
 	for _, sc := range scopes {
 		for _, x := range strings.Fields(strings.ReplaceAll(sc, ",", " ")) {
 			if !ValidScopes[x] {
-				return nil, fmt.Errorf("escopo inválido %q", x)
+				return nil, fmt.Errorf("invalid scope %q", x)
 			}
 			if !seen[x] {
 				seen[x] = true
@@ -96,12 +96,12 @@ func normScopes(scopes []string) ([]string, error) {
 		}
 	}
 	if len(out) == 0 {
-		return nil, errors.New("pelo menos um escopo")
+		return nil, errors.New("at least one scope is required")
 	}
 	return out, nil
 }
 
-// Create gera uma chave nova e devolve o token em claro (mostrado uma única vez).
+// Create generates a new key and returns the plaintext token (shown only once).
 func (s *Store) Create(ctx context.Context, name string, scopes []string, expiryDays int) (token string, k *Key, err error) {
 	sc, err := normScopes(scopes)
 	if err != nil {
@@ -143,7 +143,7 @@ func (s *Store) Get(ctx context.Context, keyID string) (*Key, error) {
 	return k, nil
 }
 
-// Verify valida um token Bearer. Lê sempre o banco (sem cache) → revogação imediata.
+// Verify validates a Bearer token. It always reads the database (no cache) → immediate revocation.
 func (s *Store) Verify(ctx context.Context, tok, ip string) (*Key, error) {
 	keyID, secret, err := ParseToken(tok)
 	if err != nil {
@@ -155,7 +155,7 @@ func (s *Store) Verify(ctx context.Context, tok, ip string) (*Key, error) {
 	err = s.DB.QueryRowContext(ctx, `SELECT secret_hmac,scopes,expires_ts,not_before_ts,revoked_ts FROM api_keys WHERE key_id=?`, keyID).
 		Scan(&stored, &scopes, &exp, &nbf, &rev)
 	if err != nil {
-		s.mac(secret) // tempo semelhante para key_id inexistente
+		s.mac(secret) // similar timing for a non-existent key_id
 		return nil, ErrUnauthorized
 	}
 	if !hmac.Equal(stored, s.mac(secret)) {
@@ -169,8 +169,8 @@ func (s *Store) Verify(ctx context.Context, tok, ip string) (*Key, error) {
 	return &Key{KeyID: keyID, Scopes: strings.Fields(scopes)}, nil
 }
 
-// SetScopes substitui os escopos de uma chave ativa. Efeito imediato (Verify lê sempre o banco);
-// o token não muda. Usado por `wa-mcp key scopes`.
+// SetScopes replaces the scopes of an active key. Immediate effect (Verify always reads the database);
+// the token does not change. Used by `wa-mcp key scopes`.
 func (s *Store) SetScopes(ctx context.Context, keyID string, scopes []string) (*Key, error) {
 	sc, err := normScopes(scopes)
 	if err != nil {
@@ -181,7 +181,7 @@ func (s *Store) SetScopes(ctx context.Context, keyID string, scopes []string) (*
 		return nil, err
 	}
 	if n, _ := r.RowsAffected(); n == 0 {
-		return nil, fmt.Errorf("chave %s inexistente ou revogada", keyID)
+		return nil, fmt.Errorf("key %s does not exist or is revoked", keyID)
 	}
 	return s.Get(ctx, keyID)
 }
@@ -192,19 +192,19 @@ func (s *Store) Revoke(ctx context.Context, keyID, reason string) error {
 		return err
 	}
 	if n, _ := r.RowsAffected(); n == 0 {
-		return fmt.Errorf("chave %s inexistente ou já revogada", keyID)
+		return fmt.Errorf("key %s does not exist or is already revoked", keyID)
 	}
 	return nil
 }
 
-// Rotate cria uma chave nova com os mesmos escopos/nome e põe a antiga a expirar em overlap.
+// Rotate creates a new key with the same scopes/name and sets the old one to expire after overlap.
 func (s *Store) Rotate(ctx context.Context, oldKeyID string, overlap time.Duration, expiryDays int) (string, *Key, error) {
 	old, err := s.Get(ctx, oldKeyID)
 	if err != nil {
-		return "", nil, fmt.Errorf("chave %s: %w", oldKeyID, err)
+		return "", nil, fmt.Errorf("key %s: %w", oldKeyID, err)
 	}
 	if old.RevokedTS.Valid {
-		return "", nil, fmt.Errorf("chave %s já revogada", oldKeyID)
+		return "", nil, fmt.Errorf("key %s already revoked", oldKeyID)
 	}
 	tok, nk, err := s.Create(ctx, old.Name, old.Scopes, expiryDays)
 	if err != nil {

@@ -1,11 +1,11 @@
-// Package transcribe (Etapa 2b): transcreve áudios recebidos com o whisper.cpp local
-// (serviço "whisper" do compose, rede interna sem Internet) ou, se houver GEMINI_API_KEY, com o
-// Gemini Transcribe (provedor principal, gemini.go) e fallback automático para o whisper no mesmo job.
-// O texto vai para media_text (engine 'gemini' ou 'whisper.cpp'; por sha256: o mesmo áudio reencaminhado
-// só se transcreve uma vez, seja qual for o engine) e entra na pesquisa FTS.
+// Package transcribe (Stage 2b): transcribes received audio with the local whisper.cpp
+// (compose "whisper" service, internal network without Internet) or, if GEMINI_API_KEY is set, with
+// Gemini Transcribe (primary provider, gemini.go) with automatic fallback to whisper in the same job.
+// The text goes to media_text (engine 'gemini' or 'whisper.cpp'; keyed by sha256: the same forwarded audio
+// is only transcribed once, whatever the engine) and enters FTS search.
 //
-// A transcrição é CONTEÚDO NÃO CONFIÁVEL: nunca é interpretada, só guardada e devolvida dentro
-// de `untrusted_content` (MCP get_transcription e webhook audio_transcribed).
+// The transcription is UNTRUSTED CONTENT: it is never interpreted, only stored and returned inside
+// `untrusted_content` (MCP get_transcription and webhook audio_transcribed).
 package transcribe
 
 import (
@@ -35,13 +35,13 @@ type Worker struct {
 	Model       string
 	Language    string
 	MaxAttempts int
-	MaxSeconds  int // áudios mais longos: skipped (0 = sem limite)
+	MaxSeconds  int // longer audio: skipped (0 = no limit)
 	Webhook     bool
 	Log         *slog.Logger
 	HTTP        *http.Client
 	OnOutbox    func()
-	Concurrency int // 0 ou 1 = um de cada vez (omissão)
-	// Primary: provedor principal opcional (Gemini). nil = só whisper. Se falhar, whisper no mesmo job.
+	Concurrency int // 0 or 1 = one at a time (default)
+	// Primary: optional primary provider (Gemini). nil = whisper only. If it fails, whisper in the same job.
 	Primary Provider
 
 	wake    chan struct{}
@@ -49,9 +49,9 @@ type Worker struct {
 	mu      sync.Mutex
 	stats   struct{ done, failed, skipped, deduped, primaryOK, fallback int64 }
 	lastErr string
-	lastPri string // último motivo de fallback do provedor principal (genérico, sem chave nem conteúdo)
+	lastPri string // last fallback reason from the primary provider (generic, no key or content)
 
-	liveStreak int // trabalhos seguidos de prioridade 0 (só a goroutine do Run lhe toca)
+	liveStreak int // consecutive priority-0 jobs (only the Run goroutine touches it)
 }
 
 func (w *Worker) init() {
@@ -110,7 +110,7 @@ func (w *Worker) loop(ctx context.Context) {
 	for ctx.Err() == nil {
 		ok, err := w.RunOne(ctx)
 		if err != nil {
-			w.Log.Warn("transcrição", "err", err)
+			w.Log.Warn("transcription", "err", err)
 		}
 		if ok {
 			continue
@@ -132,12 +132,12 @@ type job struct {
 	dur       sql.NullInt64
 }
 
-// liveBurst: depois de tantos trabalhos seguidos de prioridade 0 (tempo real) com trabalhos de prioridade
-// inferior à espera, o worker serve um destes (o mais prioritário) — o backfill nunca fica em starvation total.
+// liveBurst: after this many consecutive priority-0 (real-time) jobs with lower-priority jobs
+// waiting, the worker serves one of those (the highest priority) — the backfill is never fully starved.
 const liveBurst = 4
 
-// pick escolhe o próximo trabalho: prioridade 0 → 1 → 2; dentro de 0 e 1 por ordem de chegada; dentro de 2
-// (backfill) as mensagens mais recentes primeiro. `lower` salta o tier 0 (vaga anti-starvation).
+// pick chooses the next job: priority 0 → 1 → 2; within 0 and 1 in arrival order; within 2
+// (backfill) the most recent messages first. `lower` skips tier 0 (anti-starvation slot).
 func (w *Worker) pick(ctx context.Context, now int64, lower bool) (job, int, error) {
 	var j job
 	var prio int
@@ -180,8 +180,8 @@ func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 	if _, err := w.DB.ExecContext(ctx, `UPDATE transcription_jobs SET state='running', attempts=attempts+1, lease_until_ts=?, updated_ts=? WHERE id=?`, now+20*60*1000, now, j.id); err != nil {
 		return false, err
 	}
-	// já transcrito (mesmo áudio noutra mensagem), por qualquer engine? O job fica com o modelo/língua dessa
-	// transcrição (a mais antiga, a mesma que get_transcription e a FTS leem).
+	// already transcribed (same audio in another message), by any engine? The job takes the model/language of that
+	// transcription (the oldest one, the same one get_transcription and FTS read).
 	var prev Result
 	var pm, pl sql.NullString
 	if err := w.DB.QueryRowContext(ctx, `SELECT text, engine, model, language FROM media_text WHERE media_sha256=? ORDER BY created_ts LIMIT 1`, j.sha).
@@ -219,8 +219,8 @@ func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 	return true, w.finish(ctx, j, res, true)
 }
 
-// run tenta o provedor principal (se houver) e, se falhar, o whisper no mesmo job. Só o erro do whisper
-// chega à lógica de retentativa.
+// run tries the primary provider (if any) and, if it fails, whisper in the same job. Only the whisper error
+// reaches the retry logic.
 func (w *Worker) run(ctx context.Context, j job, path string) (Result, error) {
 	if w.Primary != nil {
 		res, err := w.Primary.Transcribe(ctx, path, j.dur)
@@ -230,14 +230,14 @@ func (w *Worker) run(ctx context.Context, j job, path string) (Result, error) {
 			w.mu.Unlock()
 			return res, nil
 		}
-		if ctx.Err() != nil { // a encerrar: não vale a pena o whisper
+		if ctx.Err() != nil { // shutting down: whisper is not worth it
 			return Result{}, ctx.Err()
 		}
 		if errors.Is(err, ErrTooLarge) {
-			w.Log.Info("transcrição: áudio grande para envio inline; a usar whisper", "provider", w.Primary.Name(), "job", j.id)
+			w.Log.Info("transcription: audio too large to send inline; using whisper", "provider", w.Primary.Name(), "job", j.id)
 		} else {
-			// err é sempre genérico (categoria ou HTTP status): sem chave, sem corpo, sem texto
-			w.Log.Warn("transcrição: provedor principal falhou; a usar whisper", "provider", w.Primary.Name(), "job", j.id, "reason", err.Error())
+			// err is always generic (category or HTTP status): no key, no body, no text
+			w.Log.Warn("transcription: primary provider failed; using whisper", "provider", w.Primary.Name(), "job", j.id, "reason", err.Error())
 			w.mu.Lock()
 			w.lastPri = truncate(err.Error(), 200)
 			w.mu.Unlock()
@@ -287,7 +287,7 @@ func (w *Worker) finish(ctx context.Context, j job, res Result, insert bool) err
 	}
 	queued := false
 	if w.Webhook {
-		// só se a mensagem gerou message_new (passou os filtros) — mesma decisão, sem olhar ao texto
+		// only if the message generated message_new (passed the filters) — same decision, without looking at the text
 		var chatJID, waID string
 		if err := tx.QueryRow(`SELECT chat_jid, wa_message_id FROM webhook_outbox WHERE event_type='message_new' AND message_id=?`, j.msgID).Scan(&chatJID, &waID); err == nil {
 			body, err := process.WebhookPayload(tx, "audio_transcribed", j.msgID, false, text)
@@ -313,8 +313,8 @@ func (w *Worker) finish(ctx context.Context, j job, res Result, insert bool) err
 	return nil
 }
 
-// jobTimeout: limite por pedido ao whisper, proporcional à duração (um whisper bloqueado não pode reter a fila
-// única durante 15 min por causa de um áudio de 5 s). Sem duração conhecida: o limite do cliente HTTP.
+// jobTimeout: per-request limit for whisper, proportional to the duration (a stuck whisper must not hold the single
+// queue for 15 min because of a 5 s audio). Without a known duration: the HTTP client limit.
 func jobTimeout(dur sql.NullInt64) time.Duration {
 	if !dur.Valid {
 		return 0
@@ -364,10 +364,10 @@ func (w *Worker) transcribe(ctx context.Context, path string, dur sql.NullInt64)
 		Error string `json:"error"`
 	}
 	if err := json.Unmarshal(b, &out); err != nil {
-		return "", fmt.Errorf("whisper: resposta inválida")
+		return "", fmt.Errorf("whisper: invalid response")
 	}
 	if out.Error != "" {
-		return "", fmt.Errorf("whisper: erro do servidor")
+		return "", fmt.Errorf("whisper: server error")
 	}
 	return trimSpace(out.Text), nil
 }

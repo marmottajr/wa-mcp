@@ -8,8 +8,8 @@ import (
 	"wa-mcp/internal/wa"
 )
 
-// applyMutation: edição, apagar-para-todos, reação. Se a mensagem alvo ainda não existe, guarda
-// em pending_mutations e aplica quando ela chegar (ordem de chegada não importa).
+// applyMutation: edit, delete-for-everyone, reaction. If the target message does not exist yet, stores it
+// in pending_mutations and applies it when the message arrives (arrival order does not matter).
 func (t *txn) applyMutation(pm *wa.Parsed) error {
 	mu := pm.Mut
 	t.p.Metrics.add(func(x *Metrics) { x.Mutations++ })
@@ -31,10 +31,10 @@ func (t *txn) applyMutation(pm *wa.Parsed) error {
 		_, err = t.Exec(`UPDATE chats SET ephemeral_seconds=?, updated_ts=? WHERE id=?`, sec, t.now, id)
 		return err
 	default:
-		return nil // unsupported (votos de enquete cifrados, etc.): ficam no bruto
+		return nil // unsupported (encrypted poll votes, etc.): they stay in the raw data
 	}
-	// A mutação acontece sempre no chat onde chega. Em DM a chave da mensagem alvo vem do ponto de
-	// vista de quem a enviou (RemoteJID = o MEU JID), por isso não serve para achar o chat.
+	// The mutation always happens in the chat where it arrives. In a DM the target message key comes from the
+	// point of view of whoever sent it (RemoteJID = MY JID), so it cannot be used to find the chat.
 	targetChat := pm.Info.ChatJID
 	if !pm.Info.IsGroup {
 		targetChat = t.canon(targetChat)
@@ -45,9 +45,9 @@ func (t *txn) applyMutation(pm *wa.Parsed) error {
 	}
 	ex, _ := t.findMessage(chatID, mu.TargetID)
 	if ex == nil && mu.Kind == "edit" && pm.Info.FromHistory {
-		// O history sync traz muitas edições SEM a mensagem original (confirmado nos blobs). Guarda-se a
-		// mensagem com o id original, o texto atual e marcada como "original indisponível"; se o original
-		// chegar depois, funde-se (mergeMessage preenche o texto original e a média).
+		// History sync brings many edits WITHOUT the original message (confirmed in the blobs). The message is
+		// stored with the original id, the current text and marked as "original unavailable"; if the original
+		// arrives later, it is merged (mergeMessage fills in the original text and the media).
 		id, err := t.editPlaceholder(chatID, pm)
 		if err != nil {
 			return err
@@ -95,7 +95,7 @@ func (t *txn) mutate(msgID, chatID int64, pm *wa.Parsed) error {
 		if t.rawID > 0 {
 			rawID = t.rawID
 		}
-		// revisão 0 = original
+		// revision 0 = original
 		if _, err := t.Exec(`INSERT OR IGNORE INTO message_revisions (message_id, rev_no, text, caption, edited_ts)
 			SELECT id, 0, text, caption, ts FROM messages WHERE id=?`, msgID); err != nil {
 			return err
@@ -110,7 +110,7 @@ func (t *txn) mutate(msgID, chatID int64, pm *wa.Parsed) error {
 			msgID, msgID, nz(mu.Text), nz(mu.Caption), ts, rawID); err != nil {
 			return err
 		}
-		// texto atual = revisão mais recente por edited_ts (edições fora de ordem resolvem-se sozinhas)
+		// current text = most recent revision by edited_ts (out-of-order edits resolve themselves)
 		if _, err := t.Exec(`UPDATE messages SET
 			current_text = COALESCE((SELECT text FROM message_revisions WHERE message_id=?1 AND rev_no>0 ORDER BY edited_ts DESC, rev_no DESC LIMIT 1), text),
 			caption = CASE WHEN (SELECT caption FROM message_revisions WHERE message_id=?1 AND rev_no>0 ORDER BY edited_ts DESC, rev_no DESC LIMIT 1) IS NOT NULL
@@ -127,7 +127,7 @@ func (t *txn) mutate(msgID, chatID int64, pm *wa.Parsed) error {
 	return nil
 }
 
-// setReaction: só aplica se o ts for >= ao guardado (a mais recente ganha).
+// setReaction: only applies if ts is >= the stored one (the most recent wins).
 func (t *txn) setReaction(msgID int64, reactor, emoji string, ts int64) error {
 	if reactor == "" {
 		return nil
@@ -138,7 +138,7 @@ func (t *txn) setReaction(msgID int64, reactor, emoji string, ts int64) error {
 	return err
 }
 
-// feed: events_feed só para eventos não-históricos.
+// feed: events_feed only for non-history events.
 func (t *txn) feed(kind string, chatID, msgID int64, actor, source string) error {
 	if source == "history_sync" {
 		return nil
@@ -147,7 +147,7 @@ func (t *txn) feed(kind string, chatID, msgID int64, actor, source string) error
 	return err
 }
 
-// applyPending aplica as mutações que chegaram antes da mensagem.
+// applyPending applies the mutations that arrived before the message.
 func (t *txn) applyPending(chatJID, waID string) error {
 	rows, err := t.Query(`SELECT id, mutation_json FROM pending_mutations WHERE target_chat_jid=? AND target_wa_id=? ORDER BY id`, chatJID, waID)
 	if err != nil {
@@ -192,8 +192,8 @@ func (t *txn) applyPending(chatJID, waID string) error {
 	return nil
 }
 
-// RetryPending reaplica todas as mutações pendentes (ex.: depois de uma correção na resolução do
-// alvo). As que continuarem sem alvo voltam para a tabela.
+// RetryPending reapplies all pending mutations (e.g. after a fix in target
+// resolution). Those still without a target go back to the table.
 func (p *Processor) RetryPending(ctx context.Context) (applied int, err error) {
 	p.init()
 	if p.OwnPN == "" && p.Ident != nil {
@@ -270,7 +270,7 @@ func (t *txn) editPlaceholder(chatID int64, pm *wa.Parsed) (int64, error) {
 	}
 	typ := "text"
 	if mu.Text == "" {
-		typ = "unknown" // edição de legenda: o tipo de média original não veio
+		typ = "unknown" // caption edit: the original media type did not come
 	}
 	ts := pm.Info.TS.UnixMilli()
 	r, err := t.Exec(`INSERT INTO messages (chat_id, wa_message_id, sender_jid, from_me, ts, type, system_event_json, source, created_ts, updated_ts)

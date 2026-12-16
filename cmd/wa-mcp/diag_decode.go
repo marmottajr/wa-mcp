@@ -13,12 +13,12 @@ import (
 	wm "wa-mcp/internal/wa/whatsmeow"
 )
 
-// cmdRawDecode: classifica (sem imprimir conteúdo, nomes ou números) os eventos "message" brutos de um chat:
-// serve para ver porque um evento recebido não virou mensagem.
+// cmdRawDecode: classifies (without printing content, names or numbers) a chat's raw "message" events:
+// used to see why a received event did not become a message.
 func cmdRawDecode(ctx context.Context, cfg *config.Config, args []string) {
 	fs := flag.NewFlagSet("rawdecode", flag.ExitOnError)
-	chat := fs.String("chat", "", "JID do chat (obrigatório)")
-	mins := fs.Int("minutes", 90, "janela em minutos")
+	chat := fs.String("chat", "", "chat JID (required)")
+	mins := fs.Int("minutes", 90, "window in minutes")
 	fs.Parse(args)
 	summary := *chat == ""
 	tally := map[string]int{}
@@ -42,18 +42,18 @@ func cmdRawDecode(ctx context.Context, cfg *config.Config, args []string) {
 		_ = rows.Scan(&id, &at, &blob)
 		b, err := zd.DecodeAll(blob, nil)
 		if err != nil {
-			fmt.Printf("%s raw=%d zstd erro\n", at, id)
+			fmt.Printf("%s raw=%d zstd error\n", at, id)
 			continue
 		}
 		p, err := dec.DecodeLive(b)
 		if err != nil {
-			fmt.Printf("%s raw=%d decode erro: %v\n", at, id, err)
+			fmt.Printf("%s raw=%d decode error: %v\n", at, id, err)
 			continue
 		}
-		kind := "nenhum"
+		kind := "none"
 		switch {
 		case p.Mut != nil:
-			kind = "mutacao:" + p.Mut.Kind
+			kind = "mutation:" + p.Mut.Kind
 		case p.Msg != nil:
 			kind = "msg:" + p.Msg.Type
 		}
@@ -62,17 +62,17 @@ func cmdRawDecode(ctx context.Context, cfg *config.Config, args []string) {
 			fwd = p.Msg.IsForwarded
 		}
 		if summary {
-			tally[fmt.Sprintf("group=%v from_me=%v resultado=%s ignorado=%q campos=%s", p.Info.IsGroup, p.Info.FromMe, kind, p.Ignored, wm.PresentFieldsOf(p.RawProto))]++
+			tally[fmt.Sprintf("group=%v from_me=%v result=%s ignored=%q fields=%s", p.Info.IsGroup, p.Info.FromMe, kind, p.Ignored, wm.PresentFieldsOf(p.RawProto))]++
 			continue
 		}
-		fmt.Printf("%s raw=%d from_me=%v group=%v device=%d resultado=%s ignorado=%q forwarded=%v campos=%s\n", at, id, p.Info.FromMe, p.Info.IsGroup, p.Info.SenderDevice, kind, p.Ignored, fwd, wm.PresentFieldsOf(p.RawProto))
+		fmt.Printf("%s raw=%d from_me=%v group=%v device=%d result=%s ignored=%q forwarded=%v fields=%s\n", at, id, p.Info.FromMe, p.Info.IsGroup, p.Info.SenderDevice, kind, p.Ignored, fwd, wm.PresentFieldsOf(p.RawProto))
 	}
 	for k, n := range tally {
 		fmt.Printf("%6d  %s\n", n, k)
 	}
 }
 
-// cmdHealStats: quantas mensagens «só chave» ainda estão sem mensagem arquivada (por tratar), só contagens.
+// cmdHealStats: how many «key only» messages still have no archived message (unhandled), counts only.
 func cmdHealStats(ctx context.Context, cfg *config.Config) {
 	db := openArchive(ctx, cfg)
 	defer db.Close()
@@ -92,5 +92,5 @@ func cmdHealStats(ctx context.Context, cfg *config.Config) {
 			mine++
 		}
 	}
-	fmt.Println("mensagens ainda em falta (por tratar, 14 dias):", len(os), "em", len(chats), "chats; minhas:", mine)
+	fmt.Println("messages still missing (unhandled, 14 days):", len(os), "in", len(chats), "chats; mine:", mine)
 }

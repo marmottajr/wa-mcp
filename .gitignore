@@ -1,4 +1,4 @@
-# --- Segredos (NUNCA no git) ---
+# --- Secrets (NEVER in git) ---
 /secrets/
 *.key
 *.pem
@@ -7,7 +7,7 @@
 .env
 .env.*
 !.env.example
-# --- Sessão do WhatsApp, bancos, dados ---
+# --- WhatsApp session, databases, data ---
 *.db
 *.db-wal
 *.db-shm
@@ -25,7 +25,7 @@ session*
 /control/
 *.png
 *.zst
-# --- Config local (pode ter hostnames; sem segredos, mas fica local) ---
+# --- Local config (may contain hostnames; no secrets, but stays local) ---
 config.toml
 # --- Build ---
 /wa-mcp

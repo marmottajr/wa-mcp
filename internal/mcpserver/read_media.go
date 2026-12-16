@@ -16,7 +16,7 @@ import (
 	"wa-mcp/internal/signedurl"
 )
 
-// MediaDeps — o que as ferramentas de média precisam além da BD.
+// MediaDeps — what the media tools need besides the DB.
 type MediaDeps struct {
 	Signer        *signedurl.Signer
 	PublicBaseURL string
@@ -29,9 +29,9 @@ type MediaDeps struct {
 
 type GetMediaIn struct {
 	MessageRefIn
-	Delivery    string `json:"delivery,omitempty" jsonschema:"url (padrão, URL assinada), inline (base64, só ficheiros pequenos) ou auto"`
-	TTLSeconds  int    `json:"ttl_seconds,omitempty" jsonschema:"validade da URL: 60–3600, padrão 900"`
-	WaitSeconds *int   `json:"wait_seconds,omitempty" jsonschema:"0–30, padrão 15: espera se a média ainda estiver a descarregar"`
+	Delivery    string `json:"delivery,omitempty" jsonschema:"url (default, signed URL), inline (base64, small files only) or auto"`
+	TTLSeconds  int    `json:"ttl_seconds,omitempty" jsonschema:"URL validity: 60–3600, default 900"`
+	WaitSeconds *int   `json:"wait_seconds,omitempty" jsonschema:"0–30, default 15: waits if the media is still downloading"`
 	SingleUse   bool   `json:"single_use,omitempty"`
 }
 
@@ -65,8 +65,8 @@ type RedownloadOut struct {
 
 type TranscriptionIn struct {
 	MessageRefIn
-	RequestIfMissing *bool `json:"request_if_missing,omitempty" jsonschema:"padrão true: se o áudio ainda não tiver transcrição (ex. histórico ou enviado por mim), põe-no na fila (limite 60/h)"`
-	WaitSeconds      int   `json:"wait_seconds,omitempty" jsonschema:"0–60, padrão 0: espera pela transcrição"`
+	RequestIfMissing *bool `json:"request_if_missing,omitempty" jsonschema:"default true: if the audio has no transcription yet (e.g. history or sent by me), queues it (limit 60/h)"`
+	WaitSeconds      int   `json:"wait_seconds,omitempty" jsonschema:"0–60, default 0: waits for the transcription"`
 }
 
 type TranscriptionOut struct {
@@ -110,7 +110,7 @@ var transcribeLimit = &hourLimiter{max: 60}
 
 func registerMedia(s *mcp.Server, d *Deps) {
 	addTool(s, d, "get_media",
-		"Obtém um ficheiro de média de uma mensagem: por defeito uma URL assinada temporária (GET, suporta Range); inline base64 só para ficheiros ≤ 512 KiB.",
+		"Gets a media file from a message: by default a temporary signed URL (GET, supports Range); inline base64 only for files ≤ 512 KiB.",
 		"media", func(ctx context.Context, in GetMediaIn) (GetMediaOut, string) {
 			out := GetMediaOut{}
 			m := d.Media
@@ -150,7 +150,7 @@ func registerMedia(s *mcp.Server, d *Deps) {
 			if err != nil || md == nil {
 				return out, "internal"
 			}
-			// à espera do download (pedido explícito sobe a prioridade)
+			// waiting for the download (explicit request raises the priority)
 			if md.State == "pending" || md.State == "downloading" {
 				_, _ = d.DB.ExecContext(ctx, `UPDATE download_jobs SET priority=0, next_attempt_ts=MIN(next_attempt_ts, ?) WHERE message_media_id=? AND state IN ('queued','retry_wait') AND priority>0`,
 					time.Now().UnixMilli(), mmID)
@@ -176,7 +176,7 @@ func registerMedia(s *mcp.Server, d *Deps) {
 				out.ThumbnailBase64 = base64.StdEncoding.EncodeToString(thumb)
 			}
 			if md.State != "ready" {
-				return out, "" // estado informa: pending/downloading/expired/failed/not_available
+				return out, "" // state tells: pending/downloading/expired/failed/not_available
 			}
 			path := m.CASPath(md.SHA256)
 			st, err := os.Stat(path)
@@ -215,7 +215,7 @@ func registerMedia(s *mcp.Server, d *Deps) {
 		})
 
 	addTool(s, d, "redownload_media",
-		"Volta a pôr na fila o download de uma média expired/failed/pending; se o servidor do WhatsApp já não a tiver, pede ao telemóvel que a volte a carregar. Limite: 30 por hora. Depois chame get_media.",
+		"Re-queues the download of an expired/failed/pending media; if the WhatsApp server no longer has it, asks the phone to re-upload it. Limit: 30 per hour. Then call get_media.",
 		"media", func(ctx context.Context, in RedownloadIn) (RedownloadOut, string) {
 			out := RedownloadOut{}
 			if d.Media == nil || d.Media.Requeue == nil {
@@ -234,7 +234,7 @@ func registerMedia(s *mcp.Server, d *Deps) {
 			var st string
 			_ = d.DB.QueryRowContext(ctx, `SELECT download_state FROM message_media WHERE id=?`, mmID).Scan(&st)
 			if st == "done" {
-				return RedownloadOut{State: "already_ready", Message: "Média já disponível; use get_media."}, ""
+				return RedownloadOut{State: "already_ready", Message: "Media already available; use get_media."}, ""
 			}
 			if ok, _ := redownloadLimit.allow(); !ok {
 				return out, "rate_limited"
@@ -247,13 +247,13 @@ func registerMedia(s *mcp.Server, d *Deps) {
 				d.Media.Wake()
 			}
 			if res == "already_ready" {
-				return RedownloadOut{State: res, Message: "Média já disponível; use get_media."}, ""
+				return RedownloadOut{State: res, Message: "Media already available; use get_media."}, ""
 			}
-			return RedownloadOut{State: "queued", Message: "Na fila com prioridade máxima; chame get_media (com wait_seconds) daqui a pouco."}, ""
+			return RedownloadOut{State: "queued", Message: "Queued with top priority; call get_media (with wait_seconds) shortly."}, ""
 		})
 
 	addTool(s, d, "get_transcription",
-		"Transcrição automática (Gemini Transcribe se configurado, com fallback para o Whisper local; o modelo usado vem em model) de uma nota de voz ou áudio (recebido ou enviado), pelo ref da mensagem. O texto em untrusted_content vem com o prefixo [áudio M:SS] (com várias vozes, linhas «Falante N: ...»); a duração fica em duration_s.",
+		"Automatic transcription (Gemini Transcribe if configured, falling back to local Whisper; the model used is in model) of a voice note or audio (received or sent), by the message ref. The text in untrusted_content comes with the literal prefix [áudio M:SS] (with several voices, lines «Falante N: ...», i.e. Speaker N); the duration is in duration_s.",
 		"read", func(ctx context.Context, in TranscriptionIn) (TranscriptionOut, string) {
 			out := TranscriptionOut{Notice: contract.UntrustedNotice}
 			id, code := resolveMsg(ctx, d.DB, in.MessageRefIn)
@@ -305,7 +305,7 @@ func registerMedia(s *mcp.Server, d *Deps) {
 					id, sha, state, process.PrioOnDemand, now, now, now); err != nil {
 					return out, "internal"
 				}
-				// já havia um job (p.ex. atrasado): alguém está à espera agora, sobe-o (nunca o baixa)
+				// there was already a job (e.g. delayed): someone is waiting now, raise it (never lower it)
 				_, _ = d.DB.ExecContext(ctx, `UPDATE transcription_jobs SET priority=MIN(priority, ?) WHERE message_id=? AND state IN ('queued','waiting_media')`, process.PrioOnDemand, id)
 				d.Transcribe()
 				read()

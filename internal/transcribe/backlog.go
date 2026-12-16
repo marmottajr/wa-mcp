@@ -7,24 +7,24 @@ import (
 	"time"
 )
 
-// BacklogResult é o resumo de transcribe-backlog: só contagens e duração, nunca conteúdo/JIDs/nomes.
+// BacklogResult is the transcribe-backlog summary: only counts and duration, never content/JIDs/names.
 type BacklogResult struct {
 	Days               int   `json:"days"`
-	Candidates         int64 `json:"candidates"`          // áudios ready no intervalo
-	AlreadyTranscribed int64 `json:"already_transcribed"` // já têm media_text (mesmo sha)
-	AlreadyQueued      int64 `json:"already_queued"`      // já tinham job
+	Candidates         int64 `json:"candidates"`          // ready audio messages in the interval
+	AlreadyTranscribed int64 `json:"already_transcribed"` // already have media_text (same sha)
+	AlreadyQueued      int64 `json:"already_queued"`      // already had a job
 	Inserted           int64 `json:"inserted"`
-	DurationS          int64 `json:"inserted_duration_s"` // soma da duração dos jobs inseridos
+	DurationS          int64 `json:"inserted_duration_s"` // sum of the duration of the inserted jobs
 }
 
-// EnqueueBacklog cria jobs de prioridade 2 (backfill) para áudios/PTT já descarregados
-// (download_state='done', com sha) nos últimos `days` dias, sem pedir redownload nem reenvio
-// ao telemóvel. Ignora expired/failed/not_available. Idempotente: não duplica jobs nem
-// retranscreve o que já está em media_text.
+// EnqueueBacklog creates priority-2 (backfill) jobs for audio/PTT already downloaded
+// (download_state='done', with sha) in the last `days` days, without requesting a redownload or a resend
+// from the phone. Ignores expired/failed/not_available. Idempotent: does not duplicate jobs nor
+// re-transcribe what is already in media_text.
 func EnqueueBacklog(ctx context.Context, db *sql.DB, days int, now time.Time, dryRun bool) (BacklogResult, error) {
 	var r BacklogResult
 	if days <= 0 {
-		return r, fmt.Errorf("days deve ser > 0")
+		return r, fmt.Errorf("days must be > 0")
 	}
 	r.Days = days
 	since := now.UnixMilli() - int64(days)*24*3600*1000

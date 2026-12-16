@@ -60,7 +60,7 @@ func TestSnapshotRestoreVerify(t *testing.T) {
 	db, _ := sqlite.OpenArchive(live)
 	defer db.Close()
 	out := filepath.Join(dir, "snaps")
-	// escrita concorrente durante o snapshot não pode estragá-lo
+	// concurrent writes during the snapshot must not corrupt it
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -76,7 +76,7 @@ func TestSnapshotRestoreVerify(t *testing.T) {
 	if !m.IntegrityOK || m.Tables["messages"] != 30 || m.ZstBytes == 0 {
 		t.Fatalf("%+v", m)
 	}
-	// retenção: 3 snapshots, ficam 2; ficheiros alheios intactos
+	// retention: 3 snapshots, 2 remain; unrelated files untouched
 	_ = os.WriteFile(filepath.Join(out, "reprocess.db"), []byte("x"), 0o600)
 	for i := 1; i <= 2; i++ {
 		if _, err := Snapshot(ctx, db, out, 2, time.Unix(1_800_000_000+int64(i)*60, 0)); err != nil {
@@ -92,14 +92,14 @@ func TestSnapshotRestoreVerify(t *testing.T) {
 		case e.Name() == "reprocess.db":
 			other++
 		case strings.HasPrefix(e.Name(), ".tmp-"):
-			t.Fatal("tmp esquecido")
+			t.Fatal("leftover tmp file")
 		}
 	}
 	if zst != 2 || other != 1 {
 		t.Fatalf("zst=%d other=%d %v", zst, other, es)
 	}
 
-	// restauro do snapshot mais recente (manifesto próprio) para um sítio novo
+	// restore of the most recent snapshot (its own manifest) to a new location
 	latest := filepath.Join(out, "archive-"+time.Unix(1_800_000_120, 0).UTC().Format("20060102-150405")+".db.zst")
 	to := filepath.Join(dir, "restored", "archive.db")
 	_ = os.MkdirAll(filepath.Dir(to), 0o755)
@@ -111,7 +111,7 @@ func TestSnapshotRestoreVerify(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := Restore(ctx, latest, to); err == nil {
-		t.Fatal("devia recusar sobrescrever")
+		t.Fatal("should refuse to overwrite")
 	}
 	r, err := Verify(ctx, to, media, mm, 200, 20)
 	if err != nil {
@@ -120,7 +120,7 @@ func TestSnapshotRestoreVerify(t *testing.T) {
 	if !r.OK || r.MediaSample != 12 || r.MediaOK != 12 || r.FTSQueries != 20 || r.FTSHits != 20 || !r.FTSIntegrityOK {
 		t.Fatalf("%+v", r)
 	}
-	// corrupção do backup é detetada
+	// backup corruption is detected
 	b, _ := os.ReadFile(latest)
 	b[len(b)/2] ^= 0xff
 	bad := filepath.Join(out, "archive-20990101-000000.db.zst")
@@ -128,9 +128,9 @@ func TestSnapshotRestoreVerify(t *testing.T) {
 	mb, _ := os.ReadFile(strings.TrimSuffix(latest, ".db.zst") + ".manifest.json")
 	_ = os.WriteFile(strings.TrimSuffix(bad, ".db.zst")+".manifest.json", mb, 0o600)
 	if _, err := Restore(ctx, bad, filepath.Join(dir, "restored", "bad.db")); err == nil {
-		t.Fatal("backup corrompido aceite")
+		t.Fatal("corrupted backup accepted")
 	}
-	// média em falta/adulterada é detetada
+	// missing/tampered media is detected
 	for _, e := range mustGlob(t, media) {
 		_ = os.WriteFile(e, []byte("adulterado"), 0o644)
 		break

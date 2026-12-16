@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Arranque seguro: só sobe os serviços se o disco de dados estiver montado e o sentinela coincidir.
-# (O compose e o binário também recusam; isto dá uma mensagem clara e é o ponto de entrada do launchd.)
+# Safe startup: only brings the services up if the data disk is mounted and the sentinel matches.
+# (compose and the binary also refuse; this gives a clear message and is the launchd entry point.)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 set -a; . ./.env; set +a
-[ -r "$DATA_DIR/control/.wa-mcp-volume" ] || { echo "ERRO: $DATA_DIR/control/.wa-mcp-volume inexistente — disco de dados não montado? Nada foi iniciado." >&2; exit 78; }
-[ "$(tr -d '\n' < "$DATA_DIR/control/.wa-mcp-volume")" = "${WA_MCP_VOLUME_ID:-}" ] || { echo "ERRO: sentinela diferente de WA_MCP_VOLUME_ID (disco errado?)" >&2; exit 78; }
+[ -r "$DATA_DIR/control/.wa-mcp-volume" ] || { echo "ERROR: $DATA_DIR/control/.wa-mcp-volume does not exist — data disk not mounted? Nothing was started." >&2; exit 78; }
+[ "$(tr -d '\n' < "$DATA_DIR/control/.wa-mcp-volume")" = "${WA_MCP_VOLUME_ID:-}" ] || { echo "ERROR: sentinel differs from WA_MCP_VOLUME_ID (wrong disk?)" >&2; exit 78; }
 exec docker compose up -d "$@"

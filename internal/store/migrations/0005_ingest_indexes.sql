@@ -1,4 +1,4 @@
--- 0005 — índices para a fusão LID→número (evitam varrimentos completos por cada mapeamento novo)
+-- 0005 — indexes for the LID→number merge (avoid full scans for each new mapping)
 CREATE INDEX IF NOT EXISTS ix_msg_quoted_sender ON messages(quoted_sender_jid) WHERE quoted_sender_jid IS NOT NULL;
 CREATE INDEX IF NOT EXISTS ix_react_reactor ON reactions(reactor_jid);
 CREATE INDEX IF NOT EXISTS ix_receipts_jid ON receipts(jid);

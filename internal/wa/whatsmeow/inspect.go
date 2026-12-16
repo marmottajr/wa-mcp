@@ -7,8 +7,8 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// InspectHistory procura um id de mensagem num blob de history sync e descreve a ESTRUTURA das
-// entradas onde aparece (chave, stub, campos presentes) — nunca o conteúdo. Diagnóstico.
+// InspectHistory looks for a message id in a history sync blob and describes the STRUCTURE of the
+// entries where it appears (key, stub, present fields) — never the content. Diagnostics.
 func InspectHistory(blob []byte, id string) ([]string, error) {
 	var h waHistorySync.HistorySync
 	if err := proto.Unmarshal(blob, &h); err != nil {

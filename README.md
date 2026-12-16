@@ -2,10 +2,10 @@
 
 A 24×7 service that connects the owner's personal WhatsApp as a **linked device** (QR code),
 **archives everything** in a local SQLite database and exposes an **MCP server** (streamable HTTP) to the agent,
-via **Cloudflare Tunnel + HTTPS + Bearer key**. It runs in Docker on the Mac Mini (Apple Silicon)
+via **Cloudflare Tunnel + HTTPS + Bearer key**. It runs in Docker on a macOS host (Apple Silicon)
 and is portable to any machine with Docker.
 
-> Full specification by the Architect: [`docs/especificacao.md`](docs/especificacao.md).
+> Full specification by the Architect: [`docs/specification.md`](docs/specification.md).
 > Owner's final decisions (these override the spec): see [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 ## Status
@@ -50,7 +50,7 @@ Prerequisite: Docker (Docker Desktop, OrbStack or colima on macOS; Docker Engine
 
 ```bash
 git clone git@github.com:<owner>/wa-mcp.git ~/wa-mcp && cd ~/wa-mcp
-DATA_DIR=/Volumes/Dock/wa-mcp-data deploy/scripts/bootstrap.sh     # generates local secrets (600), folders, config.toml, .env
+DATA_DIR=/Volumes/<data-disk>/wa-mcp-data deploy/scripts/bootstrap.sh     # generates local secrets (600), folders, config.toml, .env
 # 1) Edit config.toml: public_base_url and allowed_hosts with the tunnel hostname
 # 2) Put the tunnel token in secrets/cf_tunnel_token (600) — see "Cloudflare Tunnel"
 docker compose build
@@ -94,14 +94,14 @@ CLI (inside the container: `docker compose exec wa-mcp /wa-mcp …`):
 
 ## Runbook (summary — full version in [docs/RUNBOOK.md](docs/RUNBOOK.md))
 
-Commands run from `~/wa-mcp` on the Mac Mini; `CLI` = `docker compose exec -T wa-mcp /wa-mcp`.
+Commands run from `~/wa-mcp` on the host Mac; `CLI` = `docker compose exec -T wa-mcp /wa-mcp`.
 
 * **Status and alerts:** `CLI status` (uses the admin key inside the container) · on the host `. deploy/scripts/lib-admin.sh; admin_get /status` · `CLI alerts`. The agent can read `get_connection_status` (`alerts`, `warnings`, `disk`, `backup`) and `get_archive_stats`. Alert codes and actions: RUNBOOK §1.
 * **Connection and transcription:** `CLI connlog` (drops/reconnections/watchdog) · `CLI transcribe-queue` (priority queue) · `CLI transcribe-backlog --days 60 --ready-only` (already-downloaded backlog). Automatic transcription covers new incoming and outgoing audio/PTT (local whisper.cpp; optionally Gemini Transcribe with `GEMINI_API_KEY` and automatic fallback to whisper — RUNBOOK §11.1); the text appears with the prefix `[áudio M:SS]` in `untrusted_content`. The supervisor reconnects on its own with backoff, and a watchdog (`[session]` in `config.toml`) forces reconnection of dead sockets; see docs/RUNBOOK.md §11.
 * **Re-pairing (QR/code):** `CLI pairing-window 15m` → QR at `$DATA_DIR/pair/qr.png` or `http://127.0.0.1:8081/pair` (asks for the admin key); code: `CLI pair-code +<cc><number>`. After `logged_out` (kill switch in `halt`): with the connection online, `CLI killswitch off` and `rm $DATA_DIR/control/KILL`. `archive.db` is never deleted.
 * **Kill switch:** engage with `CLI killswitch on [read_only|halt]` (or `touch $DATA_DIR/control/KILL`; the agent can only engage it, via `engage_kill_switch`); check with `CLI killswitch status`; **disengage only on the Mac:** `CLI killswitch off` + `rm $DATA_DIR/control/KILL`, after reading `CLI audit`.
 * **Excluding a chat:** `CLI chat deny <jid>` (disappears from all tools and sending returns `chat_denied`; immediate effect; messages remain archived) · `chat allow <jid>` · `chat denied`.
-* **Backups (restic, only `/Volumes/Dock/wa-mcp-backup`, no cloud):** daily at 04:00 (database via `wa-mcp snapshot` = `VACUUM INTO`, never the live WAL; + media and raw), hourly media, monthly `restic check`, **monthly full restore test** — all via the user's LaunchAgents (`deploy/scripts/install-launchd.sh install --hourly-files`). Docker Desktop starts at login; the `local.wa-mcp-up` LaunchAgent waits for the Dock disk and brings the service up if it is not yet healthy (docs/RUNBOOK.md §10). Retention 7 daily / 8 weekly / 24 monthly / 5 yearly. Manually: `deploy/scripts/backup.sh [full|files|check]`, `deploy/scripts/restic.sh snapshots`. The password is in `secrets/restic_password` — **also keep it in the vault/on paper**: without it the backup cannot be opened.
+* **Backups (restic, only `/Volumes/<data-disk>/wa-mcp-backup`, no cloud):** daily at 04:00 (database via `wa-mcp snapshot` = `VACUUM INTO`, never the live WAL; + media and raw), hourly media, monthly `restic check`, **monthly full restore test** — all via the user's LaunchAgents (`deploy/scripts/install-launchd.sh install --hourly-files`). Docker Desktop starts at login; the `local.wa-mcp-up` LaunchAgent waits for the data disk and brings the service up if it is not yet healthy (docs/RUNBOOK.md §10). Retention 7 daily / 8 weekly / 24 monthly / 5 yearly. Manually: `deploy/scripts/backup.sh [full|files|check]`, `deploy/scripts/restic.sh snapshots`. The password is in `secrets/restic_password` — **also keep it in the vault/on paper**: without it the backup cannot be opened.
 * **Restore:** risk-free drill `deploy/scripts/restore-drill.sh`; real: `docker compose stop wa-mcp cloudflared` → `deploy/scripts/restore.sh --apply` (moves the old `archive.db` to `replaced-<date>`, restores only missing media, verifies) → `deploy/scripts/up.sh`. `session.db` is not in the backup: on a new machine you must re-pair.
 * **Key/secret rotation:** RUNBOOK §8 (agent key with a 7-day overlap: `CLI key rotate <id>`; webhook/signed URLs/pepper/tunnel/restic).
 * **Disk full:** at ≥ 95 % media pauses on its own (text continues), resumes below 93 %; see RUNBOOK §7.
@@ -177,7 +177,7 @@ make fuzz     # fuzz the token parsers
 make vet
 ```
 Documentation: [`docs/DECISIONS.md`](docs/DECISIONS.md) · [`docs/RUNBOOK.md`](docs/RUNBOOK.md) ·
-[`docs/SCOPE-ADDITIONS.md`](docs/SCOPE-ADDITIONS.md) · [`docs/especificacao.md`](docs/especificacao.md).
+[`docs/SCOPE-ADDITIONS.md`](docs/SCOPE-ADDITIONS.md) · [`docs/specification.md`](docs/specification.md).
 
 ## License
 

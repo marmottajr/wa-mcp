@@ -1,5 +1,5 @@
-// Package session: supervisor de ligação (backoff exponencial com jitter 2 s → 5 min,
-// reset após 10 min estável), tratamento dos eventos de §1.10, emparelhamento e lockfile.
+// Package session: connection supervisor (exponential backoff with jitter 2 s → 5 min,
+// reset after 10 min stable), handling of the §1.10 events, pairing and lockfile.
 package session
 
 import (
@@ -34,7 +34,7 @@ type Backoff struct {
 	Rand        func() float64
 }
 
-// Next devolve o próximo atraso: min·2^n limitado a max, com jitter ±20 %.
+// Next returns the next delay: min·2^n capped at max, with ±20 % jitter.
 func (b *Backoff) Next() time.Duration {
 	d := b.Min << b.attempt
 	if d <= 0 || d > b.Max {
@@ -60,13 +60,13 @@ type Supervisor struct {
 	Log        *slog.Logger
 	ControlDir string // /data/control (PAIR_UNTIL, PAIR_PHONE, KILL)
 	PairDir    string // /data/pair (qr.png, qr.json, code.txt)
-	// Etapa 2: acordar a ingestão depois de gravar bruto; respostas de media retry para o worker de média.
+	// Stage 2: wake ingestion after writing raw; media retry responses go to the media worker.
 	OnSaved      func()
 	OnMediaRetry func(payload []byte)
-	OnContact    func() // evento de contacto da agenda em direto (agenda um snapshot completo)
+	OnContact    func() // live address-book contact event (schedules a full snapshot)
 
 	mu           sync.Mutex
-	stop         bool // não reconectar (logged_out / stream_replaced / ban)
+	stop         bool // do not reconnect (logged_out / stream_replaced / ban)
 	stopReason   string
 	banUntil     time.Time
 	lastRecovery map[string]time.Time
@@ -74,10 +74,10 @@ type Supervisor struct {
 	reconnectCh  chan struct{}
 	backoff      Backoff
 
-	// Watchdog (ver connectLoop). Zero = valor por omissão em init(); SilenceReconnect < 0 desliga o de silêncio.
-	KeepAliveMaxFail time.Duration // keepalives sem resposta há mais do que isto → reconexão forçada (omissão 2 min)
-	SilenceReconnect time.Duration // ligado mas sem NENHUM evento há mais do que isto → reconexão forçada (omissão 90 min)
-	PollEvery        time.Duration // período de verificação do ciclo de ligação (omissão 15 s)
+	// Watchdog (see connectLoop). Zero = default value in init(); SilenceReconnect < 0 disables the silence one.
+	KeepAliveMaxFail time.Duration // keepalives unanswered for longer than this → forced reconnect (default 2 min)
+	SilenceReconnect time.Duration // connected but with NO event for longer than this → forced reconnect (default 90 min)
+	PollEvery        time.Duration // check period of the connection loop (default 15 s)
 	lastEventAt      time.Time
 	kaFailSince      time.Time
 	resetReason      string
@@ -98,7 +98,7 @@ func (s *Supervisor) init() {
 	}
 }
 
-// requestReset pede ao ciclo de ligação que deite abaixo a ligação atual e volte a ligar (com backoff).
+// requestReset asks the connection loop to tear down the current connection and reconnect (with backoff).
 func (s *Supervisor) requestReset(reason string) {
 	s.mu.Lock()
 	if s.resetReason == "" {
@@ -108,7 +108,7 @@ func (s *Supervisor) requestReset(reason string) {
 	s.kick()
 }
 
-// watchdogReason devolve (e consome) o motivo para forçar uma reconexão, ou "".
+// watchdogReason returns (and consumes) the reason to force a reconnect, or "".
 func (s *Supervisor) watchdogReason() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -128,13 +128,13 @@ func (s *Supervisor) watchdogReason() string {
 	return ""
 }
 
-// forceReconnect deita abaixo uma ligação que parece viva mas não está (socket meio-aberto): o whatsmeow está com
-// EnableAutoReconnect=false (backoff é nosso), logo nada mais a reiniciava e o estado ficava "online" para sempre.
+// forceReconnect tears down a connection that looks alive but is not (half-open socket): whatsmeow runs with
+// EnableAutoReconnect=false (the backoff is ours), so nothing else would restart it and the state would stay "online" forever.
 func (s *Supervisor) forceReconnect(ctx context.Context, reason string) {
-	s.Log.Warn("watchdog: a forçar reconexão", "reason", reason)
+	s.Log.Warn("watchdog: forcing reconnection", "reason", reason)
 	s.logConn(ctx, "watchdog_reconnect", reason)
-	s.alert("AVISO", "connection_watchdog", "ligação reiniciada pelo watchdog ("+reason+"); se se repetir, ver rede/Docker do anfitrião")
-	s.Adapter.Disconnect() // desligar «esperado»: o whatsmeow não emite Disconnected
+	s.alert("AVISO", "connection_watchdog", "connection restarted by the watchdog ("+reason+"); if it keeps happening, check the host network/Docker")
+	s.Adapter.Disconnect() // "expected" disconnect: whatsmeow does not emit Disconnected
 	s.State.Disconnected("offline", "watchdog: "+reason)
 	s.mu.Lock()
 	s.kaFailSince = time.Time{}
@@ -159,14 +159,14 @@ func (s *Supervisor) halt(reason string) {
 	s.mu.Unlock()
 }
 
-// Handle trata um evento canónico. É chamado de forma síncrona pelo adapter.
-// IMPORTANTE: o conteúdo das mensagens NÃO é inspecionado aqui; nenhuma mensagem recebida
-// (nem do próprio número, nem do self-chat) dispara qualquer ação — só é gravada.
+// Handle handles a canonical event. It is called synchronously by the adapter.
+// IMPORTANT: message content is NOT inspected here; no received message
+// (not even from the own number, nor from the self-chat) triggers any action — it is only stored.
 func (s *Supervisor) Handle(ctx context.Context, ev wa.Event) error {
 	s.mu.Lock()
 	s.lastEventAt = time.Now()
 	s.mu.Unlock()
-	if ev.Kind != wa.EvMessage && ev.Kind != wa.EvReceipt && ev.Kind != wa.EvUndecryptable { // nunca o conteúdo
+	if ev.Kind != wa.EvMessage && ev.Kind != wa.EvReceipt && ev.Kind != wa.EvUndecryptable { // never the content
 		s.Log.Info("wa event", "kind", ev.Kind, "subtype", ev.Subtype, "detail", ev.Detail)
 	}
 	switch ev.Kind {
@@ -251,13 +251,13 @@ func (s *Supervisor) Handle(ctx context.Context, ev wa.Event) error {
 		s.halt("logged_out")
 		s.State.Disconnected("logged_out", ev.Detail)
 		s.logConn(ctx, "logged_out", ev.Detail)
-		_, _ = s.KS.Engage(ctx, "halt", "WhatsApp: sessão terminada (logged out)", "auto:logged_out")
-		s.alert("CRÍTICO", "session_ended", "sessão terminada pelo WhatsApp; é preciso novo emparelhamento", "detail", ev.Detail)
+		_, _ = s.KS.Engage(ctx, "halt", "WhatsApp: session ended (logged out)", "auto:logged_out")
+		s.alert("CRÍTICO", "session_ended", "session ended by WhatsApp; re-pairing required", "detail", ev.Detail)
 	case wa.EvStreamReplaced:
 		s.halt("stream_replaced")
-		s.State.Disconnected("stream_replaced", "outra instância com a mesma sessão")
+		s.State.Disconnected("stream_replaced", "another instance with the same session")
 		s.logConn(ctx, "stream_replaced", "")
-		s.alert("CRÍTICO", "stream_replaced", "outra instância ligou-se com a mesma sessão; esta instância parou (nunca duas instâncias)")
+		s.alert("CRÍTICO", "stream_replaced", "another instance connected with the same session; this instance stopped (never two instances)")
 	case wa.EvTemporaryBan:
 		s.mu.Lock()
 		s.stop, s.stopReason = true, "temp_ban"
@@ -267,8 +267,8 @@ func (s *Supervisor) Handle(ctx context.Context, ev wa.Event) error {
 		s.mu.Unlock()
 		s.State.Disconnected("banned", ev.Detail)
 		s.logConn(ctx, "temp_ban", ev.Detail)
-		_, _ = s.KS.Engage(ctx, "halt", "WhatsApp: banimento temporário", "auto:temp_ban")
-		s.alert("CRÍTICO", "temporary_ban", "banimento temporário", "detail", ev.Detail)
+		_, _ = s.KS.Engage(ctx, "halt", "WhatsApp: temporary ban", "auto:temp_ban")
+		s.alert("CRÍTICO", "temporary_ban", "temporary ban", "detail", ev.Detail)
 	case wa.EvConnectFailure:
 		s.logConn(ctx, "connect_failure", ev.Detail)
 		if ev.IsLogout {
@@ -278,9 +278,9 @@ func (s *Supervisor) Handle(ctx context.Context, ev wa.Event) error {
 	case wa.EvClientOutdated:
 		s.State.Disconnected("client_outdated", "405 client outdated")
 		s.logConn(ctx, "client_outdated", "")
-		_, _ = s.KS.Engage(ctx, "read_only", "WhatsApp: cliente desatualizado (atualizar whatsmeow)", "auto:client_outdated")
-		s.alert("ALTO", "client_outdated", "WhatsApp recusa a versão do cliente: atualizar whatsmeow (runbook)")
-		s.kick() // continua a tentar com backoff máximo; não é ciclo apertado
+		_, _ = s.KS.Engage(ctx, "read_only", "WhatsApp: client outdated (update whatsmeow)", "auto:client_outdated")
+		s.alert("ALTO", "client_outdated", "WhatsApp rejects the client version: update whatsmeow (runbook)")
+		s.kick() // keeps trying with maximum backoff; not a tight loop
 	case wa.EvAppStateError:
 		s.logConn(ctx, "app_state_sync_error", ev.AppStateName)
 		s.mu.Lock()
@@ -299,7 +299,7 @@ func (s *Supervisor) Handle(ctx context.Context, ev wa.Event) error {
 	return nil
 }
 
-// Kick acorda o ciclo de ligação (ex.: kill switch 'halt' acabado de ativar → desliga já).
+// Kick wakes the connection loop (e.g. kill switch 'halt' just activated → disconnect now).
 func (s *Supervisor) Kick() {
 	if s.reconnectCh != nil {
 		s.kick()
@@ -324,7 +324,7 @@ func nullable(s string) any {
 	return s
 }
 
-// Run: emparelha se necessário (só com janela aberta) e mantém a ligação.
+// Run: pairs if needed (only with an open window) and keeps the connection.
 func (s *Supervisor) Run(ctx context.Context) error {
 	s.init()
 	s.Adapter.SetHandler(s.Handle)
@@ -340,7 +340,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 			continue
 		}
 		if err := s.pair(ctx, until); err != nil && !errors.Is(err, context.Canceled) {
-			s.Log.Warn("emparelhamento", "err", err)
+			s.Log.Warn("pairing", "err", err)
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
@@ -355,15 +355,15 @@ func (s *Supervisor) Run(ctx context.Context) error {
 func (s *Supervisor) connectLoop(ctx context.Context) error {
 	attemptNow := true
 	for {
-		// kill switch 'halt' (ferramenta, CLI ou automático): zero tráfego até `wa-mcp killswitch off`
+		// kill switch 'halt' (tool, CLI or automatic): zero traffic until `wa-mcp killswitch off`
 		if s.KS != nil {
 			if ks, err := s.KS.Get(ctx); err == nil && ks.State == "halt" {
 				if s.Adapter.IsConnected() {
-					s.Log.Warn("kill switch halt: a desligar do WhatsApp")
+					s.Log.Warn("kill switch halt: disconnecting from WhatsApp")
 					s.logConn(ctx, "halt", ks.SetBy)
 					s.Adapter.Disconnect()
 				}
-				switch s.State.Get().State { // não esconder o motivo (logged_out, banned...) com um "offline" genérico
+				switch s.State.Get().State { // do not hide the reason (logged_out, banned...) behind a generic "offline"
 				case "logged_out", "banned", "stream_replaced", "client_outdated":
 				default:
 					s.State.SetState("offline")
@@ -441,9 +441,9 @@ func (s *Supervisor) connectLoop(ctx context.Context) error {
 	}
 }
 
-// ---------- Emparelhamento ----------
+// ---------- Pairing ----------
 
-// pairingWindow lê <control>/PAIR_UNTIL (unix s) escrito por `wa-mcp pairing-window`.
+// pairingWindow reads <control>/PAIR_UNTIL (unix s) written by `wa-mcp pairing-window`.
 func (s *Supervisor) pairingWindow() time.Time {
 	b, err := os.ReadFile(filepath.Join(s.ControlDir, "PAIR_UNTIL"))
 	if err != nil {
@@ -480,7 +480,7 @@ func (s *Supervisor) clearPairArtifacts() {
 	s.State.Update(func(x *state.Snapshot) { x.PairingOpen = false; x.QRExpiresAt = 0 })
 }
 
-// pair: mantém QR válido (renova a cada rotação) enquanto a janela estiver aberta.
+// pair: keeps a valid QR (renews on each rotation) while the window is open.
 func (s *Supervisor) pair(ctx context.Context, until time.Time) error {
 	_ = os.MkdirAll(s.PairDir, 0o750)
 	pctx, cancel := context.WithDeadline(ctx, until)
@@ -523,7 +523,7 @@ func (s *Supervisor) pair(ctx context.Context, until time.Time) error {
 				if s.Adapter.IsPaired() {
 					return nil
 				}
-				return errors.New("canal de QR fechado")
+				return errors.New("QR channel closed")
 			}
 			switch it.Event {
 			case "code":
@@ -538,7 +538,7 @@ func (s *Supervisor) pair(ctx context.Context, until time.Time) error {
 				}
 				m, _ := json.MarshalIndent(qrMeta{GeneratedAt: now.Format(time.RFC3339), ExpiresAt: exp.Format(time.RFC3339),
 					ValidForS: int(it.Timeout.Seconds()), WindowUntil: until.Format(time.RFC3339),
-					Note: "O QR roda automaticamente; use sempre o qr.png mais recente. Abrir no telemóvel: WhatsApp > Dispositivos conectados > Conectar dispositivo."}, "", "  ")
+					Note: "The QR rotates automatically; always use the most recent qr.png. On the phone open: WhatsApp > Linked devices > Link a device."}, "", "  ")
 				_ = writeAtomic(filepath.Join(s.PairDir, "qr.json"), m, 0o640)
 				s.State.Update(func(x *state.Snapshot) { x.QRExpiresAt = exp.UnixMilli() })
 			case "success":
@@ -546,11 +546,11 @@ func (s *Supervisor) pair(ctx context.Context, until time.Time) error {
 				s.clearPairArtifacts()
 				return nil
 			case "timeout":
-				// Esgotaram os códigos desta ligação: reabre se a janela continuar aberta.
+				// This connection's codes are exhausted: reopen if the window is still open.
 				s.Adapter.Disconnect()
 				if !s.pairingWindow().IsZero() {
-					s.logConn(ctx, "pairing_qr_cycle", "renovar")
-					return fmt.Errorf("ciclo de QR terminou; a renovar")
+					s.logConn(ctx, "pairing_qr_cycle", "renew")
+					return fmt.Errorf("QR cycle ended; renewing")
 				}
 				s.clearPairArtifacts()
 				return nil
@@ -558,14 +558,14 @@ func (s *Supervisor) pair(ctx context.Context, until time.Time) error {
 				s.logConn(ctx, "pairing_event", it.Event)
 				if it.Event != "" && it.Event != "code" {
 					s.Adapter.Disconnect()
-					return fmt.Errorf("evento de emparelhamento: %s", it.Event)
+					return fmt.Errorf("pairing event: %s", it.Event)
 				}
 			}
 		}
 	}
 }
 
-// ---------- Lockfile (nunca duas instâncias no mesmo volume) ----------
+// ---------- Lockfile (never two instances on the same volume) ----------
 
 type Lock struct{ f *os.File }
 
@@ -576,7 +576,7 @@ func AcquireLock(path string) (*Lock, error) {
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
-		return nil, fmt.Errorf("outra instância já está a correr (lock %s)", path)
+		return nil, fmt.Errorf("another instance is already running (lock %s)", path)
 	}
 	_ = f.Truncate(0)
 	_, _ = f.WriteString(strconv.Itoa(os.Getpid()))

@@ -1,6 +1,6 @@
--- 0004 — Etapa 2 (ingestão)
--- Mutações fora de ordem: o original exige raw_event_id, mas mutações vindas do history sync não
--- têm raw_event próprio. Nova tabela guarda a mutação canónica (JSON, sem segredos).
+-- 0004 — Stage 2 (ingestion)
+-- Out-of-order mutations: the original requires raw_event_id, but mutations coming from history sync do not
+-- have their own raw_event. A new table stores the canonical mutation (JSON, no secrets).
 DROP TABLE IF EXISTS pending_mutations;
 CREATE TABLE pending_mutations (
   id              INTEGER PRIMARY KEY,

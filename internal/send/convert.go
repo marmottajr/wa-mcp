@@ -23,8 +23,8 @@ import (
 	"wa-mcp/internal/media"
 )
 
-// Conversões de média para envio (§1.9). ffmpeg/ffprobe correm num diretório temporário próprio,
-// com timeout, só com protocolo "file" e nomes de ficheiro gerados (nunca os do utilizador).
+// Media conversions for sending (§1.9). ffmpeg/ffprobe run in their own temporary directory,
+// with a timeout, only with the "file" protocol and generated file names (never the user's).
 
 type Prepared struct {
 	Data     []byte
@@ -74,7 +74,7 @@ func (c *Converter) run(ctx context.Context, dir, name string, args ...string) (
 
 var fileNameRe = regexp.MustCompile(`[^A-Za-z0-9._ -]+`)
 
-// SanitizeFileName (§4.7): [A-Za-z0-9._ -], sem caminhos nem "..", ≤ 120.
+// SanitizeFileName (§4.7): [A-Za-z0-9._ -], no paths or "..", ≤ 120.
 func SanitizeFileName(n string) string {
 	n = filepath.Base(strings.ReplaceAll(n, "\\", "/"))
 	n = fileNameRe.ReplaceAllString(n, "_")
@@ -86,7 +86,7 @@ func SanitizeFileName(n string) string {
 		n = n[len(n)-120:]
 	}
 	if n == "" || n == "_" {
-		n = "ficheiro"
+		n = "file"
 	}
 	return n
 }
@@ -131,7 +131,7 @@ func (c *Converter) tmp() (string, func(), error) {
 	return d, func() { os.RemoveAll(d) }, nil
 }
 
-// Prepare valida e converte conforme o tipo. Erros: invalid_argument | media_too_large | internal.
+// Prepare validates and converts according to the kind. Errors: invalid_argument | media_too_large | internal.
 func (c *Converter) Prepare(ctx context.Context, kind string, data []byte, declared, fileName string, strip bool) (*Prepared, *Err) {
 	if len(data) == 0 {
 		return nil, E("invalid_argument")
@@ -199,7 +199,7 @@ func (c *Converter) image(data []byte, mt string, strip bool) (*Prepared, *Err) 
 	}
 	b := img.Bounds()
 	p := &Prepared{Data: data, Mime: mt, Width: b.Dx(), Height: b.Dy()}
-	// strip_metadata (padrão): reencodar remove EXIF/GPS. WebP vira JPEG (melhor suporte nos clientes).
+	// strip_metadata (default): re-encoding removes EXIF/GPS. WebP becomes JPEG (better client support).
 	if strip || mt == "image/webp" {
 		var buf bytes.Buffer
 		if mt == "image/png" {
@@ -277,7 +277,7 @@ func (c *Converter) video(ctx context.Context, data []byte, mt string, strip boo
 	args := []string{"-hide_banner", "-nostdin", "-y", "-protocol_whitelist", "file", "-i", "in.bin", "-map_metadata", "-1", "-movflags", "+faststart"}
 	switch {
 	case compatible && !strip:
-		// já está no formato certo
+		// already in the right format
 	case compatible:
 		args = append(args, "-c", "copy", "out.mp4")
 	default:
@@ -315,7 +315,7 @@ func (c *Converter) video(ctx context.Context, data []byte, mt string, strip boo
 	return p, nil
 }
 
-// voice → ogg/opus mono 48 kHz 32 kbps (formato da nota de voz) + forma de onda de 64 amostras.
+// voice → ogg/opus mono 48 kHz 32 kbps (voice note format) + 64-sample waveform.
 func (c *Converter) voice(ctx context.Context, data []byte) (*Prepared, *Err) {
 	d, done, err := c.tmp()
 	if err != nil {
@@ -359,7 +359,7 @@ func (c *Converter) voice(ctx context.Context, data []byte) (*Prepared, *Err) {
 	return &Prepared{Data: out, Mime: "audio/ogg; codecs=opus", Seconds: secs, Waveform: Waveform(pcm, 64)}, nil
 }
 
-// Waveform: PCM s16le → n janelas, RMS normalizado 0–100.
+// Waveform: PCM s16le → n windows, RMS normalised 0–100.
 func Waveform(pcm []byte, n int) []byte {
 	samples := len(pcm) / 2
 	out := make([]byte, n)

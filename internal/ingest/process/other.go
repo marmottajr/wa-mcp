@@ -33,7 +33,7 @@ func (t *txn) applyReceipt(r *wa.Receipt) error {
 		var fromMe int
 		var status *string
 		if err := t.QueryRow(`SELECT id, from_me, status FROM messages WHERE chat_id=? AND wa_message_id=? ORDER BY id LIMIT 1`, chatID, id).Scan(&msgID, &fromMe, &status); err != nil {
-			continue // recibo de mensagem que não temos (ou ainda não chegou): fica só no bruto
+			continue // receipt for a message we don't have (or that hasn't arrived yet): stays only in the raw data
 		}
 		if _, err := t.Exec(`INSERT OR IGNORE INTO receipts (message_id, jid, type, ts) VALUES (?,?,?,?)`, msgID, who, typ, ts); err != nil {
 			return err
@@ -73,7 +73,7 @@ func (t *txn) applyOther(o *wa.OtherInfo) error {
 		if o.Kind == "push_name" {
 			return t.addName(t.canon(o.JID), "push_name", name)
 		}
-		// contacto da agenda: nome novo substitui o antigo; ação vazia = removido da agenda
+		// address-book contact: a new name replaces the old one; empty action = removed from the address book
 		return t.setSourceName(t.canon(o.JID), "address_book", name)
 	case "group_info":
 		if o.JID == "" {
@@ -117,7 +117,7 @@ func (t *txn) applyOther(o *wa.OtherInfo) error {
 		_, err = t.Exec(`INSERT INTO events_feed (kind, chat_id, ts) VALUES ('chat_update',?,?)`, chatID, t.now)
 		return err
 	}
-	return nil // media_retry é tratado pelo worker de média; picture: Etapa 3
+	return nil // media_retry is handled by the media worker; picture: Stage 3
 }
 
 func (t *txn) addName(j, source, name string) error {
@@ -135,9 +135,9 @@ func (t *txn) addName(j, source, name string) error {
 	return t.recomputeDisplay(idn)
 }
 
-// setSourceName fixa o (único) nome de uma fonte "de verdade do telemóvel" — agenda ou nome
-// comercial: o nome novo substitui o anterior; nome vazio remove-o (contacto apagado da agenda).
-// Só cria a identidade se há nome para guardar; remover nunca cria nada.
+// setSourceName sets the (single) name of a "phone is the source of truth" source — address book or business
+// name: the new name replaces the previous one; an empty name removes it (contact deleted from the address book).
+// Only creates the identity if there is a name to store; removing never creates anything.
 func (t *txn) setSourceName(j, source, name string) error {
 	if j == "" {
 		return nil
@@ -167,11 +167,11 @@ func (t *txn) setSourceName(j, source, name string) error {
 	return t.recomputeDisplay(idn)
 }
 
-// nameRank: agenda > nome comercial (verificado/business) > push name > resto.
+// nameRank: address book > business name (verified/business) > push name > rest.
 const nameRankSQL = `CASE source WHEN 'address_book' THEN 0 WHEN 'verified_business' THEN 1 WHEN 'push_name' THEN 2 ELSE 3 END`
 
-// recomputeDisplay recalcula identities.display_name pela precedência acima e, se mudou,
-// reindexa o FTS das mensagens dessa identidade (sender_name / chat_name dos DMs).
+// recomputeDisplay recomputes identities.display_name using the precedence above and, if it changed,
+// reindexes the FTS of that identity's messages (sender_name / chat_name of DMs).
 func (t *txn) recomputeDisplay(idn int64) error {
 	if idn == 0 {
 		return nil
@@ -191,7 +191,7 @@ func (t *txn) recomputeDisplay(idn int64) error {
 	return t.reindexIdentity(idn)
 }
 
-// reindexIdentity reindexa (FTS) as mensagens enviadas por esta identidade e as do seu DM.
+// reindexIdentity reindexes (FTS) the messages sent by this identity and those of its DM.
 func (t *txn) reindexIdentity(idn int64) error {
 	rows, err := t.Query(`SELECT m.id FROM messages m WHERE m.sender_jid IN (SELECT jid FROM jids WHERE identity_id=?1)
 		UNION SELECT m.id FROM messages m JOIN chats c ON c.id=m.chat_id WHERE c.type='dm' AND c.jid IN (SELECT jid FROM jids WHERE identity_id=?1)`, idn)
@@ -214,9 +214,9 @@ func (t *txn) reindexIdentity(idn int64) error {
 	return nil
 }
 
-// applyContactsSnapshotJSON aplica um lote do estado de contactos da biblioteca (agenda, nome
-// comercial, push name e mapeamento LID↔PN). Mapeamentos primeiro (fundem LID e PN numa
-// identidade), depois os nomes por identidade: o nome da agenda aplica-se a ambas as formas.
+// applyContactsSnapshotJSON applies a batch of the library's contact state (address book, business
+// name, push name and LID↔PN mapping). Mappings first (they merge LID and PN into one
+// identity), then the names per identity: the address-book name applies to both forms.
 func (t *txn) applyContactsSnapshotJSON(payload []byte) error {
 	var snap wa.ContactsSnapshot
 	if err := json.Unmarshal(payload, &snap); err != nil {
@@ -262,7 +262,7 @@ func (t *txn) applyContactsSnapshotJSON(payload []byte) error {
 	}
 	for _, k := range order {
 		g := byID[k]
-		// agenda: nome → fixa; vazio → remove (só se a identidade já existe)
+		// address book: name → set; empty → remove (only if the identity already exists)
 		if err := t.setSourceName(k, "address_book", g.agenda); err != nil {
 			return err
 		}
@@ -272,7 +272,7 @@ func (t *txn) applyContactsSnapshotJSON(payload []byte) error {
 			}
 		}
 		if g.push != "" {
-			// push name: só para identidades já conhecidas (não criar estranhos) e sem apagar o histórico de nomes
+			// push name: only for already-known identities (don't create strangers) and without deleting the name history
 			if id, ok, _ := t.i64(`SELECT identity_id FROM jids WHERE jid=?`, k); ok && id != 0 {
 				n, _, _ := t.i64(`SELECT COUNT(*) FROM contact_names WHERE identity_id=? AND source='push_name'`, id)
 				if n == 0 {
@@ -305,7 +305,7 @@ func (t *txn) addParticipant(chatID int64, j, role string, joined int64) error {
 	return err
 }
 
-// applyGroupMetaJSON: metadados pedidos ao servidor pelo worker de grupos (gravados como bruto).
+// applyGroupMetaJSON: metadata requested from the server by the groups worker (stored as raw).
 func (t *txn) applyGroupMetaJSON(payload []byte) error {
 	var g wa.GroupMeta
 	if err := json.Unmarshal(payload, &g); err != nil {
@@ -342,7 +342,7 @@ func (t *txn) applyGroupMetaJSON(payload []byte) error {
 			return err
 		}
 	}
-	// quem já não está: marcar saída
+	// members no longer present: mark as left
 	rows, err := t.Query(`SELECT jid FROM chat_participants WHERE chat_id=? AND left_ts IS NULL`, chatID)
 	if err != nil {
 		return err
@@ -366,7 +366,7 @@ func (t *txn) applyGroupMetaJSON(payload []byte) error {
 	return nil
 }
 
-// applyHistory aplica um lote de history sync (cada conversa num savepoint: um erro não perde o lote).
+// applyHistory applies a history sync batch (each conversation in a savepoint: one error does not lose the batch).
 func (t *txn) applyHistory(hb *wa.HistoryBatch) error {
 	for _, m := range hb.LIDMappings {
 		if err := t.addMapping(m[0], m[1], "history_sync"); err != nil {
@@ -390,7 +390,7 @@ func (t *txn) applyHistory(hb *wa.HistoryBatch) error {
 			return err
 		}
 		if err := t.applyConversation(c); err != nil {
-			t.p.Log.Warn("conversa do histórico com erro", "err", err)
+			t.p.Log.Warn("history conversation failed", "err", err)
 			t.p.Metrics.add(func(x *Metrics) { x.Errors++ })
 			if _, err := t.Exec(`ROLLBACK TO conv`); err != nil {
 				return err

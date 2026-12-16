@@ -1,5 +1,5 @@
-// Package signedurl: tokens HMAC-SHA256 para /m/{token} (downloads) e /u/{id} (uploads) — §2.5.
-// Formato: base64url(json claims) "." base64url(hmac(key, claims_b64)).
+// Package signedurl: HMAC-SHA256 tokens for /m/{token} (downloads) and /u/{id} (uploads) — §2.5.
+// Format: base64url(json claims) "." base64url(hmac(key, claims_b64)).
 package signedurl
 
 import (
@@ -15,17 +15,17 @@ import (
 )
 
 var (
-	ErrInvalid = errors.New("token inválido")
-	ErrExpired = errors.New("token expirado")
+	ErrInvalid = errors.New("invalid token")
+	ErrExpired = errors.New("token expired")
 )
 
 type Claims struct {
 	Kind      string `json:"k"`            // "m" download | "u" upload
-	KeyID     string `json:"kid"`          // chave API que pediu
+	KeyID     string `json:"kid"`          // API key that requested it
 	Ref       string `json:"r"`            // sha256 (m) | upload_id (u)
 	Exp       int64  `json:"e"`            // unix s
-	Nonce     string `json:"n"`            // aleatório
-	SingleUse bool   `json:"s,omitempty"`  // uso único (m)
+	Nonce     string `json:"n"`            // random
+	SingleUse bool   `json:"s,omitempty"`  // single use (m)
 	MaxBytes  int64  `json:"mb,omitempty"` // u
 	MIME      string `json:"ct,omitempty"` // u
 }
@@ -63,7 +63,7 @@ func (s *Signer) Sign(c Claims, ttl time.Duration) (string, time.Time, error) {
 	return p + "." + s.sig(p), exp, nil
 }
 
-// Verify confere assinatura (tempo constante) e expiração.
+// Verify checks the signature (constant time) and expiry.
 func (s *Signer) Verify(tok, kind string) (*Claims, error) {
 	if len(tok) > 1024 {
 		return nil, ErrInvalid
@@ -89,7 +89,7 @@ func (s *Signer) Verify(tok, kind string) (*Claims, error) {
 	return &c, nil
 }
 
-// ShortHash para logs: nunca registar o token inteiro.
+// ShortHash for logs: never log the whole token.
 func ShortHash(tok string) string {
 	h := sha256.Sum256([]byte(tok))
 	return hex.EncodeToString(h[:4])

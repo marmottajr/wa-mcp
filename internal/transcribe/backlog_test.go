@@ -53,21 +53,21 @@ func TestEnqueueBacklogReadyOnlyIdempotent(t *testing.T) {
 			}
 		}
 	}
-	// ready, últimos 60 dias, sem transcrição
+	// ready, last 60 days, no transcription
 	add(1, "ptt", "done", "aa"+fmt.Sprintf("%062d", 1), now.UnixMilli()-int64(10*24*3600*1000), 12, false, false)
 	add(2, "audio", "done", "aa"+fmt.Sprintf("%062d", 2), now.UnixMilli()-int64(5*24*3600*1000), 8, false, false)
-	// já transcrito
+	// already transcribed
 	add(3, "ptt", "done", "aa"+fmt.Sprintf("%062d", 3), now.UnixMilli()-1000, 20, true, false)
-	// já com job
+	// already has a job
 	add(4, "ptt", "done", "aa"+fmt.Sprintf("%062d", 4), now.UnixMilli()-2000, 9, false, true)
-	// expired / failed / not_available / pending — ignorados
+	// expired / failed / not_available / pending — ignored
 	add(5, "ptt", "expired", "aa"+fmt.Sprintf("%062d", 5), now.UnixMilli()-1000, 7, false, false)
 	add(6, "ptt", "failed", "aa"+fmt.Sprintf("%062d", 6), now.UnixMilli()-1000, 7, false, false)
 	add(7, "ptt", "not_available", "aa"+fmt.Sprintf("%062d", 7), now.UnixMilli()-1000, 7, false, false)
 	add(8, "ptt", "pending", "aa"+fmt.Sprintf("%062d", 8), now.UnixMilli()-1000, 7, false, false)
-	// fora da janela (90 dias)
+	// outside the window (90 days)
 	add(9, "ptt", "done", "aa"+fmt.Sprintf("%062d", 9), now.UnixMilli()-int64(90*24*3600*1000), 30, false, false)
-	// não é áudio
+	// not audio
 	add(10, "image", "done", "aa"+fmt.Sprintf("%062d", 10), now.UnixMilli()-1000, 0, false, false)
 
 	dry, err := EnqueueBacklog(context.Background(), db, 60, now, true)
@@ -94,6 +94,6 @@ func TestEnqueueBacklogReadyOnlyIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 	if again.Inserted != 0 || again.AlreadyQueued != 3 {
-		t.Fatalf("idempotente %+v", again)
+		t.Fatalf("idempotent %+v", again)
 	}
 }

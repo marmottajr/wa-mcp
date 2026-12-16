@@ -8,7 +8,7 @@ import (
 	"wa-mcp/internal/wa"
 )
 
-// DecodeOther descodifica os raw_events "other:<Tipo>" úteis à ingestão. Tipos desconhecidos → nil.
+// DecodeOther decodes the "other:<Type>" raw_events useful to ingestion. Unknown types → nil.
 func DecodeOther(subtype string, payload []byte) (*wa.OtherInfo, error) {
 	switch subtype {
 	case "Contact":

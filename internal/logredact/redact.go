@@ -1,10 +1,10 @@
-// Package logredact mascara dados pessoais nos logs do serviço: números de telefone, JIDs
-// (fica só os 4 últimos dígitos), ids de mensagem do WhatsApp e texto livre/nomes
-// (substituídos por "[texto len=N h=xxxxxxxx]", com N = nº de caracteres e h = prefixo do sha256).
+// Package logredact masks personal data in the service logs: phone numbers, JIDs
+// (only the last 4 digits are kept), WhatsApp message ids and free text/names
+// (replaced by "[text len=N h=xxxxxxxx]", with N = number of characters and h = sha256 prefix).
 //
-// Usado por dois caminhos:
-//   - Handler: embrulha o slog.Handler do processo (logs JSON da aplicação);
-//   - Redact: aplicado linha a linha à saída da biblioteca whatsmeow (ver internal/wa/whatsmeow).
+// Used by two paths:
+//   - Handler: wraps the process's slog.Handler (the application's JSON logs);
+//   - Redact: applied line by line to the output of the whatsmeow library (see internal/wa/whatsmeow).
 package logredact
 
 import (
@@ -19,43 +19,43 @@ import (
 )
 
 var (
-	// Texto entre aspas (inclui os atributos das stanzas XML que o whatsmeow imprime: from=, notify=, id=…).
+	// Quoted text (includes the attributes of the XML stanzas that whatsmeow prints: from=, notify=, id=…).
 	reQuoted = regexp.MustCompile(`"[^"\n]*"|“[^”\n]*”|(^|[\s(\[{=:,])'[^'\n]*'`)
-	// Conteúdo de elementos XML: <tag>texto</tag> ou <tag>texto<filho…>
+	// Content of XML elements: <tag>text</tag> or <tag>text<child…>
 	reXMLText = regexp.MustCompile(`(<[A-Za-z_][\w:.-]*(?:\s[^<>]*)?>)([^<>]+)(<)`)
-	// "Got push name <nome> for <jid>" / "Push name of <jid> changed from <a> to <b>, dispatching event"
+	// "Got push name <name> for <jid>" / "Push name of <jid> changed from <a> to <b>, dispatching event"
 	rePushGot     = regexp.MustCompile(`(?i)(\bpush name )(.+?)( for \S+)`)
 	reNameChanged = regexp.MustCompile(`(?i)(\b(?:push|business) name of \S+ changed from )(.+?)( to )(.+?)(, dispatching event)`)
-	// JID: utilizador[:dispositivo]@servidor. O utilizador pode ser PN, LID ou grupo (<criador>-<ts>).
+	// JID: user[:device]@server. The user may be a PN, LID or group (<creator>-<ts>).
 	reJID = regexp.MustCompile(`([0-9A-Za-z._+\-]+?)(:\d{1,3})?@(s\.whatsapp\.net|c\.us|g\.us|lid|broadcast|newsletter|hosted|hosted\.lid|bot|msgr)\b`)
-	// Sequências longas de dígitos (telefones, ids de grupo) fora de um JID.
+	// Long digit sequences (phone numbers, group ids) outside a JID.
 	reDigits = regexp.MustCompile(`\d{7,}`)
-	// Telefone escrito com separadores: +55 11 95555-1234, (11) 95555-1234, 11 95555 1234.
+	// Phone number written with separators: +55 11 95555-1234, (11) 95555-1234, 11 95555 1234.
 	rePhoneSep = regexp.MustCompile(`\+?\(?\d{1,3}\)?[\s.\-]\(?\d{2,3}\)?[\s.\-]\d{3,5}[\s.\-]\d{4}\b|\+\d{1,3}[\s.\-]\d{4,5}[\s.\-]\d{4}\b`)
-	// Ids de mensagem do WhatsApp: 16–32 hex com pelo menos uma letra A–F (só dígitos cai na regra acima).
+	// WhatsApp message ids: 16–32 hex with at least one letter A–F (digits only falls under the rule above).
 	reMsgID = regexp.MustCompile(`\b[0-9A-Fa-f]{16,32}\b`)
 )
 
-// textMark devolve "[texto len=N h=xxxxxxxx]" (sha256 truncado a 8 hex, para correlacionar sem revelar).
+// textMark returns "[text len=N h=xxxxxxxx]" (sha256 truncated to 8 hex, to correlate without revealing).
 func textMark(s string) string {
 	if s == "" {
 		return `""`
 	}
 	sum := sha256.Sum256([]byte(s))
-	return fmt.Sprintf("[texto len=%d h=%s]", utf8.RuneCountInString(s), hex.EncodeToString(sum[:4]))
+	return fmt.Sprintf("[text len=%d h=%s]", utf8.RuneCountInString(s), hex.EncodeToString(sum[:4]))
 }
 
-// maskDigits deixa só os 4 últimos dígitos de cada sequência de ≥ 7 dígitos.
+// maskDigits keeps only the last 4 digits of each sequence of ≥ 7 digits.
 func maskDigits(s string) string {
 	return reDigits.ReplaceAllStringFunc(s, func(d string) string { return "…" + d[len(d)-4:] })
 }
 
-// Redact mascara uma linha/valor de log.
+// Redact masks a log line/value.
 func Redact(s string) string {
 	if s == "" {
 		return s
 	}
-	// 1) Texto entre aspas.
+	// 1) Quoted text.
 	s = reQuoted.ReplaceAllStringFunc(s, func(q string) string {
 		lead := ""
 		if !strings.ContainsAny(q[:1], `"'“`) {
@@ -67,7 +67,7 @@ func Redact(s string) string {
 		}
 		return lead + textMark(inner)
 	})
-	// 2) Conteúdo de elementos XML (não mexe em filhos nem em comentários).
+	// 2) Content of XML elements (does not touch children or comments).
 	s = reXMLText.ReplaceAllStringFunc(s, func(m string) string {
 		g := reXMLText.FindStringSubmatch(m)
 		body := g[2]
@@ -76,7 +76,7 @@ func Redact(s string) string {
 		}
 		return g[1] + textMark(body) + g[3]
 	})
-	// 3) Nomes em frases conhecidas do whatsmeow (DEBUG).
+	// 3) Names in known whatsmeow phrases (DEBUG).
 	s = rePushGot.ReplaceAllStringFunc(s, func(m string) string {
 		g := rePushGot.FindStringSubmatch(m)
 		if isMark(g[2]) {
@@ -95,19 +95,19 @@ func Redact(s string) string {
 		}
 		return g[1] + a + g[3] + b + g[5]
 	})
-	// 4) JIDs: mascara a parte do utilizador (dígitos longos), mantém dispositivo e servidor.
+	// 4) JIDs: masks the user part (long digits), keeps device and server.
 	s = reJID.ReplaceAllStringFunc(s, func(m string) string {
 		g := reJID.FindStringSubmatch(m)
 		return maskDigits(g[1]) + g[2] + "@" + g[3]
 	})
-	// 5) Ids de mensagem (hex).
+	// 5) Message ids (hex).
 	s = reMsgID.ReplaceAllStringFunc(s, func(m string) string {
 		if !strings.ContainsAny(m, "abcdefABCDEF") {
 			return m
 		}
 		return "…" + m[len(m)-4:]
 	})
-	// 6) Telefones com separadores (datas ISO 2026-12-07 não têm o formato de 4 grupos e ficam intactas).
+	// 6) Phone numbers with separators (ISO dates like 2026-12-07 do not have the 4-group format and stay intact).
 	s = rePhoneSep.ReplaceAllStringFunc(s, func(m string) string {
 		d := onlyDigits(m)
 		if len(d) < 8 {
@@ -119,7 +119,7 @@ func Redact(s string) string {
 		}
 		return prefix + "…" + d[len(d)-4:]
 	})
-	// 7) Outros números longos.
+	// 7) Other long numbers.
 	return maskDigits(s)
 }
 
@@ -134,20 +134,20 @@ func onlyDigits(s string) string {
 }
 
 func isMark(s string) bool {
-	return strings.HasPrefix(s, "[texto len=") && strings.HasSuffix(s, "]")
+	return strings.HasPrefix(s, "[text len=") && strings.HasSuffix(s, "]")
 }
 
-// sensitiveKeys: atributos slog cujo valor é sempre tratado como texto livre (nomes, texto de mensagens).
+// sensitiveKeys: slog attributes whose value is always treated as free text (names, message text).
 var sensitiveKeys = map[string]bool{
 	"text": true, "body": true, "content": true, "caption": true, "preview": true, "query": true,
 	"push_name": true, "pushname": true, "chat_name": true, "sender_name": true,
 	"untrusted": true, "untrusted_content": true, "transcript": true, "transcription": true,
 }
 
-// Handler embrulha um slog.Handler e mascara a mensagem e todos os atributos (strings, erros, grupos).
+// Handler wraps a slog.Handler and masks the message and all attributes (strings, errors, groups).
 type Handler struct{ inner slog.Handler }
 
-// NewHandler devolve um Handler que mascara antes de delegar em inner.
+// NewHandler returns a Handler that masks before delegating to inner.
 func NewHandler(inner slog.Handler) *Handler { return &Handler{inner: inner} }
 
 func (h *Handler) Enabled(ctx context.Context, l slog.Level) bool { return h.inner.Enabled(ctx, l) }

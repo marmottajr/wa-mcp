@@ -105,10 +105,10 @@ func TestRedact(t *testing.T) {
 	in := `Updating push name of 1555999998810@s.whatsapp.net from "Fulano" to 'Ciclano'`
 	out := Redact(in)
 	if strings.Contains(out, "Fulano") || strings.Contains(out, "Ciclano") || strings.Contains(out, "155599999") {
-		t.Fatalf("não mascarou: %s", out)
+		t.Fatalf("not masked: %s", out)
 	}
 	if !strings.Contains(out, "…8810@s.whatsapp.net") {
-		t.Fatalf("esperava os 4 últimos dígitos: %s", out)
+		t.Fatalf("expected the last 4 digits: %s", out)
 	}
 }
 

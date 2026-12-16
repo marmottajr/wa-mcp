@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-var adminTestKey = strings.Repeat("chave-de-teste-", 3) // construída em runtime (não é um segredo)
+var adminTestKey = strings.Repeat("admin-test-key-", 3) // built at runtime (not a secret)
 
 func adminSrv(t *testing.T, key string) (*httptest.Server, string) {
 	dir := t.TempDir()
@@ -43,20 +43,20 @@ func TestAdminRequiresBearer(t *testing.T) {
 	srv, _ := adminSrv(t, adminTestKey)
 	for _, p := range []string{"/status", "/pair/qr.png"} {
 		if c, body := get(t, srv.URL+p, ""); c != 401 || strings.Contains(body, "online") {
-			t.Fatalf("%s sem chave: %d", p, c)
+			t.Fatalf("%s without key: %d", p, c)
 		}
 		if c, _ := get(t, srv.URL+p, "Bearer errada"); c != 401 {
-			t.Fatalf("%s chave errada: %d", p, c)
+			t.Fatalf("%s wrong key: %d", p, c)
 		}
 		if c, _ := get(t, srv.URL+p, "Basic "+adminTestKey); c != 401 {
-			t.Fatalf("%s esquema errado: %d", p, c)
+			t.Fatalf("%s wrong scheme: %d", p, c)
 		}
 	}
 	if c, body := get(t, srv.URL+"/status", "Bearer "+adminTestKey); c != 200 || !strings.Contains(body, "online") {
-		t.Fatalf("status com chave: %d %s", c, body)
+		t.Fatalf("status with key: %d %s", c, body)
 	}
 	if c, body := get(t, srv.URL+"/pair/qr.png", "bearer "+adminTestKey); c != 200 || !strings.HasPrefix(body, "\x89PNG") {
-		t.Fatalf("qr com chave: %d", c)
+		t.Fatalf("qr with key: %d", c)
 	}
 }
 
@@ -72,28 +72,28 @@ func TestAdminFailsClosedWithoutKey(t *testing.T) {
 	srv, _ := adminSrv(t, "")
 	for _, p := range []string{"/status", "/pair", "/pair/qr.png"} {
 		if c, _ := get(t, srv.URL+p, "Bearer "); c != 503 {
-			t.Fatalf("%s sem chave configurada devia ser 503, foi %d", p, c)
+			t.Fatalf("%s without configured key should be 503, got %d", p, c)
 		}
 		if c, _ := get(t, srv.URL+p, "Bearer x"); c != 503 {
 			t.Fatalf("%s: %d", p, c)
 		}
 	}
 	if c, _ := get(t, srv.URL+"/healthz", ""); c != 200 {
-		t.Fatal("healthz tem de continuar a responder")
+		t.Fatal("healthz must keep responding")
 	}
 }
 
 func TestAdminPairLoginCookie(t *testing.T) {
 	srv, _ := adminSrv(t, adminTestKey)
-	// sem sessão: só o formulário, sem a imagem nem dados
+	// no session: only the form, no image or data
 	c, body := get(t, srv.URL+"/pair", "")
 	if c != 200 || !strings.Contains(body, "/pair/login") || strings.Contains(body, "qr.png") {
-		t.Fatalf("pair sem sessão: %d", c)
+		t.Fatalf("pair without session: %d", c)
 	}
 	cl := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	bad, _ := cl.PostForm(srv.URL+"/pair/login", url.Values{"key": {"errada"}})
 	if bad.StatusCode != 401 || len(bad.Cookies()) != 0 {
-		t.Fatalf("login errado: %d", bad.StatusCode)
+		t.Fatalf("wrong login: %d", bad.StatusCode)
 	}
 	r, err := cl.PostForm(srv.URL+"/pair/login", url.Values{"key": {adminTestKey}})
 	if err != nil || r.StatusCode != http.StatusSeeOther || len(r.Cookies()) != 1 {
@@ -101,16 +101,16 @@ func TestAdminPairLoginCookie(t *testing.T) {
 	}
 	ck := r.Cookies()[0]
 	if !ck.HttpOnly || ck.SameSite != http.SameSiteStrictMode || strings.Contains(ck.Value, adminTestKey) {
-		t.Fatalf("cookie inseguro: %+v", ck)
+		t.Fatalf("insecure cookie: %+v", ck)
 	}
 	if c, body := get(t, srv.URL+"/pair", "", ck); c != 200 || !strings.Contains(body, "qr.png") {
-		t.Fatalf("pair com sessão: %d", c)
+		t.Fatalf("pair with session: %d", c)
 	}
 	if c, _ := get(t, srv.URL+"/pair/qr.png", "", ck); c != 200 {
-		t.Fatalf("qr com sessão: %d", c)
+		t.Fatalf("qr with session: %d", c)
 	}
 	if c, _ := get(t, srv.URL+"/status", "", &http.Cookie{Name: sessionCookie, Value: "forjado"}); c != 401 {
-		t.Fatalf("cookie forjado aceite: %d", c)
+		t.Fatalf("forged cookie accepted: %d", c)
 	}
 }
 

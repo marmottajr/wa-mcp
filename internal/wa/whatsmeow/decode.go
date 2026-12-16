@@ -17,11 +17,11 @@ import (
 	"wa-mcp/internal/wa"
 )
 
-// Decoder converte os payloads brutos (raw_events / blobs de history sync) em tipos canónicos.
-// Puro (sem rede): o mesmo bruto produz sempre o mesmo resultado → `reprocess` reproduz as tabelas.
+// Decoder converts raw payloads (raw_events / history sync blobs) into canonical types.
+// Pure (no network): the same raw input always produces the same result → `reprocess` reproduces the tables.
 type Decoder struct {
-	OwnPN  string // <número>@s.whatsapp.net
-	OwnLID string // …@lid (pode estar vazio)
+	OwnPN  string // <number>@s.whatsapp.net
+	OwnLID string // …@lid (may be empty)
 }
 
 func (a *Adapter) Decoder() *Decoder {
@@ -53,7 +53,7 @@ func parseJID(s string) string {
 	return js(j)
 }
 
-// DecodeLive descodifica um raw_event kind=message (formato events.Message/json+pb/v1).
+// DecodeLive decodes a raw_event kind=message (format events.Message/json+pb/v1).
 func (d *Decoder) DecodeLive(payload []byte) (*wa.Parsed, error) {
 	var rm rawMessage
 	if err := json.Unmarshal(payload, &rm); err != nil {
@@ -78,7 +78,7 @@ func (d *Decoder) DecodeLive(payload []byte) (*wa.Parsed, error) {
 		}
 	}
 	p := d.classify(info, evt.Message, evt.IsViewOnce, evt.IsEphemeral)
-	if rm.IsEdit && p.Mut == nil && p.Msg != nil { // edição já desembrulhada pela biblioteca
+	if rm.IsEdit && p.Mut == nil && p.Msg != nil { // edit already unwrapped by the library
 		p.Mut = &wa.Mutation{Kind: "edit", TargetChat: info.ChatJID, TargetID: info.WAMessageID, TargetFromMe: info.FromMe,
 			TargetSender: info.SenderJID, Text: p.Msg.Text, Caption: p.Msg.Caption}
 		p.Msg = nil
@@ -86,7 +86,7 @@ func (d *Decoder) DecodeLive(payload []byte) (*wa.Parsed, error) {
 	return p, nil
 }
 
-// DecodeReceipt descodifica um raw_event kind=receipt.
+// DecodeReceipt decodes a raw_event kind=receipt.
 func DecodeReceipt(payload []byte) (*wa.Receipt, error) {
 	var r events.Receipt
 	if err := json.Unmarshal(payload, &r); err != nil {
@@ -108,7 +108,7 @@ func DecodeReceipt(payload []byte) (*wa.Receipt, error) {
 	return out, nil
 }
 
-// DecodeHistory descodifica um blob waHistorySync.HistorySync (já descomprimido).
+// DecodeHistory decodes a waHistorySync.HistorySync blob (already decompressed).
 func (d *Decoder) DecodeHistory(blob []byte) (*wa.HistoryBatch, error) {
 	var h waHistorySync.HistorySync
 	if err := proto.Unmarshal(blob, &h); err != nil {
@@ -179,7 +179,7 @@ func (d *Decoder) DecodeHistory(blob []byte) (*wa.HistoryBatch, error) {
 
 func (d *Decoder) decodeWeb(chat string, w *waWeb.WebMessageInfo) (*wa.Parsed, error) {
 	if w == nil || w.GetKey() == nil {
-		return nil, fmt.Errorf("sem chave")
+		return nil, fmt.Errorf("no key")
 	}
 	k := w.GetKey()
 	chatJID, _ := types.ParseJID(chat)
@@ -203,10 +203,10 @@ func (d *Decoder) decodeWeb(chat string, w *waWeb.WebMessageInfo) (*wa.Parsed, e
 		info.SenderJID = parseJID(k.GetParticipant())
 	}
 	if info.SenderJID == "" {
-		return nil, fmt.Errorf("remetente desconhecido")
+		return nil, fmt.Errorf("unknown sender")
 	}
 	if info.WAMessageID == "" {
-		return nil, fmt.Errorf("sem id")
+		return nil, fmt.Errorf("no id")
 	}
 	var p *wa.Parsed
 	if st := w.GetMessageStubType(); st != 0 && w.GetMessage() == nil {
@@ -261,7 +261,7 @@ func (d *Decoder) decodeWeb(chat string, w *waWeb.WebMessageInfo) (*wa.Parsed, e
 
 type ctxHolder interface{ GetContextInfo() *waE2E.ContextInfo }
 
-// classify mapeia a mensagem desembrulhada para o tipo canónico (§3.4 passo 2).
+// classify maps the unwrapped message to the canonical type (§3.4 step 2).
 func (d *Decoder) classify(info wa.MsgInfo, m *waE2E.Message, viewOnce, ephemeral bool) *wa.Parsed {
 	p := &wa.Parsed{Info: info}
 	if m == nil {
@@ -423,13 +423,13 @@ func (d *Decoder) classify(info wa.MsgInfo, m *waE2E.Message, viewOnce, ephemera
 		}
 	}
 	if ephemeral && msg.EphemeralSeconds == 0 {
-		msg.EphemeralSeconds = -1 // temporária, duração desconhecida
+		msg.EphemeralSeconds = -1 // disappearing, unknown duration
 	}
 	p.Msg = msg
 	return p
 }
 
-// fixTarget: o remetente da mensagem alvo de uma mutação.
+// fixTarget: the sender of a mutation's target message.
 func (d *Decoder) fixTarget(p *wa.Parsed) {
 	mu := p.Mut
 	if mu.TargetChat == "" {
@@ -440,7 +440,7 @@ func (d *Decoder) fixTarget(p *wa.Parsed) {
 		case mu.TargetFromMe && p.Info.FromMe:
 			mu.TargetSender = p.Info.SenderJID
 		case mu.TargetFromMe:
-			mu.TargetSender = "" // meu: a ingestão resolve (PN ou LID próprio)
+			mu.TargetSender = "" // mine: ingestion resolves it (own PN or LID)
 		case !p.Info.IsGroup:
 			if p.Info.FromMe {
 				mu.TargetSender = mu.TargetChat
@@ -476,7 +476,7 @@ func presentFields(m *waE2E.Message) string {
 	return strings.Join(names, ",")
 }
 
-// PresentFieldsOf lista os nomes dos campos presentes numa waE2E.Message serializada (só nomes, sem valores).
+// PresentFieldsOf lists the names of the fields present in a serialised waE2E.Message (names only, no values).
 func PresentFieldsOf(raw []byte) string {
 	var m waE2E.Message
 	if proto.Unmarshal(raw, &m) != nil {

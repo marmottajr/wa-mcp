@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Depois do login: espera pelo Docker e pelo Dock (sentinela) e sobe o wa-mcp se ainda não
-# estiver saudável. Não reinicia contentores que já estão bem. Sem sudo.
-# Chamado por launchd (RunAtLoad + a cada 2 min) — se o Dock ainda não montou, sai 0 e tenta no
-# intervalo seguinte. Nunca cria pastas no disco interno (reusa up.sh).
+# After login: waits for Docker and for the data disk (sentinel) and brings wa-mcp up if it is not
+# healthy yet. Does not restart containers that are already fine. No sudo.
+# Called by launchd (RunAtLoad + every 2 min) — if the data disk is not mounted yet, exits 0 and retries at the
+# next interval. Never creates folders on the internal disk (reuses up.sh).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
@@ -38,7 +38,7 @@ if ! docker_ok; then
 fi
 
 if ! docker_ok; then
-  log "Docker ainda não responde; nova tentativa no próximo intervalo"
+  log "Docker not responding yet; retrying at the next interval"
   exit 0
 fi
 
@@ -47,13 +47,13 @@ set -a
 . ./.env
 set +a
 if [ ! -r "${DATA_DIR:-}/control/.wa-mcp-volume" ]; then
-  log "Dock não montado ou sentinela ausente (${DATA_DIR:-?}); nova tentativa no próximo intervalo"
+  log "data disk not mounted or sentinel missing (${DATA_DIR:-?}); retrying at the next interval"
   exit 0
 fi
 
 if "$ROOT/deploy/scripts/up.sh"; then
   log "compose up ok"
 else
-  log "up.sh falhou (código $?)"
+  log "up.sh failed (code $?)"
 fi
 exit 0

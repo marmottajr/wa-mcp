@@ -33,7 +33,7 @@ type env struct {
 	pub    *Public
 	dir    string
 	deps   *mcpserver.Deps
-	pic    *fakePic // get_profile_picture (profilepic_tools_test.go); só em setupSend
+	pic    *fakePic // get_profile_picture (profilepic_tools_test.go); only in setupSend
 }
 
 func setup(t *testing.T) *env {
@@ -95,7 +95,7 @@ func rawPost(t *testing.T, e *env, tok string) int {
 	return r.StatusCode
 }
 
-// Contract test: cliente go-sdk real sobre httptest (Etapa 0).
+// Contract test: real go-sdk client over httptest (Stage 0).
 func TestMCPContract(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
@@ -106,18 +106,18 @@ func TestMCPContract(t *testing.T) {
 	}
 	defer s.Close()
 	if !strings.Contains(s.InitializeResult().Instructions, contract.UntrustedNotice) {
-		t.Fatal("instructions sem aviso untrusted")
+		t.Fatal("instructions missing untrusted notice")
 	}
 	tl, err := s.ListTools(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(tl.Tools) == 0 {
-		t.Fatal("sem ferramentas")
+		t.Fatal("no tools")
 	}
 	for _, tool := range tl.Tools {
 		if !strings.Contains(tool.Description, contract.UntrustedNotice) {
-			t.Fatalf("%s: descrição sem aviso untrusted_content", tool.Name)
+			t.Fatalf("%s: description missing untrusted_content notice", tool.Name)
 		}
 	}
 	res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "get_connection_status"})
@@ -128,16 +128,16 @@ func TestMCPContract(t *testing.T) {
 	var out mcpserver.StatusOut
 	json.Unmarshal(b, &out)
 	if out.State != "stub" || out.KillSwitch.State != "off" {
-		t.Fatalf("estado inesperado %s", b)
+		t.Fatalf("unexpected state %s", b)
 	}
-	// tool_calls registada com key_id
+	// tool_calls recorded with key_id
 	var n int
 	e.pub.DB.QueryRow(`SELECT count(*) FROM tool_calls WHERE key_id=? AND tool='get_connection_status' AND ok=1`, k.KeyID).Scan(&n)
 	if n != 1 {
 		t.Fatalf("tool_calls=%d", n)
 	}
-	// sem escopo read → forbidden
-	tok2, _, _ := e.keys.Create(ctx, "so-envio", []string{"send"}, 0)
+	// without read scope → forbidden
+	tok2, _, _ := e.keys.Create(ctx, "send-only", []string{"send"}, 0)
 	s2, err := connect(t, e, tok2)
 	if err != nil {
 		t.Fatal(err)
@@ -145,7 +145,7 @@ func TestMCPContract(t *testing.T) {
 	defer s2.Close()
 	res2, _ := s2.CallTool(ctx, &mcp.CallToolParams{Name: "get_connection_status"})
 	if res2 == nil || !res2.IsError {
-		t.Fatal("devia dar forbidden")
+		t.Fatal("should be forbidden")
 	}
 }
 
@@ -154,39 +154,39 @@ func TestMCPAuth401AndRevocation(t *testing.T) {
 	ctx := context.Background()
 	tok, k, _ := e.keys.Create(ctx, "agent", []string{"read"}, 90)
 	if c := rawPost(t, e, ""); c != 401 {
-		t.Fatalf("sem chave: %d", c)
+		t.Fatalf("without key: %d", c)
 	}
 	if c := rawPost(t, e, "wamcp_k_00000000_"+strings.Repeat("A", 43)); c != 401 {
-		t.Fatalf("chave errada: %d", c)
+		t.Fatalf("wrong key: %d", c)
 	}
 	if c := rawPost(t, e, tok); c != 200 {
-		t.Fatalf("chave boa: %d", c)
+		t.Fatalf("valid key: %d", c)
 	}
 	start := time.Now()
 	e.keys.Revoke(ctx, k.KeyID, "teste")
 	if c := rawPost(t, e, tok); c != 401 {
-		t.Fatalf("revogada: %d", c)
+		t.Fatalf("revoked: %d", c)
 	}
 	if time.Since(start) > 5*time.Second {
-		t.Fatal("revogação lenta")
+		t.Fatal("revocation too slow")
 	}
-	// expirada
+	// expired
 	tokE, _, _ := e.keys.Create(ctx, "exp", []string{"read"}, 0)
 	e.pub.DB.Exec(`UPDATE api_keys SET expires_ts=1 WHERE name='exp'`)
 	if c := rawPost(t, e, tokE); c != 401 {
-		t.Fatalf("expirada: %d", c)
+		t.Fatalf("expired: %d", c)
 	}
-	// Origin de navegador
+	// browser Origin
 	req, _ := http.NewRequest("POST", e.ts.URL+"/mcp", strings.NewReader(`{}`))
 	req.Header.Set("Origin", "https://evil.example")
 	r, _ := http.DefaultClient.Do(req)
 	if r.StatusCode != 403 {
 		t.Fatalf("origin: %d", r.StatusCode)
 	}
-	// caminho desconhecido → 404
+	// unknown path → 404
 	r, _ = http.Get(e.ts.URL + "/admin")
 	if r.StatusCode != 404 {
-		t.Fatal("404 esperado")
+		t.Fatal("expected 404")
 	}
 }
 
@@ -196,7 +196,7 @@ func TestBruteForceBlock(t *testing.T) {
 		rawPost(t, e, "lixo")
 	}
 	if c := rawPost(t, e, "lixo"); c != 429 {
-		t.Fatalf("esperava 429, %d", c)
+		t.Fatalf("expected 429, %d", c)
 	}
 }
 
@@ -229,31 +229,31 @@ func TestSignedMedia(t *testing.T) {
 	if r.StatusCode != 206 || string(b) != "0123456789" {
 		t.Fatalf("range %d %q", r.StatusCode, b)
 	}
-	// adulterado
+	// tampered
 	bad := []byte(tok)
 	bad[5] ^= 1
 	if r, _ := http.Get(e.ts.URL + "/m/" + string(bad)); r.StatusCode != 403 {
-		t.Fatalf("adulterado %d", r.StatusCode)
+		t.Fatalf("tampered %d", r.StatusCode)
 	}
-	// expirado
+	// expired
 	e.signer.Now = func() time.Time { return time.Now().Add(-2 * time.Minute) }
 	old, _, _ := e.signer.Sign(signedurl.Claims{Kind: "m", KeyID: k.KeyID, Ref: sha}, time.Minute)
 	e.signer.Now = nil
 	if r, _ := http.Get(e.ts.URL + "/m/" + old); r.StatusCode != 403 {
-		t.Fatalf("expirado %d", r.StatusCode)
+		t.Fatalf("expired %d", r.StatusCode)
 	}
-	// uso único
+	// single use
 	one, _, _ := e.signer.Sign(signedurl.Claims{Kind: "m", KeyID: k.KeyID, Ref: sha, SingleUse: true}, time.Minute)
 	if r, _ := http.Get(e.ts.URL + "/m/" + one); r.StatusCode != 200 {
-		t.Fatal("1.ª descarga")
+		t.Fatal("1st download")
 	}
 	if r, _ := http.Get(e.ts.URL + "/m/" + one); r.StatusCode != 403 {
-		t.Fatal("2.ª descarga devia falhar")
+		t.Fatal("2nd download should fail")
 	}
-	// chave revogada invalida URLs
+	// revoked key invalidates URLs
 	e.keys.Revoke(ctx, k.KeyID, "x")
 	if r, _ := http.Get(e.ts.URL + "/m/" + tok); r.StatusCode != 403 {
-		t.Fatal("URL de chave revogada aceite")
+		t.Fatal("URL of revoked key accepted")
 	}
 }
 
@@ -280,15 +280,15 @@ func TestUpload(t *testing.T) {
 		t.Fatalf("content-type: %d", c)
 	}
 	if c := put(u, "application/pdf", "0123456789ABC"); c != 413 {
-		t.Fatalf("excesso: %d", c)
+		t.Fatalf("oversize: %d", c)
 	}
 	if c := put(u, "application/pdf", "0123456789"); c != 204 {
 		t.Fatalf("ok: %d", c)
 	}
 	if c := put(u, "application/pdf", "0123456789"); c != 403 {
-		t.Fatalf("reutilização: %d", c)
+		t.Fatalf("reuse: %d", c)
 	}
 	if c := put(e.ts.URL+"/u/up_2?t=lixo", "application/pdf", "x"); c != 403 {
-		t.Fatalf("token inválido: %d", c)
+		t.Fatalf("invalid token: %d", c)
 	}
 }

@@ -1,13 +1,13 @@
-// Package contacts sincroniza os nomes da agenda do telemóvel principal.
+// Package contacts syncs the address-book names from the primary phone.
 //
-// O telemóvel envia a agenda aos aparelhos ligados no app state "critical_unblock_low"; a
-// biblioteca guarda-a no seu armazém de contactos (sem emitir eventos no full sync). Este
-// worker lê esse armazém (só leitura, pela API da biblioteca), grava o resultado como bruto
-// "other:ContactsSnapshot" — a ingestão aplica-o como qualquer outro evento, por isso
-// `reprocess` reproduz tudo sem rede — e pede um full sync do app state se a agenda ainda não
-// chegou (sem re-emparelhar). Alterações em direto (events.Contact) chegam pelo caminho normal;
-// cada uma agenda também um novo snapshot completo, que corrige casos em que o telemóvel
-// remove a forma PN e mantém a forma LID do mesmo contacto.
+// The phone sends the address book to linked devices in the "critical_unblock_low" app state; the
+// library keeps it in its contact store (without emitting events on full sync). This
+// worker reads that store (read-only, through the library API), writes the result as raw
+// "other:ContactsSnapshot" — ingestion applies it like any other event, so
+// `reprocess` reproduces everything without network access — and requests a full app-state sync if the address book
+// has not arrived yet (without re-pairing). Live changes (events.Contact) arrive through the normal path;
+// each one also schedules a new full snapshot, which fixes cases where the phone
+// removes the PN form and keeps the LID form of the same contact.
 package contacts
 
 import (
@@ -41,9 +41,9 @@ type Worker struct {
 	Raw       Saver
 	Connected func() bool
 	OnSaved   func()
-	Startup   time.Duration // espera após arrancar (history sync / app state iniciais); 60 s
-	Refresh   time.Duration // verificação periódica (hash); 6 h
-	Debounce  time.Duration // após um evento de contacto em direto; 15 s
+	Startup   time.Duration // wait after startup (initial history sync / app state); 60 s
+	Refresh   time.Duration // periodic check (hash); 6 h
+	Debounce  time.Duration // after a live contact event; 15 s
 	Log       *slog.Logger
 
 	once  sync.Once
@@ -52,7 +52,7 @@ type Worker struct {
 	stats Stats
 }
 
-// Stats — contagens (nunca nomes) do último ciclo, para logs e diagnóstico.
+// Stats — counts (never names) from the last cycle, for logs and diagnostics.
 type Stats struct {
 	Entries, Agenda, Business, Mapped int
 	FullSync                          bool
@@ -77,7 +77,7 @@ func (w *Worker) init() {
 	})
 }
 
-// Poke agenda um snapshot completo (um evento de contacto em direto acabou de chegar).
+// Poke schedules a full snapshot (a live contact event has just arrived).
 func (w *Worker) Poke() {
 	w.init()
 	select {
@@ -111,10 +111,10 @@ func (w *Worker) Run(ctx context.Context) {
 		}
 		st, err := w.Once(ctx, first, force)
 		if err != nil {
-			w.Log.Warn("contactos: ciclo falhou", "err", err)
+			w.Log.Warn("contacts: cycle failed", "err", err)
 		} else {
-			w.Log.Info("contactos: sincronizados", "entradas", st.Entries, "agenda", st.Agenda, "comercial", st.Business,
-				"lid_mapeados", st.Mapped, "full_sync", st.FullSync, "gravado", st.Saved)
+			w.Log.Info("contacts: synced", "entries", st.Entries, "address_book", st.Agenda, "business", st.Business,
+				"lid_mapped", st.Mapped, "full_sync", st.FullSync, "saved", st.Saved)
 		}
 		first, force = false, false
 		select {
@@ -125,7 +125,7 @@ func (w *Worker) Run(ctx context.Context) {
 			if !sleep(ctx, w.Debounce) {
 				return
 			}
-			select { // juntar rajadas
+			select { // coalesce bursts
 			case <-w.poke:
 			default:
 			}
@@ -134,15 +134,15 @@ func (w *Worker) Run(ctx context.Context) {
 	}
 }
 
-// Once corre um ciclo. first: pede também as alterações pendentes do app state; force: grava
-// o snapshot mesmo que não tenha mudado desde o último gravado.
+// Once runs one cycle. first: also requests the pending app-state changes; force: writes
+// the snapshot even if it has not changed since the last one written.
 func (w *Worker) Once(ctx context.Context, first, force bool) (Stats, error) {
 	w.init()
 	var st Stats
 	if first {
-		// alterações feitas com o serviço desligado (incremental, barato); erro não impede o resto
+		// changes made while the service was down (incremental, cheap); an error does not block the rest
 		if err := w.Src.SyncContactsState(ctx, false); err != nil {
-			w.Log.Warn("contactos: app state incremental", "err", err)
+			w.Log.Warn("contacts: incremental app state", "err", err)
 		}
 	}
 	entries, err := w.Src.ContactSnapshot(ctx)
@@ -150,11 +150,11 @@ func (w *Worker) Once(ctx context.Context, first, force bool) (Stats, error) {
 		return st, err
 	}
 	if countAgenda(entries) == 0 && w.fullSyncDue(ctx) {
-		// a agenda nunca chegou a este aparelho: pedir o snapshot completo (sem re-emparelhar)
+		// the address book never reached this device: request the full snapshot (without re-pairing)
 		st.FullSync = true
 		w.markFullSync(ctx)
 		if err := w.Src.SyncContactsState(ctx, true); err != nil {
-			w.Log.Warn("contactos: full sync do app state", "err", err)
+			w.Log.Warn("contacts: app state full sync", "err", err)
 		} else if entries, err = w.Src.ContactSnapshot(ctx); err != nil {
 			return st, err
 		}
@@ -212,7 +212,7 @@ func hashEntries(es []wa.ContactEntry) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// fullSyncDue: no máximo um full sync por dia quando a agenda continua vazia.
+// fullSyncDue: at most one full sync per day while the address book remains empty.
 func (w *Worker) fullSyncDue(ctx context.Context) bool {
 	v := w.getState(ctx, "contacts:fullsync_ms")
 	if v == "" {

@@ -28,10 +28,10 @@ func TestSignVerify(t *testing.T) {
 		t.Fatal("verify")
 	}
 	if Verify(sec, "1800000000", sig, []byte(`{"a":2}`), now, 5*time.Minute) {
-		t.Fatal("corpo alterado aceite")
+		t.Fatal("altered body accepted")
 	}
 	if Verify(sec, "1800000000", sig, body, now.Add(time.Hour), 5*time.Minute) {
-		t.Fatal("replay aceite")
+		t.Fatal("replay accepted")
 	}
 }
 
@@ -86,16 +86,16 @@ func TestDeliveryRetryAndSignature(t *testing.T) {
 	var att int
 	_ = d.QueryRow(`SELECT state, attempts FROM webhook_outbox`).Scan(&st, &att)
 	if st != "pending" || att != 1 {
-		t.Fatalf("após 503: %s %d", st, att)
+		t.Fatalf("after 503: %s %d", st, att)
 	}
 	if ok, _ := w.RunOne(context.Background()); ok {
-		t.Fatal("backoff ignorado")
+		t.Fatal("backoff ignored")
 	}
 	now = now.Add(time.Hour)
 	w.RunOne(context.Background())
 	_ = d.QueryRow(`SELECT state FROM webhook_outbox`).Scan(&st)
 	if st != "delivered" || calls != 2 {
-		t.Fatalf("estado=%s calls=%d", st, calls)
+		t.Fatalf("state=%s calls=%d", st, calls)
 	}
 }
 
@@ -115,8 +115,8 @@ func TestPermanentFailure(t *testing.T) {
 
 func TestSignHubExactRawBody(t *testing.T) {
 	sec := []byte("0123456789abcdef0123456789abcdef")
-	// corpo cru exactamente como vai no POST (sem newline extra, bytes idênticos)
-	body := []byte(`{"schema_version":1,"event":"test","delivery_id":"whk_test_1","untrusted_content":{"text":"evento de teste wa-mcp; sem dados reais de conversa"}}`)
+	// raw body exactly as sent in the POST (no extra newline, identical bytes)
+	body := []byte(`{"schema_version":1,"event":"test","delivery_id":"whk_test_1","untrusted_content":{"text":"wa-mcp test event; no real conversation data"}}`)
 	got := SignHub(sec, body)
 	mac := hmac.New(sha256.New, sec)
 	mac.Write(body)
@@ -125,9 +125,9 @@ func TestSignHubExactRawBody(t *testing.T) {
 		t.Fatalf("SignHub=%s want=%s", got, want)
 	}
 	if SignHub(sec, append(body, 0x0a)) == got {
-		t.Fatal("HMAC não distingue um byte a mais no corpo")
+		t.Fatal("HMAC does not detect one extra byte in the body")
 	}
-	// o caminho de entrega envia este mesmo slice
+	// the delivery path sends this same slice
 	var captured []byte
 	var hub, ctype string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -143,13 +143,13 @@ func TestSignHubExactRawBody(t *testing.T) {
 		t.Fatalf("deliver %d %v", st, err)
 	}
 	if !bytes.Equal(captured, body) {
-		t.Fatalf("corpo enviado != slice assinado")
+		t.Fatalf("sent body != signed slice")
 	}
 	if ctype != "application/json" {
 		t.Fatalf("Content-Type=%s", ctype)
 	}
 	if hub != want || hub != SignHub(sec, captured) {
-		t.Fatal("X-Hub-Signature-256 não é o HMAC do corpo cru enviado")
+		t.Fatal("X-Hub-Signature-256 is not the HMAC of the raw body sent")
 	}
 }
 
@@ -174,22 +174,22 @@ func TestSendTestSynthetic(t *testing.T) {
 		t.Fatalf("SendTest %d %v", st, err)
 	}
 	if ev.Event != "test" || ev.Message.MessageID != "test" || ev.Message.ChatJID != "test@example.invalid" {
-		t.Fatalf("payload não é sintético: %+v", ev)
+		t.Fatalf("payload is not synthetic: %+v", ev)
 	}
-	if ev.Untrusted.Text != "evento de teste wa-mcp; sem dados reais de conversa" {
-		t.Fatal("texto de teste")
+	if ev.Untrusted.Text != "wa-mcp test event; no real conversation data" {
+		t.Fatal("test text")
 	}
 	if ev.Message.Muted != nil {
-		t.Fatal("muted do teste deve ser null")
+		t.Fatal("test muted must be null")
 	}
 	if ev.Message.Archived == nil || *ev.Message.Archived {
-		t.Fatal("archived do teste")
+		t.Fatal("test archived")
 	}
 	if headers.Get("X-Hub-Signature-256") != SignHub(sec, raw) {
-		t.Fatal("teste não foi assinado pelo caminho normal")
+		t.Fatal("test was not signed via the normal path")
 	}
 	if headers.Get("X-WA-MCP-Signature") == "" || headers.Get("X-WA-MCP-Delivery") != ev.DeliveryID {
-		t.Fatal("cabeçalhos WA-MCP em falta")
+		t.Fatal("WA-MCP headers missing")
 	}
 	if ev.Notice != contract.UntrustedNotice {
 		t.Fatal("notice")

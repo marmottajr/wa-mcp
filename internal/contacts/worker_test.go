@@ -61,25 +61,25 @@ func TestFullSyncOnlyWhenAgendaMissing(t *testing.T) {
 	if !st.FullSync || st.Agenda != 1 || st.Mapped != 1 || !st.Saved {
 		t.Fatalf("stats=%+v", st)
 	}
-	if len(src.syncs) != 2 || src.syncs[0] || !src.syncs[1] { // incremental e depois full
+	if len(src.syncs) != 2 || src.syncs[0] || !src.syncs[1] { // incremental, then full
 		t.Fatalf("syncs=%v", src.syncs)
 	}
 	if len(raw.evs) != 1 || raw.evs[0].Subtype != "ContactsSnapshot" {
-		t.Fatalf("eventos=%d", len(raw.evs))
+		t.Fatalf("events=%d", len(raw.evs))
 	}
-	// agenda já presente: nada de full sync; sem alterações → nada gravado
+	// address book already present: no full sync; no changes → nothing written
 	st, _ = w.Once(context.Background(), false, false)
 	if st.FullSync || st.Saved || len(src.syncs) != 2 || len(raw.evs) != 1 {
-		t.Fatalf("segundo ciclo: %+v syncs=%v", st, src.syncs)
+		t.Fatalf("second cycle: %+v syncs=%v", st, src.syncs)
 	}
-	// forçado (evento em direto) grava de novo, mesmo sem mudanças
+	// forced (live event) writes again, even without changes
 	st, _ = w.Once(context.Background(), false, true)
 	if !st.Saved || len(raw.evs) != 2 {
-		t.Fatalf("forçado: %+v", st)
+		t.Fatalf("forced: %+v", st)
 	}
-	// o bruto de dois lotes iguais tem de ser distinto (o bruto deduplica por conteúdo)
+	// the raw records of two identical batches must be distinct (the raw store deduplicates by content)
 	if string(raw.evs[0].Payload) == string(raw.evs[1].Payload) {
-		t.Fatal("lotes repetidos têm de ter payload distinto")
+		t.Fatal("repeated batches must have distinct payloads")
 	}
 }
 
@@ -112,10 +112,10 @@ func TestChunksAndError(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(raw.evs) != 3 {
-		t.Fatalf("lotes=%d", len(raw.evs))
+		t.Fatalf("batches=%d", len(raw.evs))
 	}
 	w2, _ := newWorker(t, &fakeSrc{err: errors.New("x")})
 	if _, err := w2.Once(context.Background(), false, false); err == nil {
-		t.Fatal("erro da biblioteca devia propagar")
+		t.Fatal("library error should propagate")
 	}
 }

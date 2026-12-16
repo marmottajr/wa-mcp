@@ -101,8 +101,8 @@ func (a *Adapter) GroupInfo(ctx context.Context, jid string) (*wa.GroupMeta, err
 	return out, nil
 }
 
-// RequestHistory pede ao telemóvel `count` mensagens anteriores à âncora (history sync on demand).
-// Só é chamado pela ferramenta request_history_backfill (desligada por defeito).
+// RequestHistory asks the phone for `count` messages prior to the anchor (on-demand history sync).
+// Only called by the request_history_backfill tool (disabled by default).
 func (a *Adapter) RequestHistory(ctx context.Context, chatJID, anchorID, anchorSender string, anchorFromMe bool, anchorTS int64, count int) error {
 	chat, err := types.ParseJID(chatJID)
 	if err != nil {

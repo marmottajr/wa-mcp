@@ -1,6 +1,6 @@
-// Package alert: alertas persistentes (tabela alerts + ficheiro jsonl + log). Sem canal externo por agora:
-// são lidos por get_connection_status (campo alerts/warnings) e, no anfitrião, pelo ficheiro de alertas.
-// Os textos são fixos; nunca contêm conteúdo de mensagens, nomes ou números.
+// Package alert: persistent alerts (alerts table + jsonl file + log). No external channel for now:
+// they are read by get_connection_status (alerts/warnings field) and, on the host, from the alerts file.
+// The texts are fixed; they never contain message content, names or numbers.
 package alert
 
 import (
@@ -25,11 +25,11 @@ type Open struct {
 type Hub struct {
 	DB   *sql.DB
 	Log  *slog.Logger
-	File string // opcional: /data/control/alerts.jsonl (linha por alerta novo/resolvido)
+	File string // optional: /data/control/alerts.jsonl (one line per new/resolved alert)
 	mu   sync.Mutex
 }
 
-// Default é o hub do processo (nil-seguro: sem hub, só regista em log).
+// Default is the process-wide hub (nil-safe: without a hub, it only logs).
 var (
 	defMu   sync.RWMutex
 	Default *Hub
@@ -42,7 +42,7 @@ func Raise(level, code, msg string, kv ...any) {
 	h := Default
 	defMu.RUnlock()
 	if h == nil {
-		slog.Error("ALERTA "+level+": "+msg, append([]any{"code", code}, kv...)...)
+		slog.Error("ALERT "+level+": "+msg, append([]any{"code", code}, kv...)...)
 		return
 	}
 	h.Raise(level, code, msg, kv...)
@@ -64,7 +64,7 @@ func (h *Hub) log() *slog.Logger {
 	return slog.Default()
 }
 
-// Raise abre (ou atualiza) o alerta com este código. Só loga/escreve ficheiro quando é novo ou muda de nível.
+// Raise opens (or updates) the alert with this code. It only logs/writes the file when the alert is new or changes level.
 func (h *Hub) Raise(level, code, msg string, kv ...any) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -83,7 +83,7 @@ func (h *Hub) Raise(level, code, msg string, kv ...any) {
 	if !isNew {
 		return
 	}
-	h.log().Error("ALERTA "+level+": "+msg, append([]any{"code", code}, kv...)...)
+	h.log().Error("ALERT "+level+": "+msg, append([]any{"code", code}, kv...)...)
 	h.append(map[string]any{"ts": time.UnixMilli(now).UTC().Format(time.RFC3339), "event": "raised", "code": code, "level": level, "message": msg})
 }
 
@@ -98,7 +98,7 @@ func (h *Hub) Resolve(code string) {
 		return
 	}
 	if n, _ := res.RowsAffected(); n > 0 {
-		h.log().Info("alerta resolvido", "code", code)
+		h.log().Info("alert resolved", "code", code)
 		h.append(map[string]any{"ts": time.Now().UTC().Format(time.RFC3339), "event": "resolved", "code": code})
 	}
 }
@@ -123,7 +123,7 @@ func (h *Hub) OpenAlerts(ctx context.Context) []Open {
 	return out
 }
 
-// append escreve uma linha jsonl (0600); roda para .1 acima de 1 MiB.
+// append writes one jsonl line (0600); rotates to .1 above 1 MiB.
 func (h *Hub) append(v map[string]any) {
 	if h.File == "" {
 		return

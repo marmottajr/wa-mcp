@@ -8,15 +8,15 @@ import (
 	"wa-mcp/internal/logredact"
 )
 
-// Logs da biblioteca whatsmeow: os textos podem conter números de telefone, JIDs e, em DEBUG,
-// nomes e conteúdo vindos de terceiros (dados não confiáveis e privados). Este embrulho mascara
-// sempre números longos (fica só os 4 últimos dígitos), ids de mensagem e qualquer texto entre aspas
-// ou conteúdo de elementos XML. A lógica está em internal/logredact (a mesma dos logs slog da aplicação).
+// whatsmeow library logs: the texts may contain phone numbers, JIDs and, at DEBUG level,
+// names and content coming from third parties (untrusted, private data). This wrapper always masks
+// long numbers (only the last 4 digits remain), message ids and any text between quotes
+// or XML element content. The logic lives in internal/logredact (the same as for the application's slog logs).
 func Redact(s string) string { return logredact.Redact(s) }
 
 type redactLogger struct{ l waLog.Logger }
 
-// RedactingLogger embrulha um waLog.Logger.
+// RedactingLogger wraps a waLog.Logger.
 func RedactingLogger(l waLog.Logger) waLog.Logger { return &redactLogger{l} }
 
 func (r *redactLogger) Errorf(m string, a ...any)   { r.l.Errorf("%s", Redact(fmt.Sprintf(m, a...))) }

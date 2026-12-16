@@ -17,9 +17,9 @@ func TestMigrateAndFTS(t *testing.T) {
 		t.Fatal(err)
 	}
 	if v != 9 {
-		t.Fatalf("versão %d", v)
+		t.Fatalf("version %d", v)
 	}
-	// idempotente
+	// idempotent
 	if v2, err := Migrate(context.Background(), db); err != nil || v2 != 9 {
 		t.Fatalf("re-migrate: %v %d", err, v2)
 	}
@@ -33,7 +33,7 @@ func TestMigrateAndFTS(t *testing.T) {
 	if fk != 1 {
 		t.Fatal("foreign_keys off")
 	}
-	// FTS5: "acao" encontra "ação"; prefixo
+	// FTS5: "acao" finds "ação"; prefix
 	if _, err := db.Exec(`INSERT INTO messages_fts(rowid, body, sender_name, chat_name) VALUES (1, 'reunião sobre a ação judicial', 'João', 'Família')`); err != nil {
 		t.Fatal(err)
 	}

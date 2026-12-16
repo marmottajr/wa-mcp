@@ -16,7 +16,7 @@ func (d *Deps) backupMaxAge() int {
 	return 30
 }
 
-// opsInfo reúne alertas abertos, espaço em disco e estado dos backups (só metadados).
+// opsInfo gathers open alerts, disk space and backup status (metadata only).
 func opsInfo(ctx context.Context, d *Deps) ([]AlertOut, DiskOut, BackupOut) {
 	al := []AlertOut{}
 	for _, a := range d.Alerts.OpenAlerts(ctx) {
@@ -57,7 +57,7 @@ func lastRun(ctx context.Context, d *Deps, kind string, onlyOK bool) *BackupRun 
 	return &BackupRun{TS: contract.TS(ts, d.Loc), OK: ok == 1, SnapshotID: id, Bytes: by, DurationS: dur / 1000, Detail: det}
 }
 
-// DiskUsage: % usado e GiB livres do sistema de ficheiros de path ("" ou erro → 0,0).
+// DiskUsage: % used and free GiB of the filesystem at path ("" or error → 0,0).
 func DiskUsage(path string) (usedPct, freeGiB float64) {
 	if path == "" {
 		return 0, 0

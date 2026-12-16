@@ -1,53 +1,51 @@
-# Etapa 5 — Operação e endurecimento (05/12/2026)
+# Stage 5 — Operations and hardening (05/12/2026)
 
-## Entregue
-| Área | O que ficou | Onde |
+## Delivered
+| Area | What was delivered | Where |
 |---|---|---|
-| Backup do banco | `wa-mcp snapshot` (`VACUUM INTO`, integrity_check, contagens de 46 tabelas, zstd, manifesto sha256); nunca copia o WAL vivo | `internal/backup`, `cmd/wa-mcp/stage5.go` |
-| Backup restic | contentor `restic/restic:0.20.0` sem rede; repositório único em `/Volumes/Dock/wa-mcp-backup/restic-repo`; tags `db` e `files`; sem nuvem | `deploy/scripts/{backup,restic,lib-backup}.sh` |
-| Retenção | db 7d/8s/24m/5a; files + 24 horários; `forget --prune`; `check` 5 % mensal | `backup.sh` |
-| Agendamento | 4 LaunchAgents do utilizador (diário 04:00, média :17, drill mensal, vigilante 5 min) | `install-launchd.sh` |
-| Teste de restauro | `restore-drill.sh`: restauro completo para volume Docker novo, contentor sem rede, `verify-restore` | OK em produção (≈ 20 s) |
-| Restauro real | `restore.sh --apply` (nunca apaga; `--overwrite never`) | testado em volume descartável |
-| Alertas | tabela `alerts` + `alerts.jsonl` + monitor 60 s; 20 códigos; expostos em `get_connection_status`/`get_archive_stats` + notificações macOS | RUNBOOK §1 |
-| Pausa de média | ≥ 95 % pausa, < 93 % retoma, alerta persistente; teste do ciclo | `internal/media` |
-| Rotação de chaves | documentada e verificada (restic: add/swap/remove num repositório de ensaio) | RUNBOOK §8 |
-| Runbook | re-parear, kill switch, exclusão, restauro, disco cheio, atualização do whatsmeow | RUNBOOK + README |
-| Pendentes fechados | índice `ix_msg_quoted_id` (migração 0006, schema 6); `compose up` do zero (`fresh-up-test.sh`) | — |
+| Database backup | `wa-mcp snapshot` (`VACUUM INTO`, integrity_check, counts of 46 tables, zstd, sha256 manifest); never copies the live WAL | `internal/backup`, `cmd/wa-mcp/stage5.go` |
+| restic backup | `restic/restic:0.20.0` container without network; single repository in `/Volumes/<data-disk>/wa-mcp-backup/restic-repo`; tags `db` and `files`; no cloud | `deploy/scripts/{backup,restic,lib-backup}.sh` |
+| Retention | db 7d/8w/24m/5y; files + 24 hourly; `forget --prune`; monthly 5 % `check` | `backup.sh` |
+| Scheduling | 4 user LaunchAgents (daily 04:00, media :17, monthly drill, 5 min watcher) | `install-launchd.sh` |
+| Restore test | `restore-drill.sh`: full restore into a new Docker volume, container without network, `verify-restore` | OK in production (≈ 20 s) |
+| Real restore | `restore.sh --apply` (never deletes; `--overwrite never`) | tested on a throwaway volume |
+| Alerts | `alerts` table + `alerts.jsonl` + 60 s monitor; 20 codes; exposed in `get_connection_status`/`get_archive_stats` + macOS notifications | RUNBOOK §1 |
+| Media pause | ≥ 95 % pauses, < 93 % resumes, persistent alert; cycle tested | `internal/media` |
+| Key rotation | documented and verified (restic: add/swap/remove on a rehearsal repository) | RUNBOOK §8 |
+| Runbook | re-pairing, kill switch, exclusion, restore, full disk, whatsmeow update | RUNBOOK + README |
+| Closed pending items | index `ix_msg_quoted_id` (migration 0006, schema 6); `compose up` from scratch (`fresh-up-test.sh`) | — |
 
-## Verificações (todas feitas)
-* `go vet`, `gofmt`, `go test -race ./...` verdes; gitleaks limpo antes de cada push.
-* Produção: backup full (≈ 23 s na 1.ª vez), files, check, drill (46 tabelas, FTS 20/20, média 200/200, 1802 ficheiros), kickstart do job diário pelo launchd, persistência de alertas entre reinícios, caminho de falha (sentinela errada → alerta `backup_failed` em < 60 s → resolve com o backup seguinte), `e2e-read` sem falhas, `get_connection_status` sem alertas, 410 GiB livres na média.
-* `fresh-up-test.sh` (clone limpo, projeto isolado, stub): healthy, MCP autenticado, snapshot → restore → verify; limpeza total.
-* `govulncheck`: 1 achado na stdlib (GO-2026-6859, net/http) na toolchain **da caixa** (go1.27.3). A imagem de produção compila com `golang:1.27.4` (fixado no Dockerfile), que já traz a correção → produção não afetada.
+## Checks (all done)
+* `go vet`, `gofmt`, `go test -race ./...` green; gitleaks clean before every push.
+* Production: full backup (≈ 23 s the 1st time), files, check, drill (46 tables, FTS 20/20, media 200/200, 1802 files), kickstart of the daily job via launchd, alert persistence across restarts, failure path (wrong sentinel → `backup_failed` alert in < 60 s → resolves with the next backup), `e2e-read` without failures, `get_connection_status` without alerts, enough free space on the media disk.
+* `fresh-up-test.sh` (clean clone, isolated project, stub): healthy, authenticated MCP, snapshot → restore → verify; full cleanup.
+* `govulncheck`: 1 finding in the stdlib (GO-2026-6859, net/http) in the **dev box's** toolchain (go1.27.3). The production image builds with `golang:1.27.4` (pinned in the Dockerfile), which already includes the fix → production not affected.
 
-## Reinícios da produção na Etapa 5
-2 (18:21 e 18:29 WET): schema/serviço e correção da leitura de espaço livre. Docs/scripts não exigem reinício.
+## Production restarts in Stage 5
+2: schema/service and the fix to the free-space reading. Docs/scripts do not require a restart.
 
-## Cópias antigas (apagadas em 05/12/2026, 16:36 BRT, America/Sao_Paulo, por decisão do dono)
-| Item | Tamanho | Nota |
-|---|---|---|
-| `~/wa-mcp-data` | 23 MB | dados internos antigos (pré-migração para volume) |
-| `~/wa-mcp-premigration` | 28 MB | **contém `session.db`** |
-| `~/wa-mcp-prestage2` | 82 MB | **contém `session.db`** |
-| `~/wa-mcp-config.toml.pre-stage4`, `~/wa-mcp-env.pre-migration.bak` | 4 KB cada | configs antigas |
-| `~/wa-reprocess-*.log`, `~/wa-reprocess.ts` | ≈ 20 KB | restos de um reprocessamento |
-| `~/wa.bundle` | 400 KB | bundle git de transporte (recriado a cada deploy) |
-| volume Docker `guardtest_wa_db` | 0 B | vazio |
-| imagem `wa-mcp-whisper:dev` | 1,09 GB | **mantida** (em uso) |
-| `~/wa.bundle` | 410 KB | **mantido** (transporte git) |
+## Old copies (deleted by owner decision)
+| Item | Note |
+|---|---|
+| old data folder on the internal disk | old internal data (pre-migration to the data disk) |
+| pre-migration safety copy of the databases | **contains `session.db`** |
+| pre-Stage-2 safety copy | **contains `session.db`** |
+| old `config.toml` / `.env` backups | old configs |
+| reprocessing logs and state files | leftovers from a reprocessing run |
+| test Docker volume | empty |
+| whisper image | **kept** (in use) |
 
-Confirmação antes de apagar: nenhum contentor montava estes caminhos; `~/wa-mcp-data` e `/Volumes/Dock/wa-mcp-data` tinham dispositivo/inode diferentes; o `archive.db`/`session.db` vivos estavam no volume `wa-mcp_wa_db` (disco interno); a média viva no Dock. Produção saudável depois. Volume `guardtest_wa_db` estava vazio e sem contentores.
+Checks before deleting: no container mounted these paths; the old internal data folder and `$DATA_DIR` on the data disk had different device/inode numbers (i.e. they were not the same folder); the live `archive.db`/`session.db` were in the `wa-mcp_wa_db` volume (internal disk); the live media on the data disk. Production healthy afterwards. The test volume was empty and had no containers.
 
-## Decisões do dono (aplicadas na mesma noite)
-1. Senha do restic: guarda ele; ficheiro intocado.
-2. Backups só no Dock; sem segundo destino.
-3. Cópias antigas apagadas (tabela acima).
-4. Docker Desktop no login (`AutoStart`) + guarda `local.wa-mcp-up` para o caso de o Dock ainda não ter montado. Auto-login/FileVault/TCC/energia intocados. Sem reinício do Mac para teste.
-5. Alertas: notificações macOS + o agente (a cargo dela). Healthchecks.io não montado.
+## Owner decisions (applied the same evening)
+1. restic password: the owner keeps it; file untouched.
+2. Backups only on the data disk; no second destination.
+3. Old copies deleted (table above).
+4. Docker Desktop at login (`AutoStart`) + the `local.wa-mcp-up` guard in case the data disk has not mounted yet. Auto-login, disk-encryption, TCC and power settings untouched. No Mac reboot for testing.
+5. Alerts: macOS notifications + the agent (handled by the agent). Healthchecks.io not set up.
 
-## Pendentes que restam
-1. Cloudflare Access (camada extra à frente do túnel): opcional, não ativado.
-2. Abertos de etapas anteriores (precisam do telemóvel/tempo): confirmar reprodução de uma nota de voz, verificar a transcrição automática ao vivo e o `get_updates` após 24 h.
-3. Atualizar a toolchain Go da caixa para ≥ 1.27.4 (só afeta a máquina de desenvolvimento).
-4. O login item oficial do Docker Desktop pode só ficar registado na próxima abertura da app; o LaunchAgent cobre o arranque entretanto. Não se ensaiou um arranque a frio (exigiria parar o Docker ou desmontar o Dock).
+## Remaining pending items
+1. Cloudflare Access (extra layer in front of the tunnel): optional, not enabled.
+2. Open items from earlier stages (need the phone/time): confirm playback of a voice note, verify live automatic transcription and `get_updates` after 24 h.
+3. Update the dev box's Go toolchain to ≥ 1.27.4 (only affects the development machine).
+4. Docker Desktop's official login item may only be registered the next time the app is opened; the LaunchAgent covers startup in the meantime. A cold start was not rehearsed (it would require stopping Docker or unmounting the data disk).

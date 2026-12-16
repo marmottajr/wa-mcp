@@ -13,7 +13,7 @@ import (
 	"wa-mcp/internal/wa"
 )
 
-// Valores por defeito (DECISIONS.md n.º 86).
+// Default values (DECISIONS.md no. 86).
 const (
 	DefaultTTL           = 5 * time.Minute
 	DefaultNegTTL        = 5 * time.Minute
@@ -23,24 +23,24 @@ const (
 	DefaultInlineMax     = 512 << 10
 )
 
-// Motivos de "sem foto" (has_picture=false; não são erros da ferramenta).
+// Reasons for "no picture" (has_picture=false; they are not tool errors).
 const (
 	ReasonNotSet       = "not_set"
 	ReasonUnauthorized = "unauthorized"
 )
 
-// Result — o que a ferramenta devolve (nunca a URL do CDN).
+// Result — what the tool returns (never the CDN URL).
 type Result struct {
 	HasPicture bool
-	Reason     string // not_set | unauthorized (quando HasPicture=false)
+	Reason     string // not_set | unauthorized (when HasPicture=false)
 	PictureID  string
 	MIME       string
-	Data       []byte // partilhado pelo cache: só leitura
+	Data       []byte // shared by the cache: read-only
 	SHA256     string
 	Cached     bool
 }
 
-// Err — erro tipado com o código do contrato (contract.NewError).
+// Err — typed error with the contract code (contract.NewError).
 type Err struct {
 	Code       string // not_connected | rate_limited | media_too_large | media_unavailable | internal
 	RetryAfter int
@@ -51,7 +51,7 @@ type Err struct {
 
 func (e *Err) Error() string { return "profilepic: " + e.Code }
 
-// Downloader — interface do Fetcher (injetável).
+// Downloader — Fetcher interface (injectable).
 type Downloader interface {
 	Fetch(ctx context.Context, rawURL string) ([]byte, string, error)
 }
@@ -63,7 +63,7 @@ type cacheKey struct {
 
 type entry struct {
 	res      Result
-	err      *Err // resultados negativos cacheados (media_too_large)
+	err      *Err // cached negative results (media_too_large)
 	exp      time.Time
 	inserted uint64
 	size     int64
@@ -75,12 +75,12 @@ type call struct {
 	err  *Err
 }
 
-// Service — cache + singleflight + limite por hora à frente do WhatsApp. Seguro para concorrência.
+// Service — cache + singleflight + hourly limit in front of WhatsApp. Safe for concurrent use.
 type Service struct {
 	Client        wa.ProfilePictureClient
 	Fetcher       Downloader
-	InlineMax     int64 // tamanho máximo devolvido inline (acima → media_too_large); 0 → 512 KiB
-	PerHour       int   // chamadas ao WhatsApp (cache miss) por hora; 0 → 120
+	InlineMax     int64 // maximum size returned inline (above → media_too_large); 0 → 512 KiB
+	PerHour       int   // WhatsApp calls (cache miss) per hour; 0 → 120
 	TTL           time.Duration
 	NegTTL        time.Duration // not_set / unauthorized / media_too_large
 	MaxEntries    int
@@ -124,7 +124,7 @@ func (s *Service) log() *slog.Logger {
 	return slog.Default()
 }
 
-// TargetHash: identificador para logs (nunca o JID completo).
+// TargetHash: identifier for logs (never the full JID).
 func TargetHash(jid string) string {
 	sum := sha256.Sum256([]byte(jid))
 	return hex.EncodeToString(sum[:4])
@@ -140,7 +140,7 @@ func targetKind(jid string) string {
 	return "pn"
 }
 
-// allowCall: janela deslizante de 1 h (como o hourLimiter das ferramentas de média). Chamar com s.mu.
+// allowCall: 1 h sliding window (like the media tools' hourLimiter). Call with s.mu held.
 func (s *Service) allowCall(now time.Time) (bool, int) {
 	keep := s.calls[:0]
 	for _, t := range s.calls {
@@ -160,7 +160,7 @@ func (s *Service) allowCall(now time.Time) (bool, int) {
 	return true, 0
 }
 
-// Get devolve a foto de jid (já validado e canónico). Cache hit não conta no limite por hora.
+// Get returns the picture of jid (already validated and canonical). A cache hit does not count towards the hourly limit.
 func (s *Service) Get(ctx context.Context, jid string, preview bool) (Result, *Err) {
 	k := cacheKey{jid: jid, preview: preview}
 	s.mu.Lock()
@@ -177,7 +177,7 @@ func (s *Service) Get(ctx context.Context, jid string, preview bool) (Result, *E
 		}
 		s.dropLocked(k, e)
 	}
-	if c, ok := s.inflight[k]; ok { // pedido igual em curso: espera pelo mesmo resultado
+	if c, ok := s.inflight[k]; ok { // identical request in progress: wait for the same result
 		s.mu.Unlock()
 		select {
 		case <-c.done:
@@ -200,7 +200,7 @@ func (s *Service) Get(ctx context.Context, jid string, preview bool) (Result, *E
 	s.inflight[k] = c
 	s.mu.Unlock()
 
-	// o pedido partilhado não morre com o contexto de quem o iniciou (os timeouts internos limitam-no)
+	// the shared request does not die with the context of whoever started it (the internal timeouts bound it)
 	res, err, cacheable := s.load(context.WithoutCancel(ctx), jid, preview)
 
 	s.mu.Lock()
@@ -218,7 +218,7 @@ func (s *Service) Get(ctx context.Context, jid string, preview bool) (Result, *E
 	return res, err
 }
 
-// load: uma chamada ao WhatsApp + download. cacheable=false para erros transitórios.
+// load: one WhatsApp call + download. cacheable=false for transient errors.
 func (s *Service) load(ctx context.Context, jid string, preview bool) (Result, *Err, bool) {
 	lg := s.log().With("target_hash", TargetHash(jid), "target_kind", targetKind(jid), "preview", preview)
 	info, err := s.Client.GetProfilePicture(ctx, jid, preview)
@@ -230,7 +230,7 @@ func (s *Service) load(ctx context.Context, jid string, preview bool) (Result, *
 	case errors.Is(err, wa.ErrProfilePicNotConnected):
 		return Result{}, &Err{Code: "not_connected"}, false
 	case err != nil:
-		lg.Warn("get_profile_picture: falha na consulta ao WhatsApp", "class", errClass(err))
+		lg.Warn("get_profile_picture: WhatsApp query failed", "class", errClass(err))
 		return Result{}, &Err{Code: "internal", Rule: "whatsapp_error"}, false
 	case info == nil || info.URL == "":
 		return Result{Reason: ReasonNotSet}, nil, true
@@ -242,7 +242,7 @@ func (s *Service) load(ctx context.Context, jid string, preview bool) (Result, *
 	case errors.Is(err, ErrTooLarge):
 		return Result{}, &Err{Code: "media_too_large", Rule: "download_max", MaxBytes: MaxImageBytes}, true
 	case err != nil:
-		lg.Warn("get_profile_picture: download recusado ou falhado", "class", errClass(err))
+		lg.Warn("get_profile_picture: download rejected or failed", "class", errClass(err))
 		return Result{}, &Err{Code: "media_unavailable", Rule: "download_failed"}, false
 	}
 	if max := orInt(s.InlineMax, DefaultInlineMax); int64(len(data)) > max {
@@ -252,7 +252,7 @@ func (s *Service) load(ctx context.Context, jid string, preview bool) (Result, *
 	return Result{HasPicture: true, PictureID: info.ID, MIME: mime, Data: data, SHA256: hex.EncodeToString(sum[:])}, nil, true
 }
 
-// errClass: classe do erro para os logs (nunca a mensagem, que pode conter a URL ou o JID).
+// errClass: error class for the logs (never the message, which may contain the URL or the JID).
 func errClass(err error) string {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
@@ -274,7 +274,7 @@ func (s *Service) dropLocked(k cacheKey, e *entry) {
 	s.bytes -= e.size
 }
 
-// putLocked insere e remove as entradas mais antigas acima do limite de entradas/bytes.
+// putLocked inserts and evicts the oldest entries above the entries/bytes limit.
 func (s *Service) putLocked(k cacheKey, res Result, err *Err, exp time.Time) {
 	if old, ok := s.cache[k]; ok {
 		s.dropLocked(k, old)
@@ -285,7 +285,7 @@ func (s *Service) putLocked(k cacheKey, res Result, err *Err, exp time.Time) {
 	s.bytes += e.size
 	maxN, maxB := orInt(s.MaxEntries, DefaultMaxEntries), orInt(s.MaxCacheBytes, DefaultMaxCacheBytes)
 	now := s.now()
-	for kk, ee := range s.cache { // expiradas primeiro
+	for kk, ee := range s.cache { // expired ones first
 		if !now.Before(ee.exp) && kk != k {
 			s.dropLocked(kk, ee)
 		}
@@ -305,7 +305,7 @@ func (s *Service) putLocked(k cacheKey, res Result, err *Err, exp time.Time) {
 	}
 }
 
-// Len: entradas no cache (testes/diagnóstico).
+// Len: entries in the cache (tests/diagnostics).
 func (s *Service) Len() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()

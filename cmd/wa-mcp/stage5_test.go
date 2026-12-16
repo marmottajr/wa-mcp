@@ -34,7 +34,7 @@ func TestHealthTick(t *testing.T) {
 		}
 		return m
 	}
-	// offline há 11 min + nunca houve backup e o serviço arrancou há 48 h
+	// offline for 11 min + there has never been a backup and the service started 48 h ago
 	st.SetState("connecting")
 	off = time.Now().Add(-11 * time.Minute)
 	healthTick(ctx, hub, st, ks, deps, started, 30, &off)
@@ -42,14 +42,14 @@ func TestHealthTick(t *testing.T) {
 	if !c["offline_10min"] || !c["backup_stale"] {
 		t.Fatalf("%v", c)
 	}
-	// volta a ligar e há um backup recente → fecha
+	// reconnects and there is a recent backup → closes
 	st.SetState("online")
 	_, _ = db.Exec(`INSERT INTO backup_runs (ts, kind, ok) VALUES (?, 'db', 1)`, time.Now().UnixMilli())
 	healthTick(ctx, hub, st, ks, deps, started, 30, &off)
 	if c = codes(); len(c) != 0 {
 		t.Fatalf("%v", c)
 	}
-	// última execução falhou; restauro falhou; kill switch ativo
+	// last run failed; restore failed; kill switch active
 	_, _ = db.Exec(`INSERT INTO backup_runs (ts, kind, ok, detail) VALUES (?, 'files', 0, 'x')`, time.Now().UnixMilli()+1)
 	_, _ = db.Exec(`INSERT INTO backup_runs (ts, kind, ok) VALUES (?, 'drill', 0)`, time.Now().UnixMilli()+2)
 	_, _ = ks.Engage(ctx, "read_only", "teste", "cli")
@@ -57,7 +57,7 @@ func TestHealthTick(t *testing.T) {
 	if c = codes(); !c["backup_failed"] || !c["restore_drill_failed"] || !c["kill_switch_on"] || c["backup_stale"] {
 		t.Fatalf("%v", c)
 	}
-	// backup antigo (40 h) → stale
+	// old backup (40 h) → stale
 	_, _ = db.Exec(`DELETE FROM backup_runs`)
 	_, _ = db.Exec(`INSERT INTO backup_runs (ts, kind, ok) VALUES (?, 'db', 1)`, time.Now().Add(-40*time.Hour).UnixMilli())
 	healthTick(ctx, hub, st, ks, deps, time.Now(), 30, &off)

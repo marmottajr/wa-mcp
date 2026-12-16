@@ -1,6 +1,6 @@
-# whisper.cpp server (Etapa 2b) — compilado a partir do código, no próprio Mac (evita o SIGILL das
-# imagens pré-compiladas arm64). Modelo small q5_1 incluído e verificado por sha256.
-# Sem rede para fora em funcionamento: só escuta na rede interna do compose.
+# whisper.cpp server (Stage 2b) — built from source, on the Mac itself (avoids the SIGILL of the
+# prebuilt arm64 images). Model small q5_1 included and verified by sha256.
+# No outbound network at runtime: it only listens on the compose internal network.
 ARG WHISPER_REF=v1.9.6
 
 FROM debian:bookworm-slim AS build

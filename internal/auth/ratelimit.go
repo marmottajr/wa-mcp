@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// FailLimiter: > max falhas em 10 min por IP → bloqueio 15 min (§4.2).
+// FailLimiter: > max failures in 10 min per IP → 15 min block (§4.2).
 type FailLimiter struct {
 	mu      sync.Mutex
 	Max     int
@@ -31,7 +31,7 @@ func (l *FailLimiter) Blocked(ip string) bool {
 	return false
 }
 
-// Fail regista uma falha; devolve true se o IP passou a estar bloqueado.
+// Fail records a failure; returns true if the IP has become blocked.
 func (l *FailLimiter) Fail(ip string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()

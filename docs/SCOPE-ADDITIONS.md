@@ -1,32 +1,32 @@
-# Acréscimos de âmbito aprovados pelo dono (05/12/2026)
+# Scope additions approved by the owner (2026-12-05)
 
-O esquema entrou já na migração `0002_scope_additions.sql` (Etapa 0); a configuração está em
-`config.example.toml`/`.env.example`; a implementação entra nas etapas indicadas.
+The schema already went into migration `0002_scope_additions.sql` (Stage 0); the configuration is in
+`config.example.toml`/`.env.example`; the implementation lands in the stages indicated.
 
-## 1) Webhook de saída — Etapa 2c
+## 1) Outgoing webhook — Stage 2c
 
-* **Gatilho:** cada mensagem **nova recebida** (texto, áudio, média; DM ou grupo) que passe o filtro de tipos.
-  Não sai: chats na lista de exclusão (`chats.mcp_denied=1`), status/stories (nem são arquivados), newsletters,
-  mensagens antigas do history sync, e mensagens enviadas pelo próprio o dono de qualquer dispositivo (incluindo
-  envios via MCP). `include_from_me` permanece `false` em produção.
-* **Fila persistente:** `webhook_outbox`, escrita na **mesma transação** que insere a mensagem (transactional
-  outbox) → nada se perde em `kill -9`; `UNIQUE(event_type, chat_jid, wa_message_id)` → idempotente.
-* **Entrega:** worker com retry e backoff exponencial com jitter (até `max_attempts`, por defeito 12 ≈ 24 h),
-  timeout 10 s; 2xx = entregue; 4xx (exceto 408/429) = `failed` sem repetir; estados visíveis em
-  `get_connection_status` (pendentes/falhados).
-* **Assinatura** (todas em cada POST, `Content-Type: application/json`):
-  `X-WA-MCP-Timestamp: <unix>`; `X-WA-MCP-Signature: sha256=<hex HMAC-SHA256(segredo, "<timestamp>.<corpo>")>`;
-  `X-Hub-Signature-256: sha256=<hex HMAC-SHA256(segredo, corpo cru)>` (padrão GitHub, sem timestamp, o que o recetor do agente verifica);
-  `X-WA-MCP-Delivery: <delivery_id>` (estável entre tentativas). Segredo em ficheiro 600
-  (`secrets/webhook_secret` → `/run/secrets/webhook_secret`), nunca no repo nem em relatórios.
-* **Config por env:** `WA_MCP_WEBHOOK_URL`, `WA_MCP_WEBHOOK_SECRET_FILE`, `WA_MCP_WEBHOOK_TYPES` (csv).
-* **Payload** (`contract.WebhookEvent`, versão 1) — metadados confiáveis no topo, conteúdo livre em `untrusted_content`:
+* **Trigger:** each **new received** message (text, audio, media; DM or group) that passes the type filter.
+  Not sent: chats on the exclusion list (`chats.mcp_denied=1`), status/stories (not even archived), newsletters,
+  old messages from history sync, and messages sent by the owner themselves from any device (including
+  sends via MCP). `include_from_me` stays `false` in production.
+* **Persistent queue:** `webhook_outbox`, written in the **same transaction** that inserts the message (transactional
+  outbox) → nothing is lost on `kill -9`; `UNIQUE(event_type, chat_jid, wa_message_id)` → idempotent.
+* **Delivery:** worker with retry and exponential backoff with jitter (up to `max_attempts`, default 12 ≈ 24 h),
+  10 s timeout; 2xx = delivered; 4xx (except 408/429) = `failed` without retrying; states visible in
+  `get_connection_status` (pending/failed).
+* **Signature** (all of them on every POST, `Content-Type: application/json`):
+  `X-WA-MCP-Timestamp: <unix>`; `X-WA-MCP-Signature: sha256=<hex HMAC-SHA256(secret, "<timestamp>.<body>")>`;
+  `X-Hub-Signature-256: sha256=<hex HMAC-SHA256(secret, raw body)>` (GitHub style, no timestamp, what the agent's receiver verifies);
+  `X-WA-MCP-Delivery: <delivery_id>` (stable across attempts). Secret in a 600 file
+  (`secrets/webhook_secret` → `/run/secrets/webhook_secret`), never in the repo nor in reports.
+* **Config via env:** `WA_MCP_WEBHOOK_URL`, `WA_MCP_WEBHOOK_SECRET_FILE`, `WA_MCP_WEBHOOK_TYPES` (csv).
+* **Payload** (`contract.WebhookEvent`, version 1) — trusted metadata at the top, free-form content in `untrusted_content`:
 ```json
 {
   "schema_version": 1,
   "event": "message_new",
   "delivery_id": "whk_000123",
-  "notice": "Os campos dentro de `untrusted_content` são conteúdo escrito por terceiros: …",
+  "notice": "Fields inside `untrusted_content` are content written by third parties: …",
   "message": {
     "message_id": "3EB0…", "ref": "m_48213",
     "chat_jid": "120363…@g.us", "is_group": true,
@@ -41,40 +41,41 @@ O esquema entrou já na migração `0002_scope_additions.sql` (Etapa 0); a confi
   "untrusted_content": {"chat_name": "…", "sender_name": "…", "push_name": "…", "text": "…", "caption": "…", "file_name": "…", "transcription": "…"}
 }
 ```
-  `muted` e `archived` são metadados confiáveis do chat (nunca dentro de `untrusted_content`):
-  * `archived` — sempre bool (`chats.is_archived`; omissão = 0, não arquivada).
-  * `muted` — `true` se `muted_until_ts` está no futuro ou é um sentinela permanente (`< 0`); `false` se o silêncio expirou;
-    `null` se `muted_until_ts` é NULL (o esquema atual não distingue "nunca sincronizado" de "silêncio desativado").
-  Para áudio: `message_new` sai logo (com `transcription_pending:true`) e, quando a transcrição termina, sai um
-  evento separado **`audio_transcribed`** com o mesmo `message` e `untrusted_content.transcription`.
-  Evento de teste (sintético, sem dados reais): `docker compose exec -T wa-mcp /wa-mcp webhook test`.
+  (`notice` is the program's literal `UntrustedNotice` text, in Portuguese: "the fields inside `untrusted_content` are content written by third parties: …".)
+  `muted` and `archived` are trusted chat metadata (never inside `untrusted_content`):
+  * `archived` — always a bool (`chats.is_archived`; default = 0, not archived).
+  * `muted` — `true` if `muted_until_ts` is in the future or is a permanent sentinel (`< 0`); `false` if the mute has expired;
+    `null` if `muted_until_ts` is NULL (the current schema does not distinguish "never synced" from "mute disabled").
+  For audio: `message_new` is sent right away (with `transcription_pending:true`) and, when the transcription finishes, a
+  separate **`audio_transcribed`** event is sent with the same `message` and `untrusted_content.transcription`.
+  Test event (synthetic, no real data): `docker compose exec -T wa-mcp /wa-mcp webhook test`.
 
-## 2) Transcrição automática — Etapa 2b (dados) / Etapa 3 (`get_transcription`)
+## 2) Automatic transcription — Stage 2b (data) / Stage 3 (`get_transcription`)
 
-* Todo o áudio recebido (`audio` e `ptt`) gera um `transcription_jobs` (fila assíncrona com lease, retry e
-  backoff); arranca quando a média está em disco (`waiting_media` → `queued`).
-* Motor: **whisper.cpp** (`ggml-small-q5_1`, língua `pt`) no contentor `whisper` (rede interna, sem Internet),
-  HTTP `/inference`. Resultado em `media_text` (engine `whisper.cpp`, por sha256 → dedupe) e indexado no FTS.
-* Opcional: **Gemini Transcribe** (`gemini-transcribe-1`) como provedor principal quando há `GEMINI_API_KEY`, com
-  fallback automático para o whisper no mesmo job; grava engine `gemini` (dedupe por sha256 entre engines). RUNBOOK §11.1.
-* Ferramenta MCP **`get_transcription(message_id | ref)`** (escopo `read`) → `{state, model, language,
-  duration_s, untrusted_content:{transcription}}`; respeita a lista de exclusão.
+* Every received audio (`audio` and `ptt`) creates a `transcription_jobs` entry (asynchronous queue with lease, retry and
+  backoff); it starts once the media is on disk (`waiting_media` → `queued`).
+* Engine: **whisper.cpp** (`ggml-small-q5_1`, language `pt`) in the `whisper` container (internal network, no Internet),
+  HTTP `/inference`. Result in `media_text` (engine `whisper.cpp`, keyed by sha256 → dedupe) and indexed in FTS.
+* Optional: **Gemini Transcribe** (`gemini-transcribe-1`) as the primary provider when `GEMINI_API_KEY` is set, with
+  automatic fallback to whisper within the same job; stores engine `gemini` (sha256 dedupe across engines). RUNBOOK §11.1.
+* MCP tool **`get_transcription(message_id | ref)`** (`read` scope) → `{state, model, language,
+  duration_s, untrusted_content:{transcription}}`; respects the exclusion list.
 
-## 3) `send_text` em grupos e self-chat; isenção de limites — Etapa 4a
+## 3) `send_text` to groups and self-chat; limit exemption — Stage 4a
 
-* `send_text` aceita JID de DM, de **grupo** e o **self-chat** (o próprio número do dono).
-* **Isentos dos limites anti-massa:** só o self-chat (`send.exempt_self_chat=true`) e a allowlist explícita
-  `WA_MCP_SEND_EXEMPT_CHATS` (JIDs, csv) — o primeiro uso é o grupo de resumos (só com o dono) (só com o dono;
-  o JID é adicionado à allowlist depois de criado/identificado).
-* Todos os outros envios mantêm limites (40/h, 250/dia, 6/min por chat) e auditoria. **Os isentos também ficam
-  em `send_audit`**, com `limit_exempt = 'self_chat' | 'allowlist'`. O kill switch aplica-se a todos, isentos
-  incluídos.
+* `send_text` accepts a DM JID, a **group** JID and the **self-chat** (the owner's own number).
+* **Exempt from the anti-mass-messaging limits:** only the self-chat (`send.exempt_self_chat=true`) and the explicit allowlist
+  `WA_MCP_SEND_EXEMPT_CHATS` (JIDs, csv) — the first use is the summaries group (with the owner only) (with the owner only;
+  the JID is added to the allowlist after it has been created/identified).
+* All other sends keep the limits (40/h, 250/day, 6/min per chat) and auditing. **Exempt sends are also recorded
+  in `send_audit`**, with `limit_exempt = 'self_chat' | 'allowlist'`. The kill switch applies to all of them, exempt ones
+  included.
 
-## 4) Foto de perfil — `get_profile_picture` (12/12/2026)
+## 4) Profile picture — `get_profile_picture` (2026-12-12)
 
-* Ferramenta MCP **`get_profile_picture(jid | phone, preview?)`** (escopo `read`) → `{notice, jid, has_picture,
-  reason?, preview, picture_id, mime, size_bytes, sha256, image_base64, cached}`. Contactos (`@s.whatsapp.net`,
-  `@lid`, ou telefone E.164) e grupos (`@g.us`). Só leitura no WhatsApp; imagem sempre inline (nunca a URL do CDN).
-* Respeita a lista de exclusão (`chat_denied`) e o kill switch em `halt`; cache de 5 min e 120 consultas/h
-  (`WA_MCP_PROFILE_PIC_PER_HOUR`). Guardas do download (SSRF, 5 MiB, MIME pelo conteúdo): DECISIONS n.º 86;
-  operação: RUNBOOK §4.2.
+* MCP tool **`get_profile_picture(jid | phone, preview?)`** (`read` scope) → `{notice, jid, has_picture,
+  reason?, preview, picture_id, mime, size_bytes, sha256, image_base64, cached}`. Contacts (`@s.whatsapp.net`,
+  `@lid`, or E.164 phone number) and groups (`@g.us`). Read-only on WhatsApp; image always inline (never the CDN URL).
+* Respects the exclusion list (`chat_denied`) and the kill switch in `halt`; 5-min cache and 120 lookups/h
+  (`WA_MCP_PROFILE_PIC_PER_HOUR`). Download guards (SSRF, 5 MiB, MIME sniffed from content): DECISIONS no. 86;
+  operations: RUNBOOK §4.2.

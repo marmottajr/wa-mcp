@@ -12,9 +12,9 @@ import (
 	"wa-mcp/internal/wa"
 )
 
-// ContactSnapshot lê (só leitura, pela API da biblioteca) os contactos que o whatsmeow guardou
-// do app state do telemóvel principal: nome na agenda, nome comercial e push name, mais o
-// mapeamento LID↔PN. Não toca na rede nem na sessão.
+// ContactSnapshot reads (read-only, through the library's API) the contacts whatsmeow stored
+// from the primary phone's app state: address-book name, business name and push name, plus the
+// LID↔PN mapping. Touches neither the network nor the session.
 func (a *Adapter) ContactSnapshot(ctx context.Context) ([]wa.ContactEntry, error) {
 	st := a.cli.Store
 	if st == nil || st.Contacts == nil {
@@ -39,7 +39,7 @@ func (a *Adapter) ContactSnapshot(ctx context.Context) ([]wa.ContactEntry, error
 			}
 			m, err := st.LIDs.GetManyLIDsForPNs(ctx, pns[i:end])
 			if err != nil {
-				break // o mapeamento é um extra: os nomes continuam a valer
+				break // the mapping is an extra: the names are still valid
 			}
 			for k, v := range m {
 				lids[k] = v
@@ -70,9 +70,9 @@ func (a *Adapter) ContactSnapshot(ctx context.Context) ([]wa.ContactEntry, error
 	return out, nil
 }
 
-// SyncContactsState pede ao servidor o app state "critical_unblock_low" (onde vivem os contactos
-// da agenda). full=true descarta a versão local e volta a pedir o snapshot completo — SEM
-// re-emparelhar. As chaves de sync já estão na sessão; se faltarem, a biblioteca pede-as ao telemóvel.
+// SyncContactsState asks the server for the "critical_unblock_low" app state (where the address-book
+// contacts live). full=true discards the local version and requests the full snapshot again — WITHOUT
+// re-pairing. The sync keys are already in the session; if missing, the library requests them from the phone.
 func (a *Adapter) SyncContactsState(ctx context.Context, full bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()

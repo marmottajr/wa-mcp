@@ -1,7 +1,7 @@
-// Package config carrega config.toml + segredos (ficheiros /run/secrets) + overrides por env.
-// Nenhum segredo é lido de variáveis de ambiente: o env só aponta para FICHEIROS de segredo.
-// Exceção única: GEMINI_API_KEY (transcrição opcional pelo Gemini), que vem do .env de runtime fora do git
-// e só fica em memória (toml:"-": nunca vem do config.toml; nunca é logada).
+// Package config loads config.toml + secrets (/run/secrets files) + env overrides.
+// No secret is read from environment variables: the env only points to secret FILES.
+// Single exception: GEMINI_API_KEY (optional transcription via Gemini), which comes from the runtime .env outside git
+// and stays in memory only (toml:"-": never comes from config.toml; never logged).
 package config
 
 import (
@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	_ "time/tzdata" // fusos embebidos: não depende do tzdata do sistema/imagem
+	_ "time/tzdata" // embedded time zones: does not depend on the system/image tzdata
 
 	"github.com/BurntSushi/toml"
 )
@@ -19,7 +19,7 @@ type Config struct {
 	Server struct {
 		Listen          string   `toml:"listen"`
 		AdminListen     string   `toml:"admin_listen"`
-		AdminKeyFile    string   `toml:"admin_key_file"` // override: WA_MCP_ADMIN_KEY_FILE; Bearer da porta de administração
+		AdminKeyFile    string   `toml:"admin_key_file"` // override: WA_MCP_ADMIN_KEY_FILE; Bearer for the admin port
 		PublicBaseURL   string   `toml:"public_base_url"`
 		Timezone        string   `toml:"timezone"`
 		TrustedProxyHdr string   `toml:"trusted_proxy_hdr"`
@@ -27,8 +27,8 @@ type Config struct {
 		AllowedHosts    []string `toml:"allowed_hosts"`
 	} `toml:"server"`
 	Session struct {
-		KeepAliveMaxFailS   int `toml:"keepalive_max_fail_s"`  // keepalives sem resposta há > N s → reconexão forçada (omissão 120)
-		SilenceReconnectMin int `toml:"silence_reconnect_min"` // ligado mas sem nenhum evento há > N min → reconexão forçada (omissão 90; -1 desliga)
+		KeepAliveMaxFailS   int `toml:"keepalive_max_fail_s"`  // keepalives unanswered for > N s → forced reconnect (default 120)
+		SilenceReconnectMin int `toml:"silence_reconnect_min"` // connected but no event at all for > N min → forced reconnect (default 90; -1 disables)
 	} `toml:"session"`
 	Paths struct {
 		DBDir      string `toml:"db_dir"`
@@ -80,7 +80,7 @@ type Config struct {
 		ExemptSelfChat   bool     `toml:"exempt_self_chat"`
 		ExemptChats      []string `toml:"exempt_chats"` // override: WA_MCP_SEND_EXEMPT_CHATS
 	} `toml:"send"`
-	// Gestão de grupos (escopo `groups`). Exige também send.enabled. Limites próprios (não gastam a quota de mensagens).
+	// Group management (`groups` scope). Also requires send.enabled. Separate limits (do not consume the message quota).
 	Groups struct {
 		Enabled                bool `toml:"enabled"` // override: WA_MCP_GROUPS_ENABLED
 		MaxParticipantsPerCall int  `toml:"max_participants_per_call"`
@@ -110,17 +110,17 @@ type Config struct {
 		Model       string `toml:"model"`    // ggml-small-q5_1
 		Language    string `toml:"language"` // pt
 		MaxAttempts int    `toml:"max_attempts"`
-		Concurrency int    `toml:"concurrency"` // workers em paralelo; omissão 1 (folga de CPU)
-		// Gemini Transcribe: provedor principal opcional com fallback para o whisper.cpp. Ligado só com GEMINI_API_KEY.
+		Concurrency int    `toml:"concurrency"` // parallel workers; default 1 (CPU headroom)
+		// Gemini Transcribe: optional primary provider with fallback to whisper.cpp. Enabled only with GEMINI_API_KEY.
 		Gemini struct {
-			APIKey           string   `toml:"-"`                 // só env GEMINI_API_KEY; vazia = desligado
+			APIKey           string   `toml:"-"`                 // env GEMINI_API_KEY only; empty = disabled
 			Model            string   `toml:"model"`             // WA_MCP_GEMINI_TRANSCRIBE_MODEL; gemini-transcribe-1
-			LanguageCodes    []string `toml:"language_codes"`    // WA_MCP_GEMINI_LANGUAGE_CODES (csv; "auto" = deteção); ["pt-BR"]
-			CustomVocabulary []string `toml:"custom_vocabulary"` // WA_MCP_GEMINI_CUSTOM_VOCABULARY (csv); vazio; máx. 1000
-			Diarization      bool     `toml:"diarization"`       // WA_MCP_GEMINI_DIARIZATION; true (só áudios ≤ 15 min)
-			TimeoutSec       int      `toml:"timeout_s"`         // WA_MCP_GEMINI_TIMEOUT (s ou duração Go); 300
+			LanguageCodes    []string `toml:"language_codes"`    // WA_MCP_GEMINI_LANGUAGE_CODES (csv; "auto" = detection); ["pt-BR"]
+			CustomVocabulary []string `toml:"custom_vocabulary"` // WA_MCP_GEMINI_CUSTOM_VOCABULARY (csv); empty; max. 1000
+			Diarization      bool     `toml:"diarization"`       // WA_MCP_GEMINI_DIARIZATION; true (only audio ≤ 15 min)
+			TimeoutSec       int      `toml:"timeout_s"`         // WA_MCP_GEMINI_TIMEOUT (s or Go duration); 300
 			BaseURL          string   `toml:"base_url"`          // WA_MCP_GEMINI_BASE_URL; https://generativelanguage.googleapis.com/v1beta
-			VocabularyCut    int      `toml:"-"`                 // termos descartados acima do limite (para o log de arranque)
+			VocabularyCut    int      `toml:"-"`                 // terms dropped above the limit (for the startup log)
 		} `toml:"gemini"`
 	} `toml:"transcribe"`
 }
@@ -130,7 +130,7 @@ func Defaults() *Config {
 	c.Server.Listen = ":8080"
 	c.Server.AdminListen = ":8081"
 	c.Server.AdminKeyFile = "/run/secrets/admin_api_key"
-	c.Server.Timezone = "UTC" // IANA; sem fuso fixo no código (config.toml [server] timezone ou WA_MCP_TIMEZONE)
+	c.Server.Timezone = "UTC" // IANA; no time zone hard-coded (config.toml [server] timezone or WA_MCP_TIMEZONE)
 	c.Server.TrustedProxyHdr = "CF-Connecting-IP"
 	c.Paths.DBDir = "/data/db"
 	c.Paths.MediaDir = "/data/media"
@@ -160,7 +160,7 @@ func Defaults() *Config {
 	c.Send.MaxTextChars = 4096
 	c.Send.AllowedChatTypes = []string{"dm", "group"}
 	c.Send.ExemptSelfChat = true
-	c.Groups.Enabled = true // só chaves com o escopo `groups` (nenhuma por omissão) chegam às ferramentas
+	c.Groups.Enabled = true // only keys with the `groups` scope (none by default) reach the tools
 	c.Groups.MaxParticipantsPerCall = 20
 	c.Groups.OpsPerHour, c.Groups.OpsPerDay = 20, 60
 	c.Groups.ParticipantsPerHour, c.Groups.ParticipantsPerDay = 30, 100
@@ -187,7 +187,7 @@ func Defaults() *Config {
 	return c
 }
 
-// Load lê o TOML (se existir) e aplica overrides por env.
+// Load reads the TOML (if present) and applies env overrides.
 func Load(path string) (*Config, error) {
 	c := Defaults()
 	if path != "" {
@@ -196,8 +196,8 @@ func Load(path string) (*Config, error) {
 			if err != nil {
 				return nil, fmt.Errorf("config %s: %w", path, err)
 			}
-			// A antiga opção send.require_new_recipient_confirm nunca teve efeito (não existe passo de
-			// confirmação) e foi removida. Pedi-la como true falha alto, em vez de dar uma proteção aparente.
+			// The former send.require_new_recipient_confirm option never had any effect (there is no
+			// confirmation step) and was removed. Setting it to true fails loudly, instead of giving an illusion of protection.
 			if md.IsDefined("send", "require_new_recipient_confirm") {
 				var v struct {
 					Send struct {
@@ -205,7 +205,7 @@ func Load(path string) (*Config, error) {
 					} `toml:"send"`
 				}
 				if _, derr := toml.DecodeFile(path, &v); derr == nil && v.Send.V {
-					return nil, fmt.Errorf("config %s: send.require_new_recipient_confirm foi removida (não existe confirmação de envio; a proteção real é a quota de destinatários novos, os limites, a auditoria e o kill switch)", path)
+					return nil, fmt.Errorf("config %s: send.require_new_recipient_confirm was removed (there is no send confirmation; the real protection is the new-recipient quota, the limits, the audit log and the kill switch)", path)
 				}
 			}
 		}
@@ -261,7 +261,7 @@ func applyEnv(c *Config) {
 			c.Transcribe.Concurrency = n
 		}
 	}
-	// Gemini: variáveis vazias = omissão (o compose passa-as sempre, vazias quando não definidas no .env)
+	// Gemini: empty variables = default (compose always passes them, empty when not set in .env)
 	g := &c.Transcribe.Gemini
 	g.APIKey = strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))
 	if v := strings.TrimSpace(os.Getenv("WA_MCP_GEMINI_TRANSCRIBE_MODEL")); v != "" {
@@ -291,8 +291,8 @@ func applyEnv(c *Config) {
 	normalizeGemini(c)
 }
 
-// normalizeGemini: termos sem espaços nas pontas, sem vazios, no máximo 1000; língua "auto" (ou lista vazia) =
-// deteção automática.
+// normalizeGemini: terms trimmed, no empty ones, at most 1000; language "auto" (or empty list) =
+// automatic detection.
 func normalizeGemini(c *Config) {
 	g := &c.Transcribe.Gemini
 	clean := func(in []string) []string {
@@ -319,10 +319,10 @@ func normalizeGemini(c *Config) {
 	}
 }
 
-// GeminiMaxVocabulary: limite de termos de custom_vocabulary aceites pela API.
+// GeminiMaxVocabulary: limit on custom_vocabulary terms accepted by the API.
 const GeminiMaxVocabulary = 1000
 
-// Location devolve o fuso IANA configurado (vazio = UTC).
+// Location returns the configured IANA time zone (empty = UTC).
 func (c *Config) Location() (*time.Location, error) {
 	if c.Server.Timezone == "" {
 		return time.UTC, nil
@@ -332,32 +332,32 @@ func (c *Config) Location() (*time.Location, error) {
 
 func (c *Config) validate() error {
 	if _, err := c.Location(); err != nil {
-		return fmt.Errorf("server.timezone %q inválido (nome IANA, ex.: UTC, Europe/Lisbon): %w", c.Server.Timezone, err)
+		return fmt.Errorf("invalid server.timezone %q (IANA name, e.g. UTC, Europe/Lisbon): %w", c.Server.Timezone, err)
 	}
 	if c.Archive.Status {
-		return fmt.Errorf("archive.status=true não é permitido: decisão do dono (status/stories fora do arquivo)")
+		return fmt.Errorf("archive.status=true is not allowed: owner's decision (status/stories stay out of the archive)")
 	}
 	if n := c.Groups.MaxParticipantsPerCall; n < 1 || n > 50 {
-		return fmt.Errorf("groups.max_participants_per_call=%d: tem de estar entre 1 e 50", n)
+		return fmt.Errorf("groups.max_participants_per_call=%d: must be between 1 and 50", n)
 	}
 	if n := c.Groups.PhotoPerHour; n < 1 || n > 60 {
-		return fmt.Errorf("groups.photo_per_hour=%d: tem de estar entre 1 e 60", n)
+		return fmt.Errorf("groups.photo_per_hour=%d: must be between 1 and 60", n)
 	}
 	if n := c.Groups.PhotoPerDay; n < 1 || n > 500 {
-		return fmt.Errorf("groups.photo_per_day=%d: tem de estar entre 1 e 500", n)
+		return fmt.Errorf("groups.photo_per_day=%d: must be between 1 and 500", n)
 	}
 	if g := c.Transcribe.Gemini; g.APIKey != "" && !strings.HasPrefix(g.BaseURL, "https://") && !strings.HasPrefix(g.BaseURL, "http://") {
-		return fmt.Errorf("transcribe.gemini.base_url inválido (tem de começar por https://)")
+		return fmt.Errorf("invalid transcribe.gemini.base_url (must start with https://)")
 	}
 	for _, t := range c.Send.AllowedChatTypes {
 		if t != "dm" && t != "group" {
-			return fmt.Errorf("send.allowed_chat_types: %q não permitido", t)
+			return fmt.Errorf("send.allowed_chat_types: %q not allowed", t)
 		}
 	}
 	return nil
 }
 
-// ReadSecret lê /run/secrets/<name> (ou caminho absoluto). Nunca loga o conteúdo.
+// ReadSecret reads /run/secrets/<name> (or an absolute path). Never logs the content.
 func (c *Config) ReadSecret(name string) ([]byte, error) {
 	p := name
 	if !strings.HasPrefix(name, "/") {
@@ -365,11 +365,11 @@ func (c *Config) ReadSecret(name string) ([]byte, error) {
 	}
 	b, err := os.ReadFile(p)
 	if err != nil {
-		return nil, fmt.Errorf("segredo %s indisponível: %w", name, err)
+		return nil, fmt.Errorf("secret %s unavailable: %w", name, err)
 	}
 	b = []byte(strings.TrimSpace(string(b)))
 	if len(b) < 32 {
-		return nil, fmt.Errorf("segredo %s demasiado curto", name)
+		return nil, fmt.Errorf("secret %s too short", name)
 	}
 	return b, nil
 }

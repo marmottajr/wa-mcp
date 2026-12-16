@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
-# Multi-stage, multi-arch (arm64 no Mac Mini; amd64 na CI/Linux). Binário Go puro (CGO off,
-# driver modernc.org/sqlite) → imagem distroless sem shell. Nenhum segredo entra na imagem.
+# Multi-stage, multi-arch (arm64 on the Apple Silicon host; amd64 in CI/Linux). Pure Go binary (CGO off,
+# modernc.org/sqlite driver) → distroless image without a shell. No secret goes into the image.
 FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm AS build
 ARG TARGETOS TARGETARCH
 ARG VERSION=dev
@@ -11,11 +11,11 @@ COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/wa-mcp ./cmd/wa-mcp
-# Pontos de montagem com dono 10001 (o volume nomeado herda o dono na 1.ª criação)
+# Mount points owned by 10001 (the named volume inherits the owner on first creation)
 RUN mkdir -p /out/data/db /out/data/media /out/data/raw /out/data/snapshots /out/data/uploads /out/data/pair /out/data/control \
     && chown -R 10001:10001 /out/data && chmod 0700 /out/data/db
 
-# Etapa 4b: ffmpeg/ffprobe estáticos (libopus, libx264, aac) para notas de voz, vídeo e miniaturas.
+# Stage 4b: static ffmpeg/ffprobe (libopus, libx264, aac) for voice notes, video and thumbnails.
 FROM mwader/static-ffmpeg:7.1 AS ffmpeg
 
 FROM gcr.io/distroless/static-debian12:nonroot

@@ -13,11 +13,11 @@ import (
 	"time"
 )
 
-// Descarga de {url} para send_media com proteção SSRF (§4.7): só https; o IP é verificado no
-// momento da ligação (Control do dialer → cobre DNS rebinding) e em cada redirecionamento (máx. 3);
-// bloqueia loopback, privados, link-local (169.254.169.254), CGNAT, multicast, IPv6 locais.
+// Download of {url} for send_media with SSRF protection (§4.7): https only; the IP is checked at
+// connection time (dialer Control → covers DNS rebinding) and on every redirect (max. 3);
+// blocks loopback, private, link-local (169.254.169.254), CGNAT, multicast, local IPv6.
 
-var ErrBlockedAddr = errors.New("endereço de destino não permitido")
+var ErrBlockedAddr = errors.New("destination address not allowed")
 
 var blockedPrefixes = func() []netip.Prefix {
 	var out []netip.Prefix
@@ -42,7 +42,7 @@ func AddrAllowed(ip netip.Addr) bool {
 	return true
 }
 
-// Fetcher — cliente HTTP seguro. AllowHTTP/AllowPrivate só para testes.
+// Fetcher — secure HTTP client. AllowHTTP/AllowPrivate for tests only.
 type Fetcher struct {
 	MaxBytes     int64
 	Timeout      time.Duration
@@ -69,16 +69,16 @@ func (f *Fetcher) client() *http.Client {
 		ResponseHeaderTimeout: 15 * time.Second, DisableKeepAlives: true}
 	return &http.Client{Transport: tr, Timeout: f.Timeout, Jar: nil, CheckRedirect: func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 3 {
-			return errors.New("demasiados redirecionamentos")
+			return errors.New("too many redirects")
 		}
 		if req.URL.Scheme != "https" && !f.AllowHTTP {
-			return errors.New("redirecionamento não-https")
+			return errors.New("non-https redirect")
 		}
 		return nil
 	}}
 }
 
-// Get descarrega até MaxBytes. Erros → códigos: invalid_argument | media_too_large | media_unavailable.
+// Get downloads up to MaxBytes. Errors → codes: invalid_argument | media_too_large | media_unavailable.
 func (f *Fetcher) Get(ctx context.Context, raw string) ([]byte, string, *Err) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && !(f.AllowHTTP && u.Scheme == "http")) || u.User != nil {

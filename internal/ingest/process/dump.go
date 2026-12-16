@@ -8,8 +8,8 @@ import (
 	"fmt"
 )
 
-// dumpSpec: colunas comparáveis (exclui o que os workers mudam depois: estado de download,
-// transcrição, entregas de webhook) e tempos de processamento.
+// dumpSpec: comparable columns (excludes what the workers change later: download state,
+// transcription, webhook deliveries) and processing times.
 var DumpSpec = []struct{ table, cols, order string }{
 	{"identities", "id, display_name, is_business, is_me", "id"},
 	{"jids", "jid, identity_id, kind, phone_e164", "jid"},
@@ -35,7 +35,7 @@ type DumpRow struct {
 	SHA   string
 }
 
-// Dump: contagem + sha256 (16 hex) por tabela derivada, para comparar vivo vs reprocess.
+// Dump: count + sha256 (16 hex) per derived table, to compare live vs reprocess.
 func Dump(ctx context.Context, db *sql.DB) ([]DumpRow, error) {
 	var out []DumpRow
 	for _, s := range DumpSpec {
@@ -71,18 +71,18 @@ func Dump(ctx context.Context, db *sql.DB) ([]DumpRow, error) {
 	return out, nil
 }
 
-// derivedTables: tudo o que a ingestão reconstrói a partir do bruto.
+// derivedTables: everything ingestion rebuilds from the raw data.
 var derivedTables = []string{
 	"messages_fts", "events_feed", "webhook_outbox", "transcription_jobs", "download_jobs", "message_media", "message_mentions", "message_revisions",
 	"reactions", "receipts", "message_locations", "message_contacts", "poll_votes", "polls", "pending_mutations", "messages",
 	"chat_participants", "chats", "contact_names", "lid_pn_map", "jids", "identities",
 }
 
-// ResetDerived apaga as tabelas derivadas e marca o bruto como por processar (SÓ para cópias:
-// `reprocess` usa-o sobre um VACUUM INTO, nunca sobre o arquivo vivo).
+// ResetDerived deletes the derived tables and marks the raw data as unprocessed (ONLY for copies:
+// `reprocess` uses it on a VACUUM INTO, never on the live archive).
 func ResetDerived(ctx context.Context, db *sql.DB) error {
-	// Numa cópia, as verificações de chaves estrangeiras não servem de nada e são quadráticas aqui
-	// (messages.quoted_message_id não tem índice: cada linha apagada varria a tabela inteira).
+	// On a copy, foreign-key checks are useless and quadratic here
+	// (messages.quoted_message_id has no index: every deleted row scanned the whole table).
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return err
@@ -103,7 +103,7 @@ func ResetDerived(ctx context.Context, db *sql.DB) error {
 			q = `INSERT INTO messages_fts(messages_fts) VALUES('delete-all')`
 		}
 		if _, err := tx.Exec(q); err != nil {
-			return fmt.Errorf("limpar %s: %w", t, err)
+			return fmt.Errorf("clear %s: %w", t, err)
 		}
 	}
 	for _, q := range []string{`UPDATE raw_events SET processed_ts=NULL`, `UPDATE history_sync_batches SET processed_ts=NULL`, `UPDATE media_files SET ref_count=0`,

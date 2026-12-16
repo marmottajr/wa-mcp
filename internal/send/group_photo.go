@@ -1,15 +1,15 @@
 package send
 
-// Foto de grupo (group_set_photo): processamento da imagem em Go puro — biblioteca padrão + golang.org/x/image/draw
-// (já dependência direta, usada em convert.go). Nada de ffmpeg, nada de ficheiros temporários.
+// Group photo (group_set_photo): image processing in pure Go — standard library + golang.org/x/image/draw
+// (already a direct dependency, used in convert.go). No ffmpeg, no temporary files.
 //
-// Passos (por ordem; qualquer falha → invalid_argument com details.rule):
+// Steps (in order; any failure → invalid_argument with details.rule):
 //
-//	tamanho do base64 (ANTES de decodificar) → base64 → tamanho dos bytes → mime declarado ∈ {jpeg,png} →
-//	bytes mágicos coincidem com o mime → PNG animado (acTL) recusado → DecodeConfig: dimensões (antes de
-//	decodificar por completo: proteção contra bombas de descompressão) → decodificação → recorte central
-//	quadrado → redução para ≤ 640×640 (nunca amplia) sobre fundo branco (transparência) → JPEG q85,
-//	descendo a qualidade (e, em último caso, o lado) até caber em 150 KB. Reencodar remove EXIF/GPS/ICC e qualquer outro metadado.
+//	base64 size (BEFORE decoding) → base64 → byte size → declared mime ∈ {jpeg,png} →
+//	magic bytes match the mime → animated PNG (acTL) rejected → DecodeConfig: dimensions (before
+//	full decoding: protection against decompression bombs) → decoding → centred square
+//	crop → downscale to ≤ 640×640 (never upscales) on a white background (transparency) → JPEG q85,
+//	lowering the quality (and, as a last resort, the side) until it fits in 150 KB. Re-encoding removes EXIF/GPS/ICC and any other metadata.
 
 import (
 	"bytes"
@@ -24,28 +24,28 @@ import (
 	"golang.org/x/image/draw"
 )
 
-// Limites da foto de grupo (ver docs/DECISIONS.md).
+// Group photo limits (see docs/DECISIONS.md).
 const (
-	GroupPhotoSide       = 640        // lado do JPEG final (o WhatsApp usa 640×640 para fotos de perfil/grupo)
-	GroupPhotoMinSide    = 64         // menor lado aceite na entrada (abaixo disto a foto fica ilegível)
-	GroupPhotoMaxSide    = 8000       // maior lado aceite na entrada
-	GroupPhotoMaxPixels  = 40_000_000 // 40 MP: limita a memória da decodificação (~160 MB RGBA no pior caso)
-	GroupPhotoMaxJPEG    = 150 << 10  // 150 KB: tamanho máximo do JPEG enviado ao WhatsApp
-	GroupPhotoDefaultMax = 2 << 20    // limite dos bytes de entrada se GroupConfig.MaxImageBytes não estiver definido
+	GroupPhotoSide       = 640        // side of the final JPEG (WhatsApp uses 640×640 for profile/group photos)
+	GroupPhotoMinSide    = 64         // smallest side accepted on input (below this the photo becomes illegible)
+	GroupPhotoMaxSide    = 8000       // largest side accepted on input
+	GroupPhotoMaxPixels  = 40_000_000 // 40 MP: limits decoding memory (~160 MB RGBA in the worst case)
+	GroupPhotoMaxJPEG    = 150 << 10  // 150 KB: maximum size of the JPEG sent to WhatsApp
+	GroupPhotoDefaultMax = 2 << 20    // limit on input bytes if GroupConfig.MaxImageBytes is not set
 )
 
-// Qualidades JPEG tentadas por ordem até o resultado caber em GroupPhotoMaxJPEG.
+// JPEG qualities tried in order until the result fits in GroupPhotoMaxJPEG.
 var groupPhotoQualities = []int{85, 78, 70, 62, 54, 46, 38, 30}
 
-// GroupImageInfo — metadados técnicos da imagem processada (nunca os bytes).
+// GroupImageInfo — technical metadata of the processed image (never the bytes).
 type GroupImageInfo struct {
 	Width  int    `json:"width"`
 	Height int    `json:"height"`
-	Bytes  int    `json:"bytes" jsonschema:"tamanho do JPEG final enviado ao WhatsApp"`
-	SHA256 string `json:"sha256" jsonschema:"sha256 do JPEG final"`
+	Bytes  int    `json:"bytes" jsonschema:"size of the final JPEG sent to WhatsApp"`
+	SHA256 string `json:"sha256" jsonschema:"sha256 of the final JPEG"`
 }
 
-// groupPhoto — resultado do processamento: o JPEG final e o sha256 da entrada (idempotência).
+// groupPhoto — processing result: the final JPEG and the sha256 of the input (idempotency).
 type groupPhoto struct {
 	JPEG     []byte
 	Info     GroupImageInfo
@@ -64,7 +64,7 @@ var (
 	magicPNG  = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}
 )
 
-// sniffImage identifica o formato real pelos bytes mágicos (não confia no mime declarado).
+// sniffImage identifies the real format from the magic bytes (does not trust the declared mime).
 func sniffImage(b []byte) string {
 	switch {
 	case bytes.HasPrefix(b, magicJPEG):
@@ -81,7 +81,7 @@ func sniffImage(b []byte) string {
 	return ""
 }
 
-// pngAnimated: APNG tem um bloco acTL antes do primeiro IDAT.
+// pngAnimated: APNG has an acTL chunk before the first IDAT.
 func pngAnimated(b []byte) bool {
 	i := len(magicPNG)
 	for i+8 <= len(b) {
@@ -101,8 +101,8 @@ func pngAnimated(b []byte) bool {
 	return false
 }
 
-// processGroupPhoto valida e converte a imagem (base64) num JPEG quadrado ≤ 640×640 e ≤ 150 KB.
-// maxBytes limita os bytes decodificados (o base64 é verificado antes de decodificar).
+// processGroupPhoto validates and converts the image (base64) into a square JPEG ≤ 640×640 and ≤ 150 KB.
+// maxBytes limits the decoded bytes (the base64 is checked before decoding).
 func processGroupPhoto(b64, mime string, maxBytes int64) (*groupPhoto, *Err) {
 	if maxBytes <= 0 {
 		maxBytes = GroupPhotoDefaultMax
@@ -113,7 +113,7 @@ func processGroupPhoto(b64, mime string, maxBytes int64) (*groupPhoto, *Err) {
 	if b64 == "" {
 		return nil, imgErr("image_base64_invalid", nil)
 	}
-	// 1. tamanho ANTES de decodificar (o base64 ocupa 4/3 dos bytes; margem para padding/quebras de linha)
+	// 1. size BEFORE decoding (base64 takes 4/3 of the bytes; margin for padding/line breaks)
 	if int64(len(b64)) > maxBytes*4/3+8 {
 		return nil, imgErr("image_too_large", map[string]any{"max_bytes": maxBytes})
 	}
@@ -124,13 +124,13 @@ func processGroupPhoto(b64, mime string, maxBytes int64) (*groupPhoto, *Err) {
 	if int64(len(raw)) > maxBytes {
 		return nil, imgErr("image_too_large", map[string]any{"max_bytes": maxBytes})
 	}
-	// 2. o conteúdo real tem de ser o mime declarado
+	// 2. the real content must be the declared mime
 	got := sniffImage(raw)
 	switch {
 	case got == "":
 		return nil, imgErr("image_decode_failed", nil)
 	case got != "image/jpeg" && got != "image/png":
-		// GIF (possivelmente animado), WebP, BMP: não suportados
+		// GIF (possibly animated), WebP, BMP: not supported
 		return nil, imgErr("image_mime_unsupported", map[string]any{"detected": got, "allowed": []string{"image/jpeg", "image/png"}})
 	case got != mime:
 		return nil, imgErr("image_mime_mismatch", map[string]any{"declared": mime, "detected": got})
@@ -138,7 +138,7 @@ func processGroupPhoto(b64, mime string, maxBytes int64) (*groupPhoto, *Err) {
 	if got == "image/png" && pngAnimated(raw) {
 		return nil, imgErr("image_mime_unsupported", map[string]any{"detected": "image/apng", "reason": "animated"})
 	}
-	// 3. dimensões pelo cabeçalho, antes de alocar a imagem
+	// 3. dimensions from the header, before allocating the image
 	var cfg image.Config
 	if got == "image/jpeg" {
 		cfg, err = jpeg.DecodeConfig(bytes.NewReader(raw))
@@ -154,7 +154,7 @@ func processGroupPhoto(b64, mime string, maxBytes int64) (*groupPhoto, *Err) {
 		int64(cfg.Width)*int64(cfg.Height) > GroupPhotoMaxPixels {
 		return nil, imgErr("image_dimensions", dims)
 	}
-	// 4. decodificação completa (dimensões já limitadas)
+	// 4. full decoding (dimensions already bounded)
 	var src image.Image
 	if got == "image/jpeg" {
 		src, err = jpeg.Decode(bytes.NewReader(raw))
@@ -171,8 +171,8 @@ func processGroupPhoto(b64, mime string, maxBytes int64) (*groupPhoto, *Err) {
 	return &groupPhoto{JPEG: out, Info: info, InputSHA: sha256Hex(raw)}, nil
 }
 
-// squareJPEG: recorte central quadrado → ≤ 640×640 (sem ampliar) sobre branco → JPEG ≤ 150 KB.
-// Se nem a qualidade mínima couber (imagens muito ruidosas), reduz o lado em 20% e tenta outra vez.
+// squareJPEG: centred square crop → ≤ 640×640 (no upscaling) on white → JPEG ≤ 150 KB.
+// If even the minimum quality does not fit (very noisy images), shrinks the side by 20% and tries again.
 func squareJPEG(src image.Image) ([]byte, GroupImageInfo, *Err) {
 	b := src.Bounds()
 	side := min(b.Dx(), b.Dy())
@@ -184,7 +184,7 @@ func squareJPEG(src image.Image) ([]byte, GroupImageInfo, *Err) {
 	crop := image.Rect(x0, y0, x0+side, y0+side)
 	outSide := min(side, GroupPhotoSide)
 	base := image.NewRGBA(image.Rect(0, 0, outSide, outSide))
-	// fundo branco + composição Over: a transparência do PNG fica branca (JPEG não tem canal alfa)
+	// white background + Over compositing: PNG transparency becomes white (JPEG has no alpha channel)
 	draw.Draw(base, base.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
 	if outSide == side {
 		draw.Draw(base, base.Bounds(), src, crop.Min, draw.Over)

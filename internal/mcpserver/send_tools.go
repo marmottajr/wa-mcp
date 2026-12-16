@@ -24,8 +24,8 @@ import (
 	"wa-mcp/internal/wa"
 )
 
-// Etapa 4 — ferramentas de envio (escopo `send`) e administração (`admin_read`).
-// O envio só acontece por chamada MCP autenticada → Service.Execute (guardas §4.6).
+// Stage 4 — sending tools (scope `send`) and administration tools (`admin_read`).
+// Sending only happens via an authenticated MCP call → Service.Execute (guards §4.6).
 
 type SendDeps struct {
 	Svc             *send.Service
@@ -38,22 +38,22 @@ type SendDeps struct {
 	InlineMaxUpload int64 // 2 MiB (base64)
 	CASPath         func(sha string) string
 	EditWindow      time.Duration
-	Halt            func() // kill switch 'halt' → fecha o socket do WhatsApp
+	Halt            func() // kill switch 'halt' → closes the WhatsApp socket
 	OwnJIDs         func() (pn, lid string)
-	Groups          *send.GroupService // gestão de grupos (escopo `groups`); nil = ferramentas não registadas
+	Groups          *send.GroupService // group management (scope `groups`); nil = tools not registered
 }
 
 type SendCommon struct {
-	ClientRequestID string `json:"client_request_id,omitempty" jsonschema:"idempotência (≤ 64): gere um UUID por intenção de envio; repetir devolve o resultado anterior"`
-	DryRun          bool   `json:"dry_run,omitempty" jsonschema:"valida e aplica as guardas sem enviar"`
+	ClientRequestID string `json:"client_request_id,omitempty" jsonschema:"idempotency (≤ 64): generate one UUID per send intent; repeating returns the previous result"`
+	DryRun          bool   `json:"dry_run,omitempty" jsonschema:"validates and applies the guards without sending"`
 }
 
 type SendTextIn struct {
-	To string `json:"to" jsonschema:"JID (DM, grupo ou o próprio número = self-chat) ou telefone E.164 (+<cc><número>); nunca um nome"`
+	To string `json:"to" jsonschema:"JID (DM, group, or the owner's own number = self-chat) or E.164 phone number (+<cc><number>); never a name"`
 	SendCommon
-	Text        string   `json:"text" jsonschema:"1–4096 caracteres"`
-	Mentions    []string `json:"mentions,omitempty" jsonschema:"só grupos: JIDs mencionados (o texto deve conter @número)"`
-	LinkPreview *bool    `json:"link_preview,omitempty" jsonschema:"ignorado: o servidor não vai buscar pré-visualizações (sem pedidos a URLs de terceiros)"`
+	Text        string   `json:"text" jsonschema:"1–4096 characters"`
+	Mentions    []string `json:"mentions,omitempty" jsonschema:"groups only: mentioned JIDs (the text must contain @number)"`
+	LinkPreview *bool    `json:"link_preview,omitempty" jsonschema:"ignored: the server does not fetch previews (no requests to third-party URLs)"`
 }
 
 type SendOut struct {
@@ -70,9 +70,9 @@ type SentMediaMeta struct {
 }
 
 type ReplyIn struct {
-	To string `json:"to,omitempty" jsonschema:"opcional: por defeito o chat da mensagem citada (tem de ser o mesmo)"`
+	To string `json:"to,omitempty" jsonschema:"optional: defaults to the chat of the quoted message (must be the same)"`
 	SendCommon
-	Quoted   MessageRefIn `json:"quoted" jsonschema:"mensagem a citar"`
+	Quoted   MessageRefIn `json:"quoted" jsonschema:"message to quote"`
 	Text     string       `json:"text"`
 	Mentions []string     `json:"mentions,omitempty"`
 }
@@ -80,19 +80,19 @@ type ReplyIn struct {
 type ReactIn struct {
 	MessageRefIn
 	SendCommon
-	Emoji string `json:"emoji" jsonschema:"um único emoji; vazio remove a reação"`
+	Emoji string `json:"emoji" jsonschema:"a single emoji; empty removes the reaction"`
 }
 
 type EditIn struct {
 	MessageRefIn
 	SendCommon
-	Text string `json:"text" jsonschema:"novo texto (só mensagens de texto enviadas pelo dono há ≤ 15 min)"`
+	Text string `json:"text" jsonschema:"new text (only text messages sent by the owner ≤ 15 min ago)"`
 }
 
 type MarkReadIn struct {
 	ChatJID     string        `json:"chat_jid"`
-	UpTo        *MessageRefIn `json:"up_to,omitempty" jsonschema:"opcional: até esta mensagem (por defeito a última recebida)"`
-	MessageRefs []string      `json:"message_refs,omitempty" jsonschema:"alternativa a up_to: refs das mensagens"`
+	UpTo        *MessageRefIn `json:"up_to,omitempty" jsonschema:"optional: up to this message (defaults to the last one received)"`
+	MessageRefs []string      `json:"message_refs,omitempty" jsonschema:"alternative to up_to: message refs"`
 	DryRun      bool          `json:"dry_run,omitempty"`
 }
 
@@ -105,39 +105,39 @@ type MarkReadOut struct {
 }
 
 type SourceIn struct {
-	UploadID   string `json:"upload_id,omitempty" jsonschema:"devolvido por create_upload (depois do PUT/POST)"`
-	URL        string `json:"url,omitempty" jsonschema:"https público (≤ 25 MB); endereços privados são recusados"`
-	Base64     string `json:"base64,omitempty" jsonschema:"conteúdo inline (≤ 2 MiB)"`
-	Mime       string `json:"mime,omitempty" jsonschema:"obrigatório com base64"`
+	UploadID   string `json:"upload_id,omitempty" jsonschema:"returned by create_upload (after the PUT/POST)"`
+	URL        string `json:"url,omitempty" jsonschema:"public https (≤ 25 MB); private addresses are rejected"`
+	Base64     string `json:"base64,omitempty" jsonschema:"inline content (≤ 2 MiB)"`
+	Mime       string `json:"mime,omitempty" jsonschema:"required with base64"`
 	FileName   string `json:"file_name,omitempty"`
-	MessageRef string `json:"message_ref,omitempty" jsonschema:"reenviar média já arquivada (ref m_…)"`
+	MessageRef string `json:"message_ref,omitempty" jsonschema:"resend media already archived (ref m_…)"`
 }
 
 type SendMediaIn struct {
-	To string `json:"to" jsonschema:"JID ou E.164"`
+	To string `json:"to" jsonschema:"JID or E.164"`
 	SendCommon
 	Kind          string        `json:"kind" jsonschema:"image|video|document|audio|sticker"`
-	Source        SourceIn      `json:"source" jsonschema:"exatamente um de upload_id, url, base64(+mime), message_ref"`
-	Caption       string        `json:"caption,omitempty" jsonschema:"≤ 1024; não para audio/sticker"`
-	FileName      string        `json:"file_name,omitempty" jsonschema:"documentos"`
+	Source        SourceIn      `json:"source" jsonschema:"exactly one of upload_id, url, base64(+mime), message_ref"`
+	Caption       string        `json:"caption,omitempty" jsonschema:"≤ 1024; not for audio/sticker"`
+	FileName      string        `json:"file_name,omitempty" jsonschema:"documents"`
 	Quoted        *MessageRefIn `json:"quoted,omitempty"`
-	ViewOnce      bool          `json:"view_once,omitempty" jsonschema:"só imagem/vídeo"`
-	StripMetadata *bool         `json:"strip_metadata,omitempty" jsonschema:"padrão true: remove EXIF/metadados"`
+	ViewOnce      bool          `json:"view_once,omitempty" jsonschema:"image/video only"`
+	StripMetadata *bool         `json:"strip_metadata,omitempty" jsonschema:"default true: removes EXIF/metadata"`
 }
 
 type VoiceIn struct {
-	To string `json:"to" jsonschema:"JID ou E.164"`
+	To string `json:"to" jsonschema:"JID or E.164"`
 	SendCommon
-	Source SourceIn      `json:"source" jsonschema:"áudio em qualquer formato; é convertido para ogg/opus com forma de onda"`
+	Source SourceIn      `json:"source" jsonschema:"audio in any format; converted to ogg/opus with a waveform"`
 	Quoted *MessageRefIn `json:"quoted,omitempty"`
 }
 
 type CreateUploadIn struct {
 	FileName  string `json:"file_name"`
 	Mime      string `json:"mime"`
-	SizeBytes int64  `json:"size_bytes" jsonschema:"tamanho exato em bytes (≤ 64 MiB)"`
-	SHA256    string `json:"sha256,omitempty" jsonschema:"hex; se dado, o servidor verifica"`
-	Method    string `json:"method,omitempty" jsonschema:"put (padrão) ou multipart"`
+	SizeBytes int64  `json:"size_bytes" jsonschema:"exact size in bytes (≤ 64 MiB)"`
+	SHA256    string `json:"sha256,omitempty" jsonschema:"hex; if given, the server verifies it"`
+	Method    string `json:"method,omitempty" jsonschema:"put (default) or multipart"`
 }
 
 type CreateUploadOut struct {
@@ -150,8 +150,8 @@ type CreateUploadOut struct {
 }
 
 type KillIn struct {
-	Mode   string `json:"mode,omitempty" jsonschema:"read_only (padrão) ou halt (também desliga do WhatsApp)"`
-	Reason string `json:"reason" jsonschema:"obrigatório, ≤ 200"`
+	Mode   string `json:"mode,omitempty" jsonschema:"read_only (default) or halt (also disconnects from WhatsApp)"`
+	Reason string `json:"reason" jsonschema:"required, ≤ 200"`
 }
 
 type KillOut struct {
@@ -203,7 +203,7 @@ type AuditOut struct {
 
 type NoIn struct{}
 
-// ---------- utilitários ----------
+// ---------- utilities ----------
 
 func errOut(ctx context.Context, e *send.Err) string {
 	if e == nil {
@@ -300,7 +300,7 @@ func baseReq(ctx context.Context, tool string, c SendCommon) send.Request {
 	return send.Request{Tool: tool, KeyID: keyIDFrom(ctx), IP: ipFrom(ctx), ClientRequestID: c.ClientRequestID, DryRun: c.DryRun}
 }
 
-// loadSource: exatamente uma origem. Devolve bytes, mime declarado, nome, upload_id usado.
+// loadSource: exactly one source. Returns bytes, declared mime, name, upload_id used.
 func (d *Deps) loadSource(ctx context.Context, src SourceIn) ([]byte, string, string, string, string) {
 	sd := d.Send
 	n := 0
@@ -405,14 +405,14 @@ func newID(prefix string) string {
 	return prefix + hex.EncodeToString(b)
 }
 
-// ---------- registo ----------
+// ---------- registration ----------
 
 func registerSend(s *mcp.Server, d *Deps) {
 	sd := d.Send
 	maxText := 4096
 
 	addTool(s, d, "send_text",
-		"Envia uma mensagem de texto como o dono, para UM destinatário (DM, grupo ou self-chat). Só quando o dono pediu. Sem confirmação; sujeito a limites, quota de destinatários novos, auditoria e kill switch.",
+		"Sends a text message as the owner to ONE recipient (DM, group or self-chat). Only when the owner asked. No confirmation; subject to limits, the new-recipient quota, audit and the kill switch.",
 		"send", func(ctx context.Context, in SendTextIn) (SendOut, string) {
 			if !validText(in.Text, maxText) || len(in.ClientRequestID) > 64 || !checkMentions(in.To, in.Mentions, in.Text) {
 				return SendOut{}, "invalid_argument"
@@ -430,7 +430,7 @@ func registerSend(s *mcp.Server, d *Deps) {
 		})
 
 	addTool(s, d, "reply_to_message",
-		"Responde citando uma mensagem (no mesmo chat). Mesmas guardas de send_text.",
+		"Replies quoting a message (in the same chat). Same guards as send_text.",
 		"send", func(ctx context.Context, in ReplyIn) (SendOut, string) {
 			if !validText(in.Text, maxText) || len(in.ClientRequestID) > 64 {
 				return SendOut{}, "invalid_argument"
@@ -458,7 +458,7 @@ func registerSend(s *mcp.Server, d *Deps) {
 		})
 
 	addTool(s, d, "react_to_message",
-		"Reage a uma mensagem com um emoji (vazio remove). Conta para o limite global e de reações.",
+		"Reacts to a message with an emoji (empty removes it). Counts towards the global and reaction limits.",
 		"send", func(ctx context.Context, in ReactIn) (SendOut, string) {
 			if !validEmoji(in.Emoji) || len(in.ClientRequestID) > 64 {
 				return SendOut{}, "invalid_argument"
@@ -480,7 +480,7 @@ func registerSend(s *mcp.Server, d *Deps) {
 		})
 
 	addTool(s, d, "edit_message",
-		"Edita uma mensagem de TEXTO enviada pelo dono há no máximo 15 minutos. O arquivo guarda a revisão anterior.",
+		"Edits a TEXT message sent by the owner at most 15 minutes ago. The archive keeps the previous revision.",
 		"send", func(ctx context.Context, in EditIn) (SendOut, string) {
 			if !validText(in.Text, maxText) || len(in.ClientRequestID) > 64 {
 				return SendOut{}, "invalid_argument"
@@ -514,7 +514,7 @@ func registerSend(s *mcp.Server, d *Deps) {
 		})
 
 	addTool(s, d, "mark_as_read",
-		"Marca mensagens recebidas como lidas (o remetente pode ver os vistos azuis). Limite próprio por hora.",
+		"Marks received messages as read (the sender may see the blue ticks). Own hourly limit.",
 		"send", func(ctx context.Context, in MarkReadIn) (MarkReadOut, string) {
 			out := MarkReadOut{ChatJID: in.ChatJID}
 			chatID, code := chatByJID(ctx, d.DB, in.ChatJID)
@@ -609,9 +609,9 @@ func registerSend(s *mcp.Server, d *Deps) {
 			return out, ""
 		})
 
-	// ---- 4b: média ----
+	// ---- 4b: media ----
 	addTool(s, d, "create_upload",
-		"Reserva um envio de ficheiro (para send_media/send_voice_note_audio): devolve URL assinada para PUT (corpo binário) ou POST multipart (campo file). Válida 15 min; o ficheiro é apagado 1 h depois.",
+		"Reserves a file upload (for send_media/send_voice_note_audio): returns a signed URL for PUT (binary body) or multipart POST (field file). Valid for 15 min; the file is deleted 1 h later.",
 		"media", func(ctx context.Context, in CreateUploadIn) (CreateUploadOut, string) {
 			out := CreateUploadOut{}
 			mt, _, err := mime.ParseMediaType(in.Mime)
@@ -657,7 +657,7 @@ func registerSend(s *mcp.Server, d *Deps) {
 		})
 
 	addTool(s, d, "send_media",
-		"Envia imagem, vídeo, documento, áudio (ficheiro) ou sticker para UM destinatário. Mesmas guardas de send_text; limite de média por hora.",
+		"Sends an image, video, document, audio (file) or sticker to ONE recipient. Same guards as send_text; hourly media limit.",
 		"send", func(ctx context.Context, in SendMediaIn) (SendOut, string) {
 			kinds := map[string]bool{"image": true, "video": true, "document": true, "audio": true, "sticker": true}
 			if !kinds[in.Kind] || len(in.ClientRequestID) > 64 || len([]rune(in.Caption)) > 1024 {
@@ -711,7 +711,7 @@ func registerSend(s *mcp.Server, d *Deps) {
 		})
 
 	addTool(s, d, "send_voice_note_audio",
-		"Envia um áudio existente como NOTA DE VOZ (convertido para ogg/opus mono 48 kHz com forma de onda). Sem TTS. Mesmas guardas; limite de notas de voz por hora.",
+		"Sends existing audio as a VOICE NOTE (converted to mono 48 kHz ogg/opus with a waveform). No TTS. Same guards; hourly voice-note limit.",
 		"send", func(ctx context.Context, in VoiceIn) (SendOut, string) {
 			if len(in.ClientRequestID) > 64 {
 				return SendOut{}, "invalid_argument"
@@ -735,7 +735,7 @@ func registerSend(s *mcp.Server, d *Deps) {
 			sha := send.Hash(string(p.Data))
 			r := baseReq(ctx, "send_voice_note_audio", in.SendCommon)
 			r.To, r.Kind, r.AllowNew = in.To, "ptt", true
-			r.Preview, r.Hash, r.Bytes = fmt.Sprintf("[nota de voz %ds]", p.Seconds), sha, int64(len(p.Data))
+			r.Preview, r.Hash, r.Bytes = fmt.Sprintf("[voice note %ds]", p.Seconds), sha, int64(len(p.Data))
 			r.ReqHash = send.Hash("send_voice_note_audio", in.To, send.Hash(string(data)))
 			r.Build = func(chat, id string) (wa.OutMessage, error) {
 				return wa.OutMessage{Kind: "ptt", Quote: q, Media: &wa.OutMedia{Data: p.Data, Mime: p.Mime, Seconds: p.Seconds, Waveform: p.Waveform}}, nil
@@ -747,9 +747,9 @@ func registerSend(s *mcp.Server, d *Deps) {
 			return SendOut{Result: res, DurationS: p.Seconds, Media: &SentMediaMeta{MIME: p.Mime, SizeBytes: len(p.Data), SHA256: mediaSHA(p.Data)}}, errOut(ctx, e)
 		})
 
-	// ---- administração ----
+	// ---- administration ----
 	addTool(s, d, "get_send_quota",
-		"Limites de envio configurados, utilização atual e quando as janelas reabrem. Sem parâmetros.",
+		"Configured send limits, current usage and when the windows reopen. No parameters.",
 		"admin_read", func(ctx context.Context, _ NoIn) (send.QuotaReport, string) {
 			rep := sd.Svc.Report(ctx)
 			if sd.Groups != nil {
@@ -759,7 +759,7 @@ func registerSend(s *mcp.Server, d *Deps) {
 		})
 
 	addTool(s, d, "get_audit_log",
-		"Registo de todas as tentativas de envio (enviadas, bloqueadas, falhadas), mais recentes primeiro. content_preview (≤ 80 car.) vem em untrusted_content.",
+		"Log of all send attempts (sent, blocked, failed), most recent first. content_preview (≤ 80 chars) comes in untrusted_content.",
 		"admin_read", func(ctx context.Context, in AuditIn) (AuditOut, string) {
 			out := AuditOut{Notice: contract.UntrustedNotice, Entries: []AuditEntry{}}
 			limit := clampLimit(in.Limit, 50, 100)
@@ -806,10 +806,10 @@ func registerSend(s *mcp.Server, d *Deps) {
 				q += ` AND id < ?`
 				args = append(args, c.ID)
 			}
-			// a lista de exclusão também esconde a auditoria desses chats
+			// the exclusion list also hides the audit of those chats
 			q += ` AND to_jid NOT IN (SELECT jid FROM chats WHERE mcp_denied=1) ORDER BY id DESC LIMIT ?`
 			args = append(args, limit+1)
-			denied := deniedJIDs(ctx, d.DB) // antes da consulta principal (não aninhar com a ligação ocupada)
+			denied := deniedJIDs(ctx, d.DB) // before the main query (do not nest while the connection is busy)
 			rows, err := d.DB.QueryContext(ctx, q, args...)
 			if err != nil {
 				return out, "internal"
@@ -828,8 +828,8 @@ func registerSend(s *mcp.Server, d *Deps) {
 				e.Participants, e.ParticipantsNew = int(parts.Int64), int(partsNew.Int64)
 				if targets.String != "" {
 					for _, j := range strings.Split(targets.String, ",") {
-						if denied[j] { // a lista de exclusão também esconde participantes de grupo
-							j = "[excluído]"
+						if denied[j] { // the exclusion list also hides group participants
+							j = "[excluded]"
 						}
 						e.Targets = append(e.Targets, j)
 					}
@@ -852,7 +852,7 @@ func registerSend(s *mcp.Server, d *Deps) {
 		})
 
 	addTool(s, d, "engage_kill_switch",
-		"ATIVA o kill switch (bloqueia todos os envios imediatamente). Só ativa: desativar é local, feito pelo dono. mode=halt também desliga do WhatsApp.",
+		"ACTIVATES the kill switch (blocks all sends immediately). Activation only: deactivating is local, done by the owner. mode=halt also disconnects from WhatsApp.",
 		"send", func(ctx context.Context, in KillIn) (KillOut, string) {
 			mode := in.Mode
 			if mode == "" {
@@ -869,7 +869,7 @@ func registerSend(s *mcp.Server, d *Deps) {
 				sd.Halt()
 			}
 			if d.Log != nil {
-				d.Log.Error("ALERTA CRÍTICO: kill switch ativado por chave API", "state", st.State, "key_id", keyIDFrom(ctx))
+				d.Log.Error("CRITICAL ALERT: kill switch activated by API key", "state", st.State, "key_id", keyIDFrom(ctx))
 			}
 			return KillOut{State: st.State, Since: contract.TS(st.Since, d.Loc), Reason: st.Reason}, ""
 		})
@@ -879,7 +879,7 @@ func registerSend(s *mcp.Server, d *Deps) {
 	}
 }
 
-// deniedJIDs: JIDs na lista de exclusão (para esconder participantes de grupo na auditoria).
+// deniedJIDs: JIDs on the exclusion list (to hide group participants in the audit).
 func deniedJIDs(ctx context.Context, db *sql.DB) map[string]bool {
 	out := map[string]bool{}
 	rows, err := db.QueryContext(ctx, `SELECT jid FROM chats WHERE mcp_denied=1`)

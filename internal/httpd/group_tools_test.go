@@ -10,7 +10,7 @@ import (
 	"wa-mcp/internal/wa"
 )
 
-// fakeWA também implementa wa.GroupAdminClient (nunca toca no WhatsApp).
+// fakeWA also implements wa.GroupAdminClient (never touches WhatsApp).
 const testGroup = "120363000000000001@g.us"
 
 var _ wa.GroupAdminClient = (*fakeWA)(nil)
@@ -70,7 +70,7 @@ func TestGroupToolsScopeAndContract(t *testing.T) {
 	ctx := context.Background()
 	add := map[string]any{"group_jid": testGroup, "participants": []string{"+1555444440000", "1557777770000@s.whatsapp.net"}}
 
-	// chave sem o escopo `groups` (a chave típica dos agentes: send incluído) → forbidden em TODAS as ferramentas de grupo
+	// key without the `groups` scope (the typical agent key: send included) → forbidden on ALL group tools
 	tokSend, _, _ := e.keys.Create(ctx, "agent", []string{"read media send admin_read"}, 0)
 	s1, err := connect(t, e, tokSend)
 	if err != nil {
@@ -89,14 +89,14 @@ func TestGroupToolsScopeAndContract(t *testing.T) {
 		"group_set_description":     {"group_jid": testGroup, "description": "x"},
 	} {
 		if _, code := call(t, s1, name, args); code != "forbidden" {
-			t.Fatalf("%s sem escopo groups: %q", name, code)
+			t.Fatalf("%s without groups scope: %q", name, code)
 		}
 	}
 	if fw.gcount() != 0 {
-		t.Fatalf("sem escopo chegou ao WhatsApp: %v", fw.groupCalls)
+		t.Fatalf("without scope reached WhatsApp: %v", fw.groupCalls)
 	}
 
-	// com `groups`
+	// with `groups`
 	tok, _, _ := e.keys.Create(ctx, "agent-groups", []string{"read groups admin_read"}, 0)
 	s, err := connect(t, e, tok)
 	if err != nil {
@@ -107,13 +107,13 @@ func TestGroupToolsScopeAndContract(t *testing.T) {
 	if code != "" {
 		t.Fatalf("add: %q %v", code, out)
 	}
-	// um erro (403) e um ignorado (já no grupo), nenhum ok → status failed (ok=true: o pedido foi processado)
+	// one error (403) and one skipped (already in the group), none ok → status failed (ok=true: the request was processed)
 	if out["status"] != "failed" || out["admin_check"] != "live" || out["group_jid"] != testGroup {
 		t.Fatalf("add: %v", out)
 	}
 	parts, _ := out["participants"].([]any)
 	if len(parts) != 2 {
-		t.Fatalf("participantes: %v", out)
+		t.Fatalf("participants: %v", out)
 	}
 	p0, _ := parts[0].(map[string]any)
 	p1, _ := parts[1].(map[string]any)
@@ -121,49 +121,49 @@ func TestGroupToolsScopeAndContract(t *testing.T) {
 		t.Fatalf("403: %v", p0)
 	}
 	if p1["status"] != "skipped" || p1["code"] != "already_participant" {
-		t.Fatalf("já no grupo: %v", p1)
+		t.Fatalf("already in group: %v", p1)
 	}
-	// conteúdo livre só em untrusted_content (nome do grupo e dos participantes)
+	// free-form content only in untrusted_content (group and participant names)
 	if u, _ := out["untrusted_content"].(map[string]any); u["group_name"] != "Família Reunião" {
-		t.Fatalf("nome do grupo fora de untrusted_content: %v", out)
+		t.Fatalf("group name outside untrusted_content: %v", out)
 	}
 	if u, _ := p1["untrusted_content"].(map[string]any); u["name"] != "Ana Grupo" {
-		t.Fatalf("nome do participante: %v", p1)
+		t.Fatalf("participant name: %v", p1)
 	}
 	if strings.Contains(stringify(stripUntrusted(out)), "Família") || strings.Contains(stringify(stripUntrusted(out)), "Ana Grupo") {
-		t.Fatalf("conteúdo livre fora de untrusted_content: %v", out)
+		t.Fatalf("free-form content outside untrusted_content: %v", out)
 	}
-	// lista de exclusão: participante excluído não é adicionado; grupo inexistente → not_found
+	// exclusion list: excluded participant is not added; nonexistent group → not_found
 	if _, code := call(t, s, "group_add_participants", map[string]any{"group_jid": testGroup, "participants": []string{"1555888880000@s.whatsapp.net"}}); code != "chat_denied" {
-		t.Fatalf("participante excluído: %q", code)
+		t.Fatalf("excluded participant: %q", code)
 	}
 	if _, code := call(t, s, "group_add_participants", map[string]any{"group_jid": "1555999990010@s.whatsapp.net", "participants": []string{"+1555444440000"}}); code != "invalid_argument" {
-		t.Fatalf("grupo não @g.us: %q", code)
+		t.Fatalf("non-@g.us group: %q", code)
 	}
-	// limite por chamada com details.rule
+	// per-call limit with details.rule
 	var many []string
 	for i := 0; i < 21; i++ {
 		many = append(many, fmt.Sprintf("+15554444%02d00", i))
 	}
 	o, code := call(t, s, "group_add_participants", map[string]any{"group_jid": testGroup, "participants": many})
 	if code != "invalid_argument" {
-		t.Fatalf("21 participantes: %q", code)
+		t.Fatalf("21 participants: %q", code)
 	}
 	if det, _ := o["details"].(map[string]any); det["rule"] != "max_participants_per_call" || det["max"] != float64(20) {
 		t.Fatalf("details: %v", o)
 	}
-	// dry_run não chama o WhatsApp
+	// dry_run does not call WhatsApp
 	before := fw.gcount()
 	o, code = call(t, s, "group_remove_participants", map[string]any{"group_jid": testGroup, "participants": []string{"1557777770000@s.whatsapp.net"}, "dry_run": true})
 	if code != "" || o["status"] != "would_apply" || o["admin_check"] != "archive" || fw.gcount() != before {
 		t.Fatalf("dry_run: %q %v", code, o)
 	}
-	// link de convite
+	// invite link
 	o, code = call(t, s, "group_get_invite_link", map[string]any{"group_jid": testGroup})
 	if link, _ := o["invite_link"].(string); code != "" || !strings.HasPrefix(link, "https://chat.whatsapp.com/") {
 		t.Fatalf("invite: %q %v", code, o)
 	}
-	// auditoria com tipo próprio, participantes e sem o link
+	// audit with a dedicated type, participants and without the link
 	a, code := call(t, s, "get_audit_log", map[string]any{"chat_jid": testGroup})
 	if code != "" {
 		t.Fatal(code)
@@ -175,27 +175,27 @@ func TestGroupToolsScopeAndContract(t *testing.T) {
 		k, _ := m["content_kind"].(string)
 		kinds[k] = true
 		if strings.Contains(stringify(m), "chat.whatsapp.com") {
-			t.Fatalf("link na auditoria: %v", m)
+			t.Fatalf("link in audit: %v", m)
 		}
 		if m["content_kind"] == "group_add" && m["outcome"] == "sent" && m["participants"] != float64(2) {
-			t.Fatalf("participantes na auditoria: %v", m)
+			t.Fatalf("participants in audit: %v", m)
 		}
 	}
 	if !kinds["group_add"] || !kinds["group_invite_get"] {
-		t.Fatalf("auditoria: %v", kinds)
+		t.Fatalf("audit: %v", kinds)
 	}
-	// get_send_quota inclui a parte de grupos
+	// get_send_quota includes the groups part
 	q, code := call(t, s, "get_send_quota", map[string]any{})
 	if g, _ := q["groups"].(map[string]any); code != "" || g == nil || g["enabled"] != true {
-		t.Fatalf("quota de grupos: %q %v", code, q)
+		t.Fatalf("groups quota: %q %v", code, q)
 	}
-	// nomes não vão para tool_calls (argumentos redigidos)
+	// names do not go into tool_calls (arguments redacted)
 	if _, code := call(t, s, "group_set_name", map[string]any{"group_jid": testGroup, "name": "Nome Secreto Do Grupo"}); code != "" {
 		t.Fatalf("set_name: %q", code)
 	}
 	var n int
 	_ = e.pub.DB.QueryRow(`SELECT COUNT(*) FROM tool_calls WHERE args_redacted LIKE '%Nome Secreto%'`).Scan(&n)
 	if n != 0 {
-		t.Fatal("nome do grupo gravado em tool_calls")
+		t.Fatal("group name written to tool_calls")
 	}
 }

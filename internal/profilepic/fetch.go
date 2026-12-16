@@ -1,8 +1,8 @@
-// Package profilepic: foto de perfil de contactos/grupos (ferramenta MCP get_profile_picture).
+// Package profilepic: profile picture of contacts/groups (MCP tool get_profile_picture).
 //
-// Fluxo: Service.Get → cache em memória (TTL, limite de entradas/bytes) → pedido único por chave
-// (singleflight) → limite por hora de chamadas ao WhatsApp → wa.ProfilePictureClient (URL do CDN) →
-// Fetcher (download com guardas SSRF) → imagem validada pelo conteúdo. A URL do CDN nunca sai daqui.
+// Flow: Service.Get → in-memory cache (TTL, entries/bytes limit) → single request per key
+// (singleflight) → hourly limit of WhatsApp calls → wa.ProfilePictureClient (CDN URL) →
+// Fetcher (download with SSRF guards) → image validated by content. The CDN URL never leaves here.
 package profilepic
 
 import (
@@ -22,27 +22,27 @@ import (
 )
 
 const (
-	// MaxImageBytes: teto absoluto do download (acima → ErrTooLarge, sem ler o resto).
+	// MaxImageBytes: absolute download cap (above → ErrTooLarge, without reading the rest).
 	MaxImageBytes = 5 << 20
-	// FetchTimeout: teto total do download (inclui redirecionamentos).
+	// FetchTimeout: total download cap (includes redirects).
 	FetchTimeout = 15 * time.Second
-	// MaxRedirects: número máximo de redirecionamentos (cada um revalidado).
+	// MaxRedirects: maximum number of redirects (each one revalidated).
 	MaxRedirects = 3
 )
 
-// allowedSuffixes: o host tem de terminar exatamente num destes (com o ponto inicial).
+// allowedSuffixes: the host must end exactly in one of these (with the leading dot).
 var allowedSuffixes = []string{".whatsapp.net", ".fbcdn.net", ".whatsapp.com"}
 
 var (
-	ErrURLRejected  = errors.New("profilepic: url recusada")
-	ErrDialRejected = errors.New("profilepic: endereço de destino recusado")
-	ErrTooLarge     = errors.New("profilepic: imagem acima do limite")
-	ErrBadImage     = errors.New("profilepic: conteúdo não é jpeg/png/webp")
-	ErrHTTPStatus   = errors.New("profilepic: resposta http inesperada")
+	ErrURLRejected  = errors.New("profilepic: url rejected")
+	ErrDialRejected = errors.New("profilepic: destination address rejected")
+	ErrTooLarge     = errors.New("profilepic: image above the limit")
+	ErrBadImage     = errors.New("profilepic: content is not jpeg/png/webp")
+	ErrHTTPStatus   = errors.New("profilepic: unexpected http response")
 )
 
-// ValidateURL: só https, sem userinfo, porta ausente ou 443, host por nome (nunca IP literal) com
-// sufixo permitido (comparação exata por sufixo com ponto, sem distinguir maiúsculas).
+// ValidateURL: https only, no userinfo, port absent or 443, host by name (never a literal IP) with an
+// allowed suffix (exact suffix comparison with dot, case-insensitive).
 func ValidateURL(u *url.URL) error {
 	if u == nil || !strings.EqualFold(u.Scheme, "https") || u.Opaque != "" || u.User != nil {
 		return ErrURLRejected
@@ -65,7 +65,7 @@ func ValidateURL(u *url.URL) error {
 	return ErrURLRejected
 }
 
-// extraBlocked: blocos não públicos que netip não classifica (CGNAT, benchmarking, reservados, "this network").
+// extraBlocked: non-public blocks that netip does not classify (CGNAT, benchmarking, reserved, "this network").
 var extraBlocked = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("100.64.0.0/10"),
@@ -78,7 +78,7 @@ var extraBlocked = []netip.Prefix{
 	netip.MustParsePrefix("2001:db8::/32"),
 }
 
-// PublicIP: falso para loopback, privado, link-local, unspecified, multicast e blocos reservados.
+// PublicIP: false for loopback, private, link-local, unspecified, multicast and reserved blocks.
 func PublicIP(ip netip.Addr) bool {
 	ip = ip.Unmap()
 	if !ip.IsValid() || ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
@@ -93,8 +93,8 @@ func PublicIP(ip netip.Addr) bool {
 	return true
 }
 
-// dialControl corre DEPOIS da resolução DNS, sobre o IP a que o socket se vai ligar de facto
-// (protege contra DNS rebinding: a validação é do endereço efetivo, não do nome).
+// dialControl runs AFTER DNS resolution, on the IP the socket will actually connect to
+// (protects against DNS rebinding: validation is of the effective address, not the name).
 func dialControl(_, address string, _ syscall.RawConn) error {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil || port != "443" {
@@ -107,7 +107,7 @@ func dialControl(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
-// NewTransport: transporte endurecido (sem proxy do ambiente, IP validado no dial, TLS ≥ 1.2).
+// NewTransport: hardened transport (no proxy from the environment, IP validated at dial, TLS ≥ 1.2).
 func NewTransport() *http.Transport {
 	d := &net.Dialer{Timeout: 10 * time.Second, Control: dialControl}
 	return &http.Transport{
@@ -123,7 +123,7 @@ func NewTransport() *http.Transport {
 	}
 }
 
-// Fetcher descarrega a imagem do CDN do WhatsApp. Transport é injetável (testes: RoundTripper falso).
+// Fetcher downloads the image from the WhatsApp CDN. Transport is injectable (tests: fake RoundTripper).
 type Fetcher struct {
 	Transport http.RoundTripper // nil → NewTransport()
 	MaxBytes  int64             // 0 → MaxImageBytes
@@ -132,7 +132,7 @@ type Fetcher struct {
 	client    *http.Client
 }
 
-// NewFetcher: fetcher de produção.
+// NewFetcher: production fetcher.
 func NewFetcher() *Fetcher { return &Fetcher{Transport: NewTransport()} }
 
 func (f *Fetcher) httpClient() *http.Client {
@@ -152,10 +152,10 @@ func (f *Fetcher) initClient() {
 	f.client = &http.Client{
 		Transport: rt,
 		Timeout:   to,
-		Jar:       nil, // sem cookies
+		Jar:       nil, // no cookies
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) > MaxRedirects {
-				return fmt.Errorf("%w: redirecionamentos a mais", ErrURLRejected)
+				return fmt.Errorf("%w: too many redirects", ErrURLRejected)
 			}
 			if err := ValidateURL(req.URL); err != nil {
 				return err
@@ -167,11 +167,11 @@ func (f *Fetcher) initClient() {
 	}
 }
 
-// allowedMIME: validado pelo conteúdo (magic bytes), nunca pelo cabeçalho Content-Type.
+// allowedMIME: validated by content (magic bytes), never by the Content-Type header.
 var allowedMIME = map[string]bool{"image/jpeg": true, "image/png": true, "image/webp": true}
 
-// Fetch descarrega rawURL com todas as guardas e devolve os bytes e o MIME detetado.
-// Os erros nunca incluem a URL (só a classe).
+// Fetch downloads rawURL with all the guards and returns the bytes and the detected MIME.
+// Errors never include the URL (only the class).
 func (f *Fetcher) Fetch(ctx context.Context, rawURL string) ([]byte, string, error) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -197,7 +197,7 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) ([]byte, string, err
 				return nil, "", e
 			}
 		}
-		return nil, "", errors.New("profilepic: falha no download") // sem a URL (url.Error a incluiria)
+		return nil, "", errors.New("profilepic: download failed") // without the URL (url.Error would include it)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -208,7 +208,7 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) ([]byte, string, err
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, max+1))
 	if err != nil {
-		return nil, "", errors.New("profilepic: falha na leitura")
+		return nil, "", errors.New("profilepic: read failed")
 	}
 	if int64(len(b)) > max {
 		return nil, "", ErrTooLarge

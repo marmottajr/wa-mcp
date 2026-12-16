@@ -26,8 +26,8 @@ func envInt(name string, def, min, max int) int {
 	return def
 }
 
-// startHealth (Etapa 5): monitor de saúde de 60 s. Abre/fecha alertas (tabela alerts + control/alerts.jsonl) que
-// o agente lê por get_connection_status (alerts/warnings) e get_archive_stats. Nunca age sobre o WhatsApp.
+// startHealth (Stage 5): 60 s health monitor. Opens/closes alerts (alerts table + control/alerts.jsonl) that
+// the agent reads via get_connection_status (alerts/warnings) and get_archive_stats. Never acts on WhatsApp.
 func startHealth(ctx context.Context, cfg *config.Config, hub *alert.Hub, st *state.State, ks *killswitch.KS, deps *mcpserver.Deps, log *slog.Logger) {
 	started := time.Now()
 	maxAge := deps.BackupMaxAgeH
@@ -44,11 +44,11 @@ func startHealth(ctx context.Context, cfg *config.Config, hub *alert.Hub, st *st
 			}
 		}
 	}()
-	log.Info("monitor de saúde ativo", "backup_alert_after_h", maxAge)
+	log.Info("health monitor active", "backup_alert_after_h", maxAge)
 }
 
 func healthTick(ctx context.Context, hub *alert.Hub, st *state.State, ks *killswitch.KS, deps *mcpserver.Deps, started time.Time, maxAgeH int, offlineSince *time.Time) {
-	// 1) ligação: offline > 10 min
+	// 1) connection: offline > 10 min
 	snap := st.Get()
 	if snap.State == "online" || snap.State == "stub" {
 		*offlineSince = time.Time{}
@@ -58,21 +58,21 @@ func healthTick(ctx context.Context, hub *alert.Hub, st *state.State, ks *killsw
 			*offlineSince = time.Now()
 		}
 		if time.Since(*offlineSince) > 10*time.Minute {
-			hub.Raise("ALTO", "offline_10min", "sem ligação ao WhatsApp há mais de 10 minutos (estado: "+snap.State+")")
+			hub.Raise("ALTO", "offline_10min", "no connection to WhatsApp for more than 10 minutes (state: "+snap.State+")")
 		}
 	}
-	// 2) kill switch ativo
+	// 2) kill switch active
 	if ks != nil {
 		if s, err := ks.Get(ctx); err == nil {
 			if s.State != "off" {
-				hub.Raise("ALTO", "kill_switch_on", "kill switch ativo ("+s.State+"; por "+s.SetBy+"): envio bloqueado até `killswitch off` na máquina")
+				hub.Raise("ALTO", "kill_switch_on", "kill switch active ("+s.State+"; by "+s.SetBy+"): sending blocked until `killswitch off` on the machine")
 			} else {
 				hub.Resolve("kill_switch_on")
 				hub.Resolve("kill_switch_auto")
 			}
 		}
 	}
-	// 3) disco
+	// 3) disk
 	diskAlert := func(name, path string, warn, high float64) {
 		used, free := mcpserver.DiskUsage(path)
 		if used == 0 && free == 0 {
@@ -80,10 +80,10 @@ func healthTick(ctx context.Context, hub *alert.Hub, st *state.State, ks *killsw
 		}
 		switch {
 		case used >= high:
-			hub.Raise("CRÍTICO", "disk_"+name+"_full", fmt.Sprintf("disco de %s quase cheio (%.0f%% usado, %.1f GiB livres)", name, used, free))
+			hub.Raise("CRÍTICO", "disk_"+name+"_full", fmt.Sprintf("%s disk almost full (%.0f%% used, %.1f GiB free)", name, used, free))
 			hub.Resolve("disk_" + name + "_high")
 		case used >= warn:
-			hub.Raise("AVISO", "disk_"+name+"_high", fmt.Sprintf("disco de %s a %.0f%% (%.1f GiB livres)", name, used, free))
+			hub.Raise("AVISO", "disk_"+name+"_high", fmt.Sprintf("%s disk at %.0f%% (%.1f GiB free)", name, used, free))
 			if used < high-2 {
 				hub.Resolve("disk_" + name + "_full")
 			}
@@ -97,7 +97,7 @@ func healthTick(ctx context.Context, hub *alert.Hub, st *state.State, ks *killsw
 	if deps.MediaPaused != nil && !deps.MediaPaused() {
 		hub.Resolve("media_paused_disk_full")
 	}
-	// 4) backups: falhou o último, ou o último com sucesso é antigo
+	// 4) backups: the last one failed, or the last successful one is old
 	if deps.DB != nil {
 		var lastOK, lastTS, lastAny int64
 		var lastFailed int
@@ -106,39 +106,39 @@ func healthTick(ctx context.Context, hub *alert.Hub, st *state.State, ks *killsw
 		_ = deps.DB.QueryRowContext(ctx, `SELECT COALESCE(MAX(ts),0) FROM backup_runs`).Scan(&lastAny)
 		ref := time.UnixMilli(lastOK)
 		if lastOK == 0 {
-			ref = started // nunca houve backup: período de graça a contar do arranque do serviço
+			ref = started // there has never been a backup: grace period counted from service startup
 		}
 		if time.Since(ref) > time.Duration(maxAgeH)*time.Hour {
-			hub.Raise("ALTO", "backup_stale", fmt.Sprintf("sem backup do banco concluído há mais de %d h (ver docs/RUNBOOK.md)", maxAgeH))
+			hub.Raise("ALTO", "backup_stale", fmt.Sprintf("no completed database backup for more than %d h (see docs/RUNBOOK.md)", maxAgeH))
 		} else {
 			hub.Resolve("backup_stale")
 		}
 		if lastTS > 0 && lastFailed == 1 {
-			hub.Raise("ALTO", "backup_failed", "a última execução de backup falhou (ver ~/Library/Logs/wa-mcp-backup.log no Mac Mini)")
+			hub.Raise("ALTO", "backup_failed", "the last backup run failed (see ~/Library/Logs/wa-mcp-backup.log on the host)")
 		} else {
 			hub.Resolve("backup_failed")
 		}
-		// drill/check falhados
+		// failed drill/check
 		var okDrill int
 		if deps.DB.QueryRowContext(ctx, `SELECT ok FROM backup_runs WHERE kind='drill' ORDER BY ts DESC LIMIT 1`).Scan(&okDrill) == nil && okDrill == 0 {
-			hub.Raise("ALTO", "restore_drill_failed", "o último teste de restauro falhou")
+			hub.Raise("ALTO", "restore_drill_failed", "the last restore drill failed")
 		} else {
 			hub.Resolve("restore_drill_failed")
 		}
-		// 5) telemóvel sem atividade há ≥ 10 dias (o WhatsApp desliga dispositivos vinculados aos 14)
+		// 5) phone inactive for ≥ 10 days (WhatsApp unlinks linked devices at 14)
 		var lastEv int64
 		_ = deps.DB.QueryRowContext(ctx, `SELECT COALESCE(MAX(received_ts),0) FROM raw_events`).Scan(&lastEv)
 		if lastEv > 0 && time.Since(time.UnixMilli(lastEv)) > 10*24*time.Hour {
-			hub.Raise("AVISO", "no_events_10d", "nenhum evento do WhatsApp há mais de 10 dias: usar o telemóvel principal (aos 14 dias o WhatsApp desliga os dispositivos vinculados)")
+			hub.Raise("AVISO", "no_events_10d", "no WhatsApp events for more than 10 days: use the primary phone (after 14 days WhatsApp unlinks linked devices)")
 		} else {
 			hub.Resolve("no_events_10d")
 		}
-		// 6) webhook com entregas falhadas
+		// 6) webhook with failed deliveries
 		if deps.WebhookEnabled {
 			var n int
 			_ = deps.DB.QueryRowContext(ctx, `SELECT count(*) FROM webhook_outbox WHERE state='failed'`).Scan(&n)
 			if n > 0 {
-				hub.Raise("AVISO", "webhook_failed", fmt.Sprintf("%d entregas de webhook esgotaram as tentativas", n))
+				hub.Raise("AVISO", "webhook_failed", fmt.Sprintf("%d webhook deliveries exhausted their retries", n))
 			} else {
 				hub.Resolve("webhook_failed")
 			}
@@ -150,8 +150,8 @@ func healthTick(ctx context.Context, hub *alert.Hub, st *state.State, ks *killsw
 
 func cmdSnapshot(ctx context.Context, cfg *config.Config, args []string) {
 	fs := flag.NewFlagSet("snapshot", flag.ExitOnError)
-	out := fs.String("out", cfg.Paths.SnapDir, "pasta de destino")
-	keep := fs.Int("keep", 14, "snapshots a manter (só archive-*.db.zst)")
+	out := fs.String("out", cfg.Paths.SnapDir, "destination folder")
+	keep := fs.Int("keep", 14, "snapshots to keep (archive-*.db.zst only)")
 	fs.Parse(args)
 	db := openArchive(ctx, cfg)
 	defer db.Close()
@@ -165,14 +165,14 @@ func cmdSnapshot(ctx context.Context, cfg *config.Config, args []string) {
 	fmt.Println(string(b))
 }
 
-// cmdRestore: descomprime um snapshot para um ficheiro NOVO (recusa sobrescrever). Não toca no arquivo vivo.
+// cmdRestore: decompresses a snapshot into a NEW file (refuses to overwrite). Does not touch the live archive.
 func cmdRestore(ctx context.Context, cfg *config.Config, args []string) {
 	fs := flag.NewFlagSet("restore", flag.ExitOnError)
-	from := fs.String("from", "", "archive-AAAAMMDD-HHMMSS.db.zst")
-	to := fs.String("to", filepath.Join(cfg.Paths.DBDir, "archive.db"), "destino (não pode existir)")
+	from := fs.String("from", "", "archive-YYYYMMDD-HHMMSS.db.zst")
+	to := fs.String("to", filepath.Join(cfg.Paths.DBDir, "archive.db"), "destination (must not exist)")
 	fs.Parse(args)
 	if *from == "" {
-		die("uso: wa-mcp restore --from <snapshot.db.zst> [--to /data/db/archive.db]")
+		die("usage: wa-mcp restore --from <snapshot.db.zst> [--to /data/db/archive.db]")
 	}
 	m, err := backup.Restore(ctx, *from, *to)
 	if err != nil {
@@ -183,11 +183,11 @@ func cmdRestore(ctx context.Context, cfg *config.Config, args []string) {
 
 func cmdVerifyRestore(ctx context.Context, cfg *config.Config, args []string) {
 	fs := flag.NewFlagSet("verify-restore", flag.ExitOnError)
-	db := fs.String("db", filepath.Join(cfg.Paths.DBDir, "archive.db"), "archive.db restaurado")
-	mediaDir := fs.String("media", "", "pasta media/ restaurada (opcional)")
-	manifest := fs.String("snapshot", "", "snapshot .db.zst cujo manifesto serve de referência (contagens)")
-	sample := fs.Int("sample", 200, "ficheiros de média a verificar por SHA-256")
-	ftsN := fs.Int("fts", 20, "pesquisas FTS")
+	db := fs.String("db", filepath.Join(cfg.Paths.DBDir, "archive.db"), "restored archive.db")
+	mediaDir := fs.String("media", "", "restored media/ folder (optional)")
+	manifest := fs.String("snapshot", "", "snapshot .db.zst whose manifest is the reference (counts)")
+	sample := fs.Int("sample", 200, "media files to verify by SHA-256")
+	ftsN := fs.Int("fts", 20, "FTS searches")
 	fs.Parse(args)
 	var m *backup.Manifest
 	if *manifest != "" {
@@ -207,20 +207,20 @@ func cmdVerifyRestore(ctx context.Context, cfg *config.Config, args []string) {
 	}
 }
 
-// cmdBackupReport: os scripts do anfitrião registam aqui cada execução (lida por get_connection_status).
+// cmdBackupReport: the host scripts record each run here (read by get_connection_status).
 func cmdBackupReport(ctx context.Context, cfg *config.Config, args []string) {
 	fs := flag.NewFlagSet("backup-report", flag.ExitOnError)
 	kind := fs.String("kind", "", "snapshot|db|files|check|drill")
-	ok := fs.Bool("ok", false, "execução bem-sucedida")
-	detail := fs.String("detail", "", "texto curto (≤ 200)")
-	bytes := fs.Int64("bytes", 0, "bytes adicionados/processados")
-	snap := fs.String("snapshot", "", "id do snapshot restic")
-	dur := fs.Int64("duration-ms", 0, "duração")
+	ok := fs.Bool("ok", false, "successful run")
+	detail := fs.String("detail", "", "short text (≤ 200)")
+	bytes := fs.Int64("bytes", 0, "bytes added/processed")
+	snap := fs.String("snapshot", "", "restic snapshot id")
+	dur := fs.Int64("duration-ms", 0, "duration")
 	fs.Parse(args)
 	switch *kind {
 	case "snapshot", "db", "files", "check", "drill":
 	default:
-		die("--kind inválido")
+		die("invalid --kind")
 	}
 	if len(*detail) > 200 {
 		*detail = (*detail)[:200]
@@ -235,7 +235,7 @@ func cmdBackupReport(ctx context.Context, cfg *config.Config, args []string) {
 		time.Now().UnixMilli(), *kind, o, *dur, *bytes, *snap, *detail); err != nil {
 		die("%v", err)
 	}
-	// ao registar um sucesso, o alerta correspondente fecha-se já (sem esperar pelo monitor)
+	// when a success is recorded, the corresponding alert closes immediately (without waiting for the monitor)
 	h := &alert.Hub{DB: db}
 	if *ok && (*kind == "db" || *kind == "files") {
 		h.Resolve("backup_failed")
@@ -249,10 +249,10 @@ func cmdAlerts(ctx context.Context, cfg *config.Config, args []string) {
 	h := &alert.Hub{DB: db}
 	if len(args) >= 2 && args[0] == "resolve" {
 		h.Resolve(args[1])
-		fmt.Println("resolvido:", args[1])
+		fmt.Println("resolved:", args[1])
 		return
 	}
 	for _, a := range h.OpenAlerts(ctx) {
-		fmt.Printf("%-8s %-24s desde %s  x%d  %s\n", a.Level, a.Code, time.UnixMilli(a.Since).Format("2006-01-02 15:04"), a.Count, a.Message)
+		fmt.Printf("%-8s %-24s since %s  x%d  %s\n", a.Level, a.Code, time.UnixMilli(a.Since).Format("2006-01-02 15:04"), a.Count, a.Message)
 	}
 }

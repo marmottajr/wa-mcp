@@ -1,4 +1,4 @@
-// wa-mcp — serviço WhatsApp ↔ MCP. Subcomandos: run | migrate | status | healthcheck |
+// wa-mcp — WhatsApp ↔ MCP service. Subcommands: run | migrate | status | healthcheck |
 // key {create,rotate,revoke,list} | killswitch {on,off,status} | pairing-window <dur> |
 // pair-code <+E164> | reprocess [--out] | dump [--db] | selftest-url | selftest-upload | webhook test | version
 package main
@@ -46,19 +46,19 @@ import (
 var version = "dev"
 
 func die(format string, a ...any) {
-	fmt.Fprintln(os.Stderr, logredact.Redact(fmt.Sprintf("erro: "+format, a...)))
+	fmt.Fprintln(os.Stderr, logredact.Redact(fmt.Sprintf("error: "+format, a...)))
 	os.Exit(1)
 }
 
 func main() {
-	// Logs sempre mascarados (números/JIDs, ids de mensagem, texto/nomes), incluindo slog.Default().
+	// Logs always masked (numbers/JIDs, message ids, text/names), including slog.Default().
 	slog.SetDefault(slog.New(logredact.NewHandler(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))))
 	cfgPath := os.Getenv("WA_MCP_CONFIG")
 	if cfgPath == "" {
 		cfgPath = "/etc/wa-mcp/config.toml"
 	}
 	if len(os.Args) < 2 {
-		die("uso: wa-mcp <run|migrate|status|connlog|transcribe-queue|transcribe-backlog|contacts-stats|healthcheck|key|killswitch|pairing-window|pair-code|reprocess|dump|selftest-url|selftest-upload|webhook|version>")
+		die("usage: wa-mcp <run|migrate|status|connlog|transcribe-queue|transcribe-backlog|contacts-stats|healthcheck|key|killswitch|pairing-window|pair-code|reprocess|dump|selftest-url|selftest-upload|webhook|version>")
 	}
 	cmd, args := os.Args[1], os.Args[2:]
 	if cmd == "version" {
@@ -69,9 +69,9 @@ func main() {
 		healthcheck()
 		return
 	}
-	if cmd == "run" { // a guarda do disco de dados vem antes de qualquer outra coisa
+	if cmd == "run" { // the data-disk guard comes before anything else
 		if err := guard.FromEnv().Check(); err != nil {
-			fmt.Fprintln(os.Stderr, "wa-mcp: a recusar arrancar:", err)
+			fmt.Fprintln(os.Stderr, "wa-mcp: refusing to start:", err)
 			os.Exit(78)
 		}
 	}
@@ -126,10 +126,10 @@ func main() {
 		cmdPairWindow(cfg, args)
 	case "pair-code":
 		if len(args) != 1 || !strings.HasPrefix(args[0], "+") {
-			die("uso: wa-mcp pair-code +<cc><número> (exige pairing-window aberta)")
+			die("usage: wa-mcp pair-code +<cc><number> (requires an open pairing-window)")
 		}
 		writeControl(cfg, "PAIR_PHONE", args[0])
-		fmt.Println("pedido registado; o código aparece em", filepath.Join(cfg.Paths.PairDir, "code.txt"))
+		fmt.Println("request recorded; the code will appear in", filepath.Join(cfg.Paths.PairDir, "code.txt"))
 	case "reprocess":
 		cmdReprocess(ctx, cfg, args)
 	case "dump":
@@ -143,7 +143,7 @@ func main() {
 	case "webhook":
 		cmdWebhook(ctx, cfg, args)
 	default:
-		die("subcomando desconhecido %q", cmd)
+		die("unknown subcommand %q", cmd)
 	}
 }
 
@@ -156,7 +156,7 @@ func openArchive(ctx context.Context, cfg *config.Config) *sql.DB {
 		die("%v", err)
 	}
 	if _, err := sqlite.Migrate(ctx, db); err != nil {
-		die("migração: %v", err)
+		die("migration: %v", err)
 	}
 	return db
 }
@@ -179,23 +179,23 @@ func signer(cfg *config.Config) *signedurl.Signer {
 
 func run(ctx context.Context, cfg *config.Config, args []string) {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
-	stub := fs.Bool("stub", false, "Etapa 0: sem WhatsApp (estado fictício)")
+	stub := fs.Bool("stub", false, "Stage 0: no WhatsApp (fake state)")
 	fs.Parse(args)
 	log := slog.New(logredact.NewHandler(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
-	loc, err := cfg.Location() // validado em config.Load
+	loc, err := cfg.Location() // validated in config.Load
 	if err != nil {
 		loc = time.UTC
 	}
 	gd := guard.FromEnv()
 	if err := gd.Check(); err != nil {
-		fmt.Fprintln(os.Stderr, "wa-mcp: a recusar arrancar:", err)
+		fmt.Fprintln(os.Stderr, "wa-mcp: refusing to start:", err)
 		os.Exit(78)
 	}
 	if gd.Enabled() {
-		go func() { // disco desmontado em funcionamento: falhar fechado (o Docker não rearranca sem o disco)
+		go func() { // disk unmounted while running: fail closed (Docker does not restart without the disk)
 			for range time.Tick(15 * time.Second) {
 				if err := gd.Check(); err != nil {
-					log.Error("disco de dados desapareceu; a terminar", "err", err)
+					log.Error("data disk disappeared; exiting", "err", err)
 					os.Exit(78)
 				}
 			}
@@ -214,7 +214,7 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 	ks := &killswitch.KS{DB: db, SentinelPath: filepath.Join(controlDir(cfg), "KILL")}
 	st := state.New(cfg.WA.DeviceName)
 	deps := &mcpserver.Deps{DB: db, State: st, KS: ks, Log: log, SendEnabled: cfg.Send.Enabled, Loc: loc, WarnExpiryDays: cfg.Auth.WarnBeforeExpiryDays}
-	// Etapa 5: alertas persistentes + monitor de saúde
+	// Stage 5: persistent alerts + health monitor
 	hub := &alert.Hub{DB: db, Log: log, File: filepath.Join(controlDir(cfg), "alerts.jsonl")}
 	alert.SetDefault(hub)
 	deps.Alerts, deps.MediaDir, deps.DBDir = hub, cfg.Paths.MediaDir, cfg.Paths.DBDir
@@ -245,7 +245,7 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 			SilenceReconnect: time.Duration(cfg.Session.SilenceReconnectMin) * time.Minute}
 		startStage2(ctx, cfg, db, ad, rs, sup, st, deps, log)
 		startSend(ctx, cfg, db, ad, rs, sup, ks, deps, sup.OnSaved, log)
-		// get_profile_picture (escopo read): só leitura no WhatsApp; download com guardas SSRF; cache 5 min; limite por hora
+		// get_profile_picture (read scope): read-only on WhatsApp; download with SSRF guards; 5 min cache; hourly limit
 		deps.ProfilePic = &profilepic.Service{Client: ad, Fetcher: profilepic.NewFetcher(), InlineMax: cfg.MCP.InlineMaxBytes,
 			PerHour: envInt("WA_MCP_PROFILE_PIC_PER_HOUR", profilepic.DefaultPerHour, 1, 3600), Log: log}
 	}
@@ -257,8 +257,8 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 	srv := &http.Server{Addr: cfg.Server.Listen, Handler: pub.Handler(), ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 16 << 10, IdleTimeout: 120 * time.Second}
 	adminKey, kerr := cfg.ReadSecret(cfg.Server.AdminKeyFile)
 	if kerr != nil {
-		// falha fechada: a porta de administração só serve /healthz (o resto responde 503)
-		log.Error("administração DESATIVADA: chave de administração indisponível (só /healthz responde)", "err", kerr)
+		// fail closed: the admin port only serves /healthz (everything else returns 503)
+		log.Error("administration DISABLED: admin key unavailable (only /healthz responds)", "err", kerr)
 		adminKey = nil
 	}
 	adm := &http.Server{Addr: cfg.Server.AdminListen, Handler: (&httpd.Admin{PairDir: cfg.Paths.PairDir, Key: adminKey, Status: func(r *http.Request) any { return mcpserver.BuildStatus(r.Context(), deps) }}).Handler(), ReadHeaderTimeout: 5 * time.Second}
@@ -272,7 +272,7 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 			die("admin: %v", err)
 		}
 	}()
-	log.Info("wa-mcp a correr", "version", version, "listen", cfg.Server.Listen, "admin", cfg.Server.AdminListen, "stub", *stub)
+	log.Info("wa-mcp running", "version", version, "listen", cfg.Server.Listen, "admin", cfg.Server.AdminListen, "stub", *stub)
 	if sup != nil {
 		go func() {
 			if err := sup.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
@@ -287,14 +287,14 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 	_ = adm.Shutdown(sctx)
 }
 
-// waLogger: logs da biblioteca (WARN por defeito; WA_MCP_WA_LOG=INFO|DEBUG para diagnóstico).
-// Nunca usar DEBUG de forma permanente: pode incluir metadados de stanzas.
+// waLogger: library logs (WARN by default; WA_MCP_WA_LOG=INFO|DEBUG for diagnostics).
+// Never use DEBUG permanently: it may include stanza metadata.
 func waLogger() waLog.Logger {
 	lvl := os.Getenv("WA_MCP_WA_LOG")
 	if lvl == "" {
 		lvl = "WARN"
 	}
-	return wm.RedactingLogger(waLog.Stdout("wa", lvl, false)) // mascara números e texto entre aspas
+	return wm.RedactingLogger(waLog.Stdout("wa", lvl, false)) // masks numbers and quoted text
 }
 
 func controlDir(cfg *config.Config) string {
@@ -314,12 +314,12 @@ func cmdPairWindow(cfg *config.Config, args []string) {
 	if len(args) > 0 {
 		var err error
 		if d, err = time.ParseDuration(args[0]); err != nil || d <= 0 || d > time.Hour {
-			die("duração inválida (máx. 1h)")
+			die("invalid duration (max. 1h)")
 		}
 	}
 	until := time.Now().Add(d)
 	writeControl(cfg, "PAIR_UNTIL", strconv.FormatInt(until.Unix(), 10))
-	fmt.Println("janela de emparelhamento aberta até", until.Format(time.RFC3339), "— QR em", filepath.Join(cfg.Paths.PairDir, "qr.png"))
+	fmt.Println("pairing window open until", until.Format(time.RFC3339), "— QR at", filepath.Join(cfg.Paths.PairDir, "qr.png"))
 }
 
 func healthcheck() {
@@ -337,17 +337,17 @@ func cmdStatus(ctx context.Context, cfg *config.Config) {
 	c := &http.Client{Timeout: 3 * time.Second}
 	key, kerr := cfg.ReadSecret(cfg.Server.AdminKeyFile)
 	if kerr != nil {
-		die("chave de administração indisponível: %v", kerr)
+		die("admin key unavailable: %v", kerr)
 	}
 	req, _ := http.NewRequest(http.MethodGet, "http://127.0.0.1"+cfg.Server.AdminListen+"/status", nil)
 	req.Header.Set("Authorization", "Bearer "+string(key))
 	r, err := c.Do(req)
 	if err != nil {
-		die("serviço não responde: %v", err)
+		die("service not responding: %v", err)
 	}
 	defer r.Body.Close()
 	if r.StatusCode != http.StatusOK {
-		die("administração respondeu HTTP %d", r.StatusCode)
+		die("admin endpoint returned HTTP %d", r.StatusCode)
 	}
 	var v any
 	json.NewDecoder(r.Body).Decode(&v)
@@ -357,39 +357,39 @@ func cmdStatus(ctx context.Context, cfg *config.Config) {
 
 func cmdKey(ctx context.Context, cfg *config.Config, args []string) {
 	if len(args) < 1 {
-		die("uso: key create|rotate|revoke|list|scopes")
+		die("usage: key create|rotate|revoke|list|scopes")
 	}
 	db := openArchive(ctx, cfg)
 	ks := keyStore(cfg, db)
 	switch args[0] {
 	case "create":
 		fs := flag.NewFlagSet("create", flag.ExitOnError)
-		name := fs.String("name", "", "nome (ex.: agent-prod)")
-		scopes := fs.String("scopes", "read media send admin_read", "escopos")
-		exp := fs.Int("expiry-days", cfg.Auth.KeyDefaultExpiryDays, "dias até expirar (0 = sem)")
+		name := fs.String("name", "", "name (e.g. agent-prod)")
+		scopes := fs.String("scopes", "read media send admin_read", "scopes")
+		exp := fs.Int("expiry-days", cfg.Auth.KeyDefaultExpiryDays, "days until expiry (0 = none)")
 		fs.Parse(args[1:])
 		if *name == "" {
-			die("--name obrigatório")
+			die("--name is required")
 		}
 		tok, k, err := ks.Create(ctx, *name, []string{*scopes}, *exp)
 		if err != nil {
 			die("%v", err)
 		}
-		fmt.Fprintf(os.Stderr, "chave criada: key_id=%s name=%s scopes=%q (o segredo vai só para stdout, uma única vez)\n", k.KeyID, k.Name, strings.Join(k.Scopes, " "))
+		fmt.Fprintf(os.Stderr, "key created: key_id=%s name=%s scopes=%q (the secret goes to stdout only, once)\n", k.KeyID, k.Name, strings.Join(k.Scopes, " "))
 		fmt.Println(tok)
 	case "rotate":
 		if len(args) < 2 {
-			die("uso: key rotate <key_id>")
+			die("usage: key rotate <key_id>")
 		}
 		tok, k, err := ks.Rotate(ctx, args[1], time.Duration(cfg.Auth.RotateOverlapDays)*24*time.Hour, cfg.Auth.KeyDefaultExpiryDays)
 		if err != nil {
 			die("%v", err)
 		}
-		fmt.Fprintf(os.Stderr, "nova chave %s; a antiga %s expira em %d dias\n", k.KeyID, args[1], cfg.Auth.RotateOverlapDays)
+		fmt.Fprintf(os.Stderr, "new key %s; the old one %s expires in %d days\n", k.KeyID, args[1], cfg.Auth.RotateOverlapDays)
 		fmt.Println(tok)
 	case "revoke":
 		if len(args) < 2 {
-			die("uso: key revoke <key_id> [motivo]")
+			die("usage: key revoke <key_id> [reason]")
 		}
 		reason := "cli"
 		if len(args) > 2 {
@@ -398,16 +398,16 @@ func cmdKey(ctx context.Context, cfg *config.Config, args []string) {
 		if err := ks.Revoke(ctx, args[1], reason); err != nil {
 			die("%v", err)
 		}
-		fmt.Println("revogada", args[1])
+		fmt.Println("revoked", args[1])
 	case "scopes":
-		// key scopes <key_id> add|remove|set <escopos…> — efeito imediato, sem trocar o token
-		// (ex.: dar a gestão de grupos a uma chave existente: key scopes k_xxxxxxxx add groups)
+		// key scopes <key_id> add|remove|set <scopes…> — immediate effect, without changing the token
+		// (e.g. granting group management to an existing key: key scopes k_xxxxxxxx add groups)
 		if len(args) < 4 {
-			die("uso: key scopes <key_id> add|remove|set <escopo> [escopo…]   (escopos: read media send admin_read groups)")
+			die("usage: key scopes <key_id> add|remove|set <scope> [scope…]   (scopes: read media send admin_read groups)")
 		}
 		k, err := ks.Get(ctx, args[1])
 		if err != nil {
-			die("chave %s: %v", args[1], err)
+			die("key %s: %v", args[1], err)
 		}
 		var given []string
 		for _, a := range args[3:] {
@@ -431,13 +431,13 @@ func cmdKey(ctx context.Context, cfg *config.Config, args []string) {
 				}
 			}
 		default:
-			die("uso: key scopes <key_id> add|remove|set <escopo> [escopo…]")
+			die("usage: key scopes <key_id> add|remove|set <scope> [scope…]")
 		}
 		nk, err := ks.SetScopes(ctx, args[1], next)
 		if err != nil {
 			die("%v", err)
 		}
-		fmt.Printf("key_id=%s scopes=%q (efeito imediato; o token não muda)\n", nk.KeyID, strings.Join(nk.Scopes, " "))
+		fmt.Printf("key_id=%s scopes=%q (takes effect immediately; the token does not change)\n", nk.KeyID, strings.Join(nk.Scopes, " "))
 	case "list":
 		keys, err := ks.List(ctx)
 		if err != nil {
@@ -456,7 +456,7 @@ func cmdKey(ctx context.Context, cfg *config.Config, args []string) {
 		}
 		tw.Flush()
 	default:
-		die("subcomando key desconhecido")
+		die("unknown key subcommand")
 	}
 }
 
@@ -489,8 +489,8 @@ func cmdKill(ctx context.Context, cfg *config.Config, args []string) {
 	}
 }
 
-// cmdChat: lista de exclusão do MCP (chats.mcp_denied) — efeito imediato, sem reiniciar.
-// Uso: wa-mcp chat deny <jid> | allow <jid> | denied
+// cmdChat: MCP exclusion list (chats.mcp_denied) — immediate effect, no restart.
+// Usage: wa-mcp chat deny <jid> | allow <jid> | denied
 func cmdChat(ctx context.Context, cfg *config.Config, args []string) {
 	db := openArchive(ctx, cfg)
 	defer db.Close()
@@ -500,7 +500,7 @@ func cmdChat(ctx context.Context, cfg *config.Config, args []string) {
 	switch args[0] {
 	case "deny", "allow":
 		if len(args) != 2 {
-			die("uso: wa-mcp chat %s <jid>", args[0])
+			die("usage: wa-mcp chat %s <jid>", args[0])
 		}
 		v := 0
 		if args[0] == "deny" {
@@ -511,7 +511,7 @@ func cmdChat(ctx context.Context, cfg *config.Config, args []string) {
 			die("%v", err)
 		}
 		if n, _ := r.RowsAffected(); n == 0 {
-			die("chat %s não existe no arquivo", args[1])
+			die("chat %s does not exist in the archive", args[1])
 		}
 		fmt.Printf("%s: mcp_denied=%d\n", args[1], v)
 	case "denied":
@@ -527,21 +527,21 @@ func cmdChat(ctx context.Context, cfg *config.Config, args []string) {
 			fmt.Println(j, t)
 			n++
 		}
-		fmt.Printf("%d chat(s) na lista de exclusão\n", n)
+		fmt.Printf("%d chat(s) on the deny list\n", n)
 	default:
-		die("uso: wa-mcp chat deny <jid> | allow <jid> | denied")
+		die("usage: wa-mcp chat deny <jid> | allow <jid> | denied")
 	}
 }
 
-// selftest-url: cria um ficheiro de teste no CAS e imprime uma URL assinada (Etapa 0, critério 4).
+// selftest-url: creates a test file in the CAS and prints a signed URL (Stage 0, criterion 4).
 func cmdSelftestURL(ctx context.Context, cfg *config.Config, args []string) {
 	fs := flag.NewFlagSet("selftest-url", flag.ExitOnError)
-	keyID := fs.String("key-id", "", "key_id (público) a que a URL fica ligada")
-	ttl := fs.Duration("ttl", 60*time.Second, "validade")
-	single := fs.Bool("single-use", false, "uso único")
+	keyID := fs.String("key-id", "", "key_id (public) the URL is bound to")
+	ttl := fs.Duration("ttl", 60*time.Second, "validity")
+	single := fs.Bool("single-use", false, "single use")
 	fs.Parse(args)
 	if *keyID == "" {
-		die("--key-id obrigatório")
+		die("--key-id is required")
 	}
 	content := []byte(strings.Repeat("wa-mcp selftest 0123456789\n", 4096)) // ~110 KiB
 	sum := sha256.Sum256(content)
@@ -563,11 +563,11 @@ func cmdSelftestURL(ctx context.Context, cfg *config.Config, args []string) {
 func cmdSelftestUpload(ctx context.Context, cfg *config.Config, args []string) {
 	fs := flag.NewFlagSet("selftest-upload", flag.ExitOnError)
 	keyID := fs.String("key-id", "", "key_id")
-	size := fs.Int64("size", 1024, "bytes esperados")
-	mimeT := fs.String("mime", "application/pdf", "content-type esperado")
+	size := fs.Int64("size", 1024, "expected bytes")
+	mimeT := fs.String("mime", "application/pdf", "expected content-type")
 	fs.Parse(args)
 	if *keyID == "" {
-		die("--key-id obrigatório")
+		die("--key-id is required")
 	}
 	db := openArchive(ctx, cfg)
 	b := make([]byte, 8)
@@ -583,12 +583,12 @@ func cmdSelftestUpload(ctx context.Context, cfg *config.Config, args []string) {
 	fmt.Printf("%s/u/%s?t=%s\nexpires=%s\n", strings.TrimRight(cfg.Server.PublicBaseURL, "/"), id, tok, exp.Format(time.RFC3339))
 }
 
-// cmdAudit: últimas tentativas de envio (send_audit). Por defeito sem pré-visualização do conteúdo.
-// Uso: wa-mcp audit [--n 20] [--preview]
+// cmdAudit: latest send attempts (send_audit). By default without a content preview.
+// Usage: wa-mcp audit [--n 20] [--preview]
 func cmdAudit(ctx context.Context, cfg *config.Config, args []string) {
 	fs := flag.NewFlagSet("audit", flag.ExitOnError)
-	n := fs.Int("n", 20, "linhas")
-	prev := fs.Bool("preview", false, "mostrar a pré-visualização (≤ 80 car.)")
+	n := fs.Int("n", 20, "lines")
+	prev := fs.Bool("preview", false, "show the preview (≤ 80 chars)")
 	fs.Parse(args)
 	db := openArchive(ctx, cfg)
 	defer db.Close()
@@ -607,7 +607,7 @@ func cmdAudit(ctx context.Context, cfg *config.Config, args []string) {
 		if !*prev {
 			pv = fmt.Sprintf("<%d car.>", len([]rune(pv)))
 		}
-		if len(to) > 8 { // nunca o número completo no terminal/logs
+		if len(to) > 8 { // never the full number in the terminal/logs
 			to = "…" + to[len(to)-8:]
 		}
 		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n", id, time.UnixMilli(ts).Format("2006-01-02 15:04:05"), key, tool, to, rk, ck, out, reason, ex, lat, pv)

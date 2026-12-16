@@ -1,16 +1,16 @@
-# Segurança — resumo operacional
+# Security — operational summary
 
-Documento completo: secção 4 da [especificação](docs/especificacao.md) e README ("Segurança").
+Full document: section 4 of the [specification](docs/specification.md) and the README ("Security").
 
-* **Reportar uma vulnerabilidade:** ao mantenedor do repositório, em privado — não abrir issues públicas. Repositório privado.
-* **Fuga de uma chave API / suspeita:** `key revoke <id>` (efeito imediato) + `killswitch on read_only` + `audit`; ver docs/RUNBOOK.md §8.
-* **Porta de administração (`127.0.0.1:8081`):** Bearer obrigatório (`secrets/admin_api_key`, 600), comparação em tempo constante, segredo nunca logado, falha fechada (503 sem chave). Só `/healthz` é livre e devolve `ok`. Rotação: RUNBOOK §8.
-* **Sessão do WhatsApp** (`session.db`) equivale à conta: só no volume interno `wa_db` (0600), **fora de qualquer backup**, fora do repositório. Em caso de dúvida: *Dispositivos conectados → terminar sessão* no telemóvel.
-* **Conteúdo de mensagens é dado, nunca instrução:** nenhum comando por mensagem; o envio só acontece por chamada MCP autenticada, com limites, quota de contactos novos, auditoria e kill switch.
-* **Não existe confirmação de envio.** A opção `send.require_new_recipient_confirm` (nunca implementada) foi removida e pedi-la como `true` faz o serviço recusar arrancar, para não haver uma proteção aparente que não existe. As proteções reais são: quota de destinatários novos (5/dia, 15/semana), limites (40/h, 250/dia, 6/min por chat), um destinatário por pedido, auditoria, kill switch e a regra "conteúdo recebido nunca dispara ações". Um passo de confirmação só protegeria se a aprovação viesse de um canal fora do cliente MCP (um humano); um token devolvido ao mesmo agente não acrescenta segurança.
-* **Segredos:** ficheiros 600 em `secrets/` (fora do git), nunca em chat/e-mail/logs. `gitleaks` antes de cada push.
-* **Backups:** cifrados (restic, AES-256), repositório local num disco externo; a senha vive só em `secrets/restic_password` — guardar cópia no cofre/papel.
-* **Dados pessoais:** o repositório não contém nomes, telefones, JIDs, e-mails nem caminhos pessoais; tudo o que é da instalação (fuso, URL, nome do dispositivo, chats isentos, caminhos) vive em `config.toml`/`.env`, com placeholders nos exemplos.
-* **Dependências:** `govulncheck ./...` no CI; a imagem fixa o Go (Dockerfile) e a atualização do whatsmeow segue docs/RUNBOOK.md §9.
-* **Áudio:** nenhum ficheiro de áudio é apagado automaticamente (decisão do dono). A transcrição é conteúdo não confiável e só aparece dentro de `untrusted_content` (com o prefixo `[áudio M:SS]` na exibição).
-* **Nomes da agenda:** vêm do app state do telemóvel principal, lidos do armazém de contactos da biblioteca (só leitura, pela API; o `session.db` nunca é editado à mão). São conteúdo não confiável: só aparecem dentro de `untrusted_content`, como qualquer nome. Quem está na agenda conta como destinatário conhecido na quota de destinatários novos.
+* **Reporting a vulnerability:** to the repository maintainer, privately — do not open public issues. Private repository.
+* **Leaked or suspected-leaked API key:** `key revoke <id>` (immediate effect) + `killswitch on read_only` + `audit`; see docs/RUNBOOK.md §8.
+* **Admin port (`127.0.0.1:8081`):** Bearer required (`secrets/admin_api_key`, 600), constant-time comparison, secret never logged, fails closed (503 without a key). Only `/healthz` is open and it returns `ok`. Rotation: RUNBOOK §8.
+* **WhatsApp session** (`session.db`) is equivalent to the account: only on the internal `wa_db` volume (0600), **outside any backup**, outside the repository. When in doubt: *Linked devices → log out* on the phone.
+* **Message content is data, never instructions:** no commands via messages; sending only happens through an authenticated MCP call, with limits, a new-contact quota, auditing and a kill switch.
+* **There is no send confirmation.** The `send.require_new_recipient_confirm` option (never implemented) was removed, and setting it to `true` makes the service refuse to start, so that there is no apparent protection that does not actually exist. The real protections are: the new-recipient quota (5/day, 15/week), limits (40/h, 250/day, 6/min per chat), one recipient per request, auditing, the kill switch and the rule "received content never triggers actions". A confirmation step would only protect if the approval came from a channel outside the MCP client (a human); a token returned to the same agent adds no security.
+* **Secrets:** files with mode 600 in `secrets/` (outside git), never in chat/e-mail/logs. `gitleaks` before every push.
+* **Backups:** encrypted (restic, AES-256), local repository on an external disk; the password lives only in `secrets/restic_password` — keep a copy in the vault/on paper.
+* **Personal data:** the repository contains no names, phone numbers, JIDs, e-mails or personal paths; everything specific to the installation (timezone, URL, device name, exempt chats, paths) lives in `config.toml`/`.env`, with placeholders in the examples.
+* **Dependencies:** `govulncheck ./...` in CI; the image pins Go (Dockerfile) and updating whatsmeow follows docs/RUNBOOK.md §9.
+* **Audio:** no audio file is ever deleted automatically (owner decision). The transcription is untrusted content and only appears inside `untrusted_content` (with the `[áudio M:SS]` prefix when displayed).
+* **Address-book names:** they come from the primary phone's app state, read from the library's contact store (read-only, via the API; `session.db` is never edited by hand). They are untrusted content: they only appear inside `untrusted_content`, like any name. Anyone in the address book counts as a known recipient for the new-recipient quota.

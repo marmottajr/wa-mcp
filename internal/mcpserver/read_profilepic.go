@@ -11,31 +11,31 @@ import (
 	"wa-mcp/internal/send"
 )
 
-// get_profile_picture (escopo `read`): foto de perfil de um contacto ou grupo, pedida ao WhatsApp
-// (só leitura) e devolvida INLINE em base64. A URL do CDN nunca é devolvida. Guardas: lista de exclusão,
-// kill switch em halt, cache de 5 min, pedido único por chave e limite por hora (ver internal/profilepic).
+// get_profile_picture (scope `read`): profile picture of a contact or group, requested from WhatsApp
+// (read-only) and returned INLINE as base64. The CDN URL is never returned. Guards: exclusion list,
+// kill switch in halt, 5 min cache, single request per key and hourly limit (see internal/profilepic).
 
 type GetProfilePictureIn struct {
-	JID     string `json:"jid,omitempty" jsonschema:"JID do contacto (…@s.whatsapp.net ou …@lid) ou do grupo (…@g.us); exatamente um de jid ou phone"`
-	Phone   string `json:"phone,omitempty" jsonschema:"alternativa ao jid: telefone E.164 (+<cc><número>) ou só dígitos com o código do país"`
-	Preview bool   `json:"preview,omitempty" jsonschema:"true = miniatura (pequena); padrão false = alta resolução (se passar do limite inline → media_too_large: repita com preview=true)"`
+	JID     string `json:"jid,omitempty" jsonschema:"contact JID (…@s.whatsapp.net or …@lid) or group JID (…@g.us); exactly one of jid or phone"`
+	Phone   string `json:"phone,omitempty" jsonschema:"alternative to jid: E.164 phone (+<cc><number>) or digits only including the country code"`
+	Preview bool   `json:"preview,omitempty" jsonschema:"true = thumbnail (small); default false = high resolution (if it exceeds the inline limit → media_too_large: retry with preview=true)"`
 }
 
 type GetProfilePictureOut struct {
 	Notice      string `json:"notice"`
 	JID         string `json:"jid"`
 	HasPicture  bool   `json:"has_picture"`
-	Reason      string `json:"reason,omitempty" jsonschema:"só quando has_picture=false: not_set (sem foto) | unauthorized (a privacidade esconde a foto ao dono)"`
+	Reason      string `json:"reason,omitempty" jsonschema:"only when has_picture=false: not_set (no picture) | unauthorized (privacy hides the picture from the owner)"`
 	Preview     bool   `json:"preview"`
 	PictureID   string `json:"picture_id,omitempty"`
-	MIME        string `json:"mime,omitempty" jsonschema:"detetado pelo conteúdo: image/jpeg | image/png | image/webp"`
+	MIME        string `json:"mime,omitempty" jsonschema:"detected from the content: image/jpeg | image/png | image/webp"`
 	SizeBytes   int64  `json:"size_bytes,omitempty"`
 	SHA256      string `json:"sha256,omitempty"`
-	ImageBase64 string `json:"image_base64,omitempty" jsonschema:"bytes da imagem em base64 (padrão), como data_base64 em get_media"`
-	Cached      bool   `json:"cached" jsonschema:"true se veio do cache em memória (≤ 5 min), sem nova chamada ao WhatsApp"`
+	ImageBase64 string `json:"image_base64,omitempty" jsonschema:"image bytes in base64 (standard), like data_base64 in get_media"`
+	Cached      bool   `json:"cached" jsonschema:"true if it came from the in-memory cache (≤ 5 min), without a new call to WhatsApp"`
 }
 
-// profilePicTarget: valida a entrada e devolve o JID canónico (contacto PN/LID sem dispositivo, ou grupo).
+// profilePicTarget: validates the input and returns the canonical JID (PN/LID contact without device, or group).
 func profilePicTarget(in GetProfilePictureIn) (string, bool) {
 	j, p := strings.TrimSpace(in.JID), strings.TrimSpace(in.Phone)
 	if (j == "") == (p == "") {
@@ -55,7 +55,7 @@ func profilePicTarget(in GetProfilePictureIn) (string, bool) {
 	return "", false
 }
 
-// profilePicDenied: o alvo (ou outro JID da mesma pessoa: PN↔LID, identidade) está na lista de exclusão.
+// profilePicDenied: the target (or another JID of the same person: PN↔LID, identity) is on the exclusion list.
 func profilePicDenied(ctx context.Context, d *Deps, jid string) (bool, error) {
 	var n int
 	err := d.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM chats WHERE mcp_denied=1 AND (jid=?
@@ -67,11 +67,11 @@ func profilePicDenied(ctx context.Context, d *Deps, jid string) (bool, error) {
 
 func registerProfilePic(s *mcp.Server, d *Deps) {
 	addTool(s, d, "get_profile_picture",
-		"Foto de perfil de um contacto (jid @s.whatsapp.net/@lid ou phone E.164) ou de um grupo (@g.us), pedida ao WhatsApp (só leitura; nada é enviado). "+
-			"Devolve a imagem INLINE em image_base64 (JPEG/PNG/WebP validado pelo conteúdo), com mime, size_bytes, sha256 e picture_id; nunca devolve URLs do WhatsApp. "+
-			"Sem foto ou foto escondida pela privacidade: has_picture=false com reason not_set|unauthorized (não é erro). "+
-			"Alta resolução por defeito; se passar do limite inline (media_too_large) use preview=true (miniatura). "+
-			"Cache de 5 min por (jid, preview) e limite de chamadas ao WhatsApp por hora (rate_limited com retry_after_s). Chats na lista de exclusão → chat_denied.",
+		"Profile picture of a contact (jid @s.whatsapp.net/@lid or E.164 phone) or of a group (@g.us), fetched from WhatsApp (read-only; nothing is sent). "+
+			"Returns the image INLINE in image_base64 (JPEG/PNG/WebP validated by content), with mime, size_bytes, sha256 and picture_id; never returns WhatsApp URLs. "+
+			"No picture, or picture hidden by privacy: has_picture=false with reason not_set|unauthorized (not an error). "+
+			"High resolution by default; if it exceeds the inline limit (media_too_large) use preview=true (thumbnail). "+
+			"5-min cache per (jid, preview) and an hourly limit on calls to WhatsApp (rate_limited with retry_after_s). Chats on the exclusion list → chat_denied.",
 		"read", func(ctx context.Context, in GetProfilePictureIn) (GetProfilePictureOut, string) {
 			out := GetProfilePictureOut{Notice: contract.UntrustedNotice, Preview: in.Preview}
 			jid, ok := profilePicTarget(in)
@@ -91,7 +91,7 @@ func registerProfilePic(s *mcp.Server, d *Deps) {
 				if err != nil {
 					return out, "internal"
 				}
-				if ks.State == "halt" { // read_only bloqueia só escritas; halt corta qualquer tráfego para o WhatsApp
+				if ks.State == "halt" { // read_only only blocks writes; halt cuts any traffic to WhatsApp
 					setErr(ctx, 0, map[string]any{"state": ks.State})
 					return out, "kill_switch_active"
 				}

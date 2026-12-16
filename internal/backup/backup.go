@@ -1,6 +1,6 @@
-// Package backup: snapshot consistente do archive.db (VACUUM INTO, nunca cópia do WAL vivo), restauro e
-// verificação. O restic (no anfitrião, em contentor) copia depois os ficheiros .db.zst + manifesto,
-// a média (CAS) e o bruto. session.db NUNCA entra aqui (equivale à conta).
+// Package backup: consistent snapshot of archive.db (VACUUM INTO, never a copy of the live WAL), restore and
+// verification. restic (on the host, in a container) then copies the .db.zst files + manifest,
+// the media (CAS) and the raw data. session.db is NEVER included here (it is equivalent to the account).
 package backup
 
 import (
@@ -28,7 +28,7 @@ import (
 
 type Manifest struct {
 	Created       string           `json:"created_utc"`
-	File          string           `json:"file"` // archive-AAAAMMDD-HHMMSS.db.zst
+	File          string           `json:"file"` // archive-YYYYMMDD-HHMMSS.db.zst
 	SchemaVersion int              `json:"schema_version"`
 	DBBytes       int64            `json:"db_bytes"`
 	DBSHA256      string           `json:"db_sha256"`
@@ -41,8 +41,8 @@ type Manifest struct {
 
 var snapRe = regexp.MustCompile(`^archive-\d{8}-\d{6}\.db\.zst$`)
 
-// Snapshot: VACUUM INTO (leitura consistente com o serviço a escrever) → integrity_check → contagens →
-// zstd → manifesto. Só escreve em outDir. keep>0: mantém os N snapshots mais recentes (só ficheiros archive-*).
+// Snapshot: VACUUM INTO (consistent read while the service is writing) → integrity_check → counts →
+// zstd → manifest. Only writes to outDir. keep>0: keeps the N most recent snapshots (archive-* files only).
 func Snapshot(ctx context.Context, live *sql.DB, outDir string, keep int, now time.Time) (*Manifest, error) {
 	if err := os.MkdirAll(outDir, 0o700); err != nil {
 		return nil, err
@@ -61,7 +61,7 @@ func Snapshot(ctx context.Context, live *sql.DB, outDir string, keep int, now ti
 	m := &Manifest{Created: now.UTC().Format(time.RFC3339), File: "archive-" + stamp + ".db.zst", Tables: map[string]int64{}}
 	if m.IntegrityOK, err = integrity(ctx, cp); err != nil || !m.IntegrityOK {
 		cp.Close()
-		return nil, fmt.Errorf("integrity_check falhou na cópia: %v", err)
+		return nil, fmt.Errorf("integrity_check failed on the copy: %v", err)
 	}
 	_ = cp.QueryRowContext(ctx, `SELECT COALESCE(MAX(version),0) FROM schema_migrations`).Scan(&m.SchemaVersion)
 	if m.Tables, err = TableCounts(ctx, cp); err != nil {
@@ -69,7 +69,7 @@ func Snapshot(ctx context.Context, live *sql.DB, outDir string, keep int, now ti
 		return nil, err
 	}
 	_ = cp.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq),0) FROM events_feed`).Scan(&m.MaxFeedSeq)
-	// fecha e faz checkpoint para o ficheiro ficar completo (VACUUM INTO já o escreve sem WAL)
+	// close and checkpoint so the file is complete (VACUUM INTO already writes it without WAL)
 	_, _ = cp.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
 	cp.Close()
 	_ = os.Remove(tmp + "-wal")
@@ -152,7 +152,7 @@ func writeFileSync(path string, b []byte) error {
 	return f.Close()
 }
 
-// prune apaga só archive-*.db.zst e o manifesto correspondente, mantendo os `keep` mais recentes.
+// prune deletes only archive-*.db.zst and the matching manifest, keeping the `keep` most recent.
 func prune(dir string, keep int) {
 	es, _ := os.ReadDir(dir)
 	var names []string
@@ -187,7 +187,7 @@ func integrity(ctx context.Context, db *sql.DB) (bool, error) {
 	return ok && n > 0, rows.Err()
 }
 
-// TableCounts: contagem de linhas de todas as tabelas (inclui as sombra do FTS5, que também têm de coincidir).
+// TableCounts: row counts for all tables (includes the FTS5 shadow tables, which must also match).
 func TableCounts(ctx context.Context, db *sql.DB) (map[string]int64, error) {
 	rows, err := db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
 	if err != nil {
@@ -204,23 +204,23 @@ func TableCounts(ctx context.Context, db *sql.DB) (map[string]int64, error) {
 	for _, n := range names {
 		var c int64
 		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM "`+strings.ReplaceAll(n, `"`, ``)+`"`).Scan(&c); err != nil {
-			return nil, fmt.Errorf("contar %s: %w", n, err)
+			return nil, fmt.Errorf("count %s: %w", n, err)
 		}
 		out[n] = c
 	}
 	return out, nil
 }
 
-// Restore: descomprime para `to` (que não pode existir), validando sha256 (se houver manifesto) e integrity_check.
+// Restore: decompresses to `to` (which must not exist), validating sha256 (if there is a manifest) and integrity_check.
 func Restore(ctx context.Context, from, to string) (*Manifest, error) {
 	if _, err := os.Stat(to); err == nil {
-		return nil, fmt.Errorf("o destino %s já existe: recusado (apague-o conscientemente antes)", to)
+		return nil, fmt.Errorf("destination %s already exists: refused (delete it deliberately first)", to)
 	}
 	var m *Manifest
 	if b, err := os.ReadFile(strings.TrimSuffix(from, ".db.zst") + ".manifest.json"); err == nil {
 		m = &Manifest{}
 		if err := json.Unmarshal(b, m); err != nil {
-			return nil, fmt.Errorf("manifesto ilegível: %w", err)
+			return nil, fmt.Errorf("unreadable manifest: %w", err)
 		}
 	}
 	in, err := os.Open(from)
@@ -255,7 +255,7 @@ func Restore(ctx context.Context, from, to string) (*Manifest, error) {
 	if m != nil {
 		if hex.EncodeToString(zh.Sum(nil)) != m.ZstSHA256 || hex.EncodeToString(dh.Sum(nil)) != m.DBSHA256 {
 			os.Remove(tmp)
-			return nil, errors.New("sha256 não coincide com o manifesto (backup corrompido?)")
+			return nil, errors.New("sha256 does not match the manifest (corrupted backup?)")
 		}
 	}
 	db, err := sqlite.OpenArchive(tmp)
@@ -268,7 +268,7 @@ func Restore(ctx context.Context, from, to string) (*Manifest, error) {
 	db.Close()
 	if err != nil || !ok {
 		os.Remove(tmp)
-		return nil, fmt.Errorf("integrity_check falhou: %v", err)
+		return nil, fmt.Errorf("integrity_check failed: %v", err)
 	}
 	_ = os.Remove(tmp + "-wal")
 	_ = os.Remove(tmp + "-shm")
@@ -293,9 +293,9 @@ type VerifyReport struct {
 	OK             bool     `json:"ok"`
 }
 
-// Verify: integrity_check, contagens por tabela == manifesto, FTS (integrity-check + `fts` pesquisas com hits),
-// events_feed coerente e amostra aleatória de ficheiros de média com SHA-256 == nome do CAS.
-// Nunca imprime conteúdo (as pesquisas usam palavras tiradas do próprio arquivo e só contam resultados).
+// Verify: integrity_check, per-table counts == manifest, FTS (integrity-check + `fts` searches with hits),
+// consistent events_feed and a random sample of media files with SHA-256 == CAS name.
+// Never prints content (the searches use words taken from the archive itself and only count results).
 func Verify(ctx context.Context, dbPath, mediaDir string, m *Manifest, sample, ftsN int) (*VerifyReport, error) {
 	db, err := sqlite.OpenArchive(dbPath)
 	if err != nil {
@@ -324,11 +324,11 @@ func Verify(ctx context.Context, dbPath, mediaDir string, m *Manifest, sample, f
 	} else {
 		r.FeedSeqOK = true
 	}
-	// FTS5: verificação interna + pesquisas reais
+	// FTS5: internal check + real searches
 	_, ferr := db.ExecContext(ctx, `INSERT INTO messages_fts(messages_fts) VALUES('integrity-check')`)
 	r.FTSIntegrityOK = ferr == nil
 	r.FTSQueries, r.FTSHits = ftsProbe(ctx, db, ftsN)
-	// média
+	// media
 	if mediaDir != "" && sample > 0 {
 		rows, err := db.QueryContext(ctx, `SELECT sha256, rel_path FROM media_files ORDER BY random() LIMIT ?`, sample)
 		if err != nil {
@@ -375,7 +375,7 @@ func fileSHA(p string) (string, error) {
 
 var wordRe = regexp.MustCompile(`[\p{L}]{6,}`)
 
-// ftsProbe escolhe n mensagens ao acaso e pesquisa uma palavra delas no índice FTS; deve haver ≥ 1 resultado.
+// ftsProbe picks n random messages and searches the FTS index for one of their words; there must be ≥ 1 result.
 func ftsProbe(ctx context.Context, db *sql.DB, n int) (queries, hits int) {
 	var max int64
 	_ = db.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0) FROM messages`).Scan(&max)

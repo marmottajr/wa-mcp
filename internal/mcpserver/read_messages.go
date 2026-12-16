@@ -37,18 +37,18 @@ func typeFilter(types []string, col string) (string, []any, bool) {
 }
 
 type ListMessagesIn struct {
-	ChatJID          string   `json:"chat_jid" jsonschema:"JID exato do chat (de list_chats/search_contacts)"`
-	Limit            int      `json:"limit,omitempty" jsonschema:"padrão 50, máximo 200"`
-	Cursor           string   `json:"cursor,omitempty" jsonschema:"next_cursor da página anterior"`
-	Order            string   `json:"order,omitempty" jsonschema:"desc (padrão, mais recentes primeiro) ou asc"`
-	Since            string   `json:"since,omitempty" jsonschema:"ISO-8601 com offset ou epoch ms"`
-	Until            string   `json:"until,omitempty" jsonschema:"ISO-8601 com offset ou epoch ms"`
+	ChatJID          string   `json:"chat_jid" jsonschema:"exact chat JID (from list_chats/search_contacts)"`
+	Limit            int      `json:"limit,omitempty" jsonschema:"default 50, max 200"`
+	Cursor           string   `json:"cursor,omitempty" jsonschema:"next_cursor from the previous page"`
+	Order            string   `json:"order,omitempty" jsonschema:"desc (default, newest first) or asc"`
+	Since            string   `json:"since,omitempty" jsonschema:"ISO-8601 with offset or epoch ms"`
+	Until            string   `json:"until,omitempty" jsonschema:"ISO-8601 with offset or epoch ms"`
 	SenderJID        string   `json:"sender_jid,omitempty"`
 	FromMe           *bool    `json:"from_me,omitempty"`
-	Types            []string `json:"types,omitempty" jsonschema:"ex. [image video] ou [ptt audio]"`
+	Types            []string `json:"types,omitempty" jsonschema:"e.g. [image video] or [ptt audio]"`
 	HasMedia         *bool    `json:"has_media,omitempty"`
-	TextContains     string   `json:"text_contains,omitempty" jsonschema:"filtro simples por substring"`
-	IncludeRevoked   *bool    `json:"include_revoked,omitempty" jsonschema:"padrão true"`
+	TextContains     string   `json:"text_contains,omitempty" jsonschema:"simple substring filter"`
+	IncludeRevoked   *bool    `json:"include_revoked,omitempty" jsonschema:"default true"`
 	IncludeRevisions bool     `json:"include_revisions,omitempty"`
 }
 
@@ -89,8 +89,8 @@ type GetMessageOut struct {
 
 type ContextIn struct {
 	MessageRefIn
-	Before int `json:"before,omitempty" jsonschema:"padrão 10, máximo 50"`
-	After  int `json:"after,omitempty" jsonschema:"padrão 10, máximo 50"`
+	Before int `json:"before,omitempty" jsonschema:"default 10, max 50"`
+	After  int `json:"after,omitempty" jsonschema:"default 10, max 50"`
 }
 
 type ContextOut struct {
@@ -102,7 +102,7 @@ type ContextOut struct {
 
 func registerMessages(s *mcp.Server, d *Deps) {
 	addTool(s, d, "list_messages",
-		"Lê as mensagens de um chat com paginação (cursor) e filtros (intervalo, remetente, tipos, média, substring). Ferramenta base de leitura. Para pesquisa por palavras use search_messages.",
+		"Reads a chat's messages with pagination (cursor) and filters (range, sender, types, media, substring). The basic read tool. For word search use search_messages.",
 		"read", func(ctx context.Context, in ListMessagesIn) (ListMessagesOut, string) {
 			out := ListMessagesOut{Notice: contract.UntrustedNotice, Messages: []contract.Message{}}
 			chatID, code := chatByJID(ctx, d.DB, in.ChatJID)
@@ -191,7 +191,7 @@ func registerMessages(s *mcp.Server, d *Deps) {
 		})
 
 	addTool(s, d, "get_message",
-		"Uma mensagem pelo ref (ou chat_jid + message_id), com revisões (edições) e recibos opcionais.",
+		"One message by ref (or chat_jid + message_id), with revisions (edits) and optional receipts.",
 		"read", func(ctx context.Context, in GetMessageIn) (GetMessageOut, string) {
 			out := GetMessageOut{Notice: contract.UntrustedNotice}
 			id, code := resolveMsg(ctx, d.DB, in.MessageRefIn)
@@ -237,7 +237,7 @@ func registerMessages(s *mcp.Server, d *Deps) {
 		})
 
 	addTool(s, d, "get_message_context",
-		"Mensagens à volta de uma mensagem (antes e depois, ordem cronológica) no mesmo chat.",
+		"Messages around a message (before and after, chronological order) in the same chat.",
 		"read", func(ctx context.Context, in ContextIn) (ContextOut, string) {
 			out := ContextOut{Notice: contract.UntrustedNotice, Before: []contract.Message{}, After: []contract.Message{}}
 			id, code := resolveMsg(ctx, d.DB, in.MessageRefIn)

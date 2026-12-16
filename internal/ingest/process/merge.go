@@ -2,8 +2,8 @@ package process
 
 import "strings"
 
-// addMapping regista LID↔PN. Se é novo, funde imediatamente o que existia com o LID no número
-// (chats, remetentes, reações, recibos, participantes, identidades).
+// addMapping records LID↔PN. If it is new, it immediately merges whatever existed under the LID into the number
+// (chats, senders, reactions, receipts, participants, identities).
 func (t *txn) addMapping(lid, pn, source string) error {
 	if !strings.HasSuffix(lid, "@lid") || !strings.HasSuffix(pn, "@s.whatsapp.net") {
 		return nil
@@ -18,7 +18,7 @@ func (t *txn) addMapping(lid, pn, source string) error {
 	if n, _ := r.RowsAffected(); n == 0 {
 		return nil
 	}
-	// só funde se este é o mapeamento canónico do LID (o mais antigo)
+	// only merge if this is the canonical mapping of the LID (the oldest one)
 	if t.canon(lid) != pn {
 		return nil
 	}
@@ -30,7 +30,7 @@ func (t *txn) merge(lid, pn string) error {
 	if err != nil {
 		return err
 	}
-	// identidades
+	// identities
 	if lidIdn, ok, _ := t.i64(`SELECT identity_id FROM jids WHERE jid=?`, lid); ok && lidIdn != pnIdn && pnIdn != 0 {
 		if _, err := t.Exec(`INSERT OR IGNORE INTO contact_names (identity_id, source, name, first_seen_ts, last_seen_ts)
 			SELECT ?, source, name, first_seen_ts, last_seen_ts FROM contact_names WHERE identity_id=?`, pnIdn, lidIdn); err != nil {
@@ -46,7 +46,7 @@ func (t *txn) merge(lid, pn string) error {
 			return err
 		}
 	}
-	// chat DM do LID
+	// DM chat of the LID
 	lidChat, hasLid, _ := t.i64(`SELECT id FROM chats WHERE jid=?`, lid)
 	if hasLid {
 		pnChat, hasPN, _ := t.i64(`SELECT id FROM chats WHERE jid=?`, pn)
@@ -60,7 +60,7 @@ func (t *txn) merge(lid, pn string) error {
 			}
 		}
 	}
-	// remetente LID em qualquer chat (grupos): apagar duplicados que já existam com o PN, mover o resto
+	// LID sender in any chat (groups): delete duplicates that already exist with the PN, move the rest
 	if err := t.dropDuplicatesSender(lid, pn); err != nil {
 		return err
 	}
@@ -76,7 +76,7 @@ func (t *txn) merge(lid, pn string) error {
 	if _, err := t.Exec(`DELETE FROM message_mentions WHERE jid=?`, lid); err != nil {
 		return err
 	}
-	// reações: a mais recente ganha
+	// reactions: the most recent one wins
 	if _, err := t.Exec(`DELETE FROM reactions WHERE reactor_jid=? AND EXISTS (SELECT 1 FROM reactions r2 WHERE r2.message_id=reactions.message_id AND r2.reactor_jid=? AND r2.ts >= reactions.ts)`, lid, pn); err != nil {
 		return err
 	}
@@ -101,12 +101,12 @@ func (t *txn) merge(lid, pn string) error {
 	if _, err := t.Exec(`UPDATE events_feed SET actor_jid=? WHERE actor_jid=?`, pn, lid); err != nil {
 		return err
 	}
-	// mutações pendentes dirigidas ao chat LID
+	// pending mutations addressed to the LID chat
 	_, err = t.Exec(`UPDATE pending_mutations SET target_chat_jid=? WHERE target_chat_jid=?`, pn, lid)
 	if err != nil {
 		return err
 	}
-	// pendentes que agora encontram a mensagem
+	// pending ones that now find their message
 	rows, err := t.Query(`SELECT DISTINCT target_wa_id FROM pending_mutations WHERE target_chat_jid=?`, pn)
 	if err != nil {
 		return err
@@ -123,11 +123,11 @@ func (t *txn) merge(lid, pn string) error {
 			return err
 		}
 	}
-	// nome a mostrar da identidade fundida (agenda > comercial > push), com as mensagens já no PN
+	// display name of the merged identity (address book > business > push), with the messages already on the PN
 	return t.recomputeDisplay(pnIdn)
 }
 
-// dropDuplicatesSender: mensagens com remetente LID que já existem com o remetente PN no mesmo chat.
+// dropDuplicatesSender: messages with a LID sender that already exist with the PN sender in the same chat.
 func (t *txn) dropDuplicatesSender(lid, pn string) error {
 	rows, err := t.Query(`SELECT m.id, m2.id FROM messages m JOIN messages m2 ON m2.chat_id=m.chat_id AND m2.wa_message_id=m.wa_message_id AND m2.sender_jid=?
 		WHERE m.sender_jid=?`, pn, lid)
@@ -150,9 +150,9 @@ func (t *txn) dropDuplicatesSender(lid, pn string) error {
 	return nil
 }
 
-// moveChat funde o chat `from` (LID) no `to` (PN).
+// moveChat merges chat `from` (LID) into `to` (PN).
 func (t *txn) moveChat(from, to int64) error {
-	// duplicados (mesmo wa id nos dois chats): fica a do chat PN
+	// duplicates (same wa id in both chats): the one in the PN chat is kept
 	rows, err := t.Query(`SELECT m.id, m2.id FROM messages m JOIN messages m2 ON m2.chat_id=? AND m2.wa_message_id=m.wa_message_id WHERE m.chat_id=?`, to, from)
 	if err != nil {
 		return err
@@ -194,7 +194,7 @@ func (t *txn) moveChat(from, to int64) error {
 	return nil
 }
 
-// deleteMessage remove uma cópia duplicada (os filhos úteis passam para `keep`).
+// deleteMessage removes a duplicate copy (the useful children move to `keep`).
 func (t *txn) deleteMessage(id, keep int64) error {
 	stmts := []string{
 		`UPDATE OR IGNORE reactions SET message_id=?2 WHERE message_id=?1`,

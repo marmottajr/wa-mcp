@@ -50,7 +50,7 @@ type StatsOut struct {
 
 type BackfillIn struct {
 	ChatJID string `json:"chat_jid"`
-	Count   int    `json:"count,omitempty" jsonschema:"padrão 50, máximo 100"`
+	Count   int    `json:"count,omitempty" jsonschema:"default 50, max 100"`
 }
 
 type BackfillOut struct {
@@ -85,7 +85,7 @@ func (b *backfillLimiter) allow() bool {
 
 func registerStats(s *mcp.Server, d *Deps) {
 	addTool(s, d, "get_archive_stats",
-		"Cobertura do arquivo: totais de mensagens, chats, contactos, média (por estado) e transcrições, datas extremas; opcionalmente de um chat.",
+		"Archive coverage: totals of messages, chats, contacts, media (by state) and transcriptions, earliest/latest dates; optionally for one chat.",
 		"read", func(ctx context.Context, in StatsIn) (StatsOut, string) {
 			var out StatsOut
 			den := `JOIN chats c ON c.id=m.chat_id AND c.mcp_denied=0`
@@ -122,7 +122,7 @@ func registerStats(s *mcp.Server, d *Deps) {
 
 func registerBackfill(s *mcp.Server, d *Deps) {
 	addTool(s, d, "request_history_backfill",
-		"Pede ao telemóvel mensagens mais antigas de um chat (assíncrono; podem chegar em segundos/minutos ou não chegar). Limite: 1 pedido por minuto, 20 por dia. Desligada por defeito.",
+		"Asks the phone for older messages of a chat (asynchronous; they may arrive in seconds/minutes or not at all). Limit: 1 request per minute, 20 per day. Disabled by default.",
 		"read", func(ctx context.Context, in BackfillIn) (BackfillOut, string) {
 			out := BackfillOut{}
 			if d.Backfill == nil {
@@ -139,6 +139,6 @@ func registerBackfill(s *mcp.Server, d *Deps) {
 			if code != "" {
 				return out, code
 			}
-			return BackfillOut{Requested: true, AnchorRef: ref, Note: "As mensagens chegam em segundos/minutos se o telemóvel estiver online; não há garantia."}, ""
+			return BackfillOut{Requested: true, AnchorRef: ref, Note: "Messages arrive within seconds/minutes if the phone is online; there is no guarantee."}, ""
 		})
 }

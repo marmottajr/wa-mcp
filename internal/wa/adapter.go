@@ -1,8 +1,8 @@
-// Package wa define a camada WAAdapter (§1.4): o resto do sistema nunca importa a biblioteca.
+// Package wa defines the WAAdapter layer (§1.4): the rest of the system never imports the library.
 //
-// NOTA DE DESENHO (Etapa 1): esta interface NÃO tem métodos de envio de mensagens.
-// Garante estruturalmente o critério "zero mensagens enviadas" até à Etapa 4, onde
-// um SendAdapter separado será introduzido atrás das guardas de internal/send.
+// DESIGN NOTE (Stage 1): this interface has NO message-sending methods.
+// It structurally guarantees the "zero messages sent" criterion until Stage 4, where
+// a separate SendAdapter will be introduced behind the guards of internal/send.
 package wa
 
 import (
@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// EventKind — eventos canónicos (independentes da biblioteca).
+// EventKind — canonical events (independent of the library).
 type EventKind string
 
 const (
@@ -30,23 +30,23 @@ const (
 	EvUndecryptable     EventKind = "undecryptable"
 	EvReceipt           EventKind = "receipt"
 	EvHistorySync       EventKind = "history_sync"
-	EvOther             EventKind = "other" // gravado em raw_events com o tipo original
+	EvOther             EventKind = "other" // stored in raw_events with the original type
 )
 
-// Event — envelope canónico. Payload é o evento serializado (formato em PayloadFormat).
+// Event — canonical envelope. Payload is the serialised event (format in PayloadFormat).
 type Event struct {
 	Kind          EventKind
-	Subtype       string // nome do tipo original (ex.: "events.GroupInfo")
+	Subtype       string // name of the original type (e.g. "events.GroupInfo")
 	WAMessageID   string
 	ChatJID       string
 	SenderJID     string
 	EventTS       time.Time
-	Payload       []byte // serializado (não comprimido); a ingestão comprime
+	Payload       []byte // serialised (not compressed); ingestion compresses it
 	PayloadFormat string
-	Detail        string // motivo/código (sem conteúdo de mensagens)
-	IsLogout      bool   // ConnectFailure com código de logout
+	Detail        string // reason/code (no message content)
+	IsLogout      bool   // ConnectFailure with a logout code
 	BanExpire     time.Duration
-	LastSuccess   time.Time // KeepAliveTimeout: último keepalive que obteve resposta
+	LastSuccess   time.Time // KeepAliveTimeout: last keepalive that got a response
 	// History sync
 	HistoryType     string
 	HistoryChunk    int
@@ -54,16 +54,16 @@ type Event struct {
 	HistoryConvs    int
 	HistoryMsgs     int
 	AppStateName    string
-	// DedupeSuffix distingue eventos de mensagem com o mesmo id mas conteúdo diferente (chave de remetente vs. conteúdo).
+	// DedupeSuffix distinguishes message events with the same id but different content (sender key vs. content).
 	DedupeSuffix string
 }
 
-// Handler é chamado de forma SÍNCRONA; o adapter só confirma (ack) ao WhatsApp depois de
-// o handler devolver (SynchronousAck) → o evento está gravado antes do ack (sem perdas).
+// Handler is called SYNCHRONOUSLY; the adapter only acknowledges (ack) to WhatsApp after
+// the handler returns (SynchronousAck) → the event is stored before the ack (no losses).
 type Handler func(ctx context.Context, ev Event) error
 
 type QRItem struct {
-	Code    string // conteúdo do QR (não é segredo duradouro, mas equivale a posse da conta enquanto válido)
+	Code    string // QR content (not a long-lived secret, but equivalent to owning the account while valid)
 	Timeout time.Duration
 	Event   string // "code" | "success" | "timeout" | "error" | ...
 }
@@ -72,9 +72,9 @@ type Adapter interface {
 	IsPaired() bool
 	OwnJID() string
 	SetHandler(h Handler)
-	// StartPairing inicia o emparelhamento por QR. O canal emite códigos até sucesso/timeout.
+	// StartPairing starts QR pairing. The channel emits codes until success/timeout.
 	StartPairing(ctx context.Context) (<-chan QRItem, error)
-	// PairPhone pede código de 8 caracteres (alternativa ao QR); exige StartPairing ativo.
+	// PairPhone requests an 8-character code (alternative to QR); requires an active StartPairing.
 	PairPhone(ctx context.Context, phoneE164 string) (string, error)
 	Connect(ctx context.Context) error
 	Disconnect()
@@ -84,9 +84,9 @@ type Adapter interface {
 	Close() error
 }
 
-// MediaClient — operações de média e metadados usadas pelos workers da Etapa 2.
-// Continua sem qualquer método de envio de MENSAGENS (o pedido de media retry é um recibo de
-// protocolo para o telemóvel voltar a carregar a média; não aparece a ninguém).
+// MediaClient — media and metadata operations used by the Stage 2 workers.
+// Still has no MESSAGE-sending method at all (the media retry request is a protocol
+// receipt asking the phone to re-upload the media; it is not shown to anyone).
 type MediaClient interface {
 	DownloadMedia(ctx context.Context, ref MediaDownloadRef) ([]byte, error)
 	SendMediaRetry(ctx context.Context, ref MediaDownloadRef) error
@@ -95,14 +95,14 @@ type MediaClient interface {
 	IsConnected() bool
 }
 
-// Erros canónicos de download.
+// Canonical download errors.
 type MediaError string
 
 func (e MediaError) Error() string { return string(e) }
 
 const (
-	ErrMediaGone        MediaError = "media_gone"         // 403/404/410 no CDN → media retry
-	ErrMediaCorrupt     MediaError = "media_corrupt"      // hash/MAC inválido
-	ErrMediaNotOnPhone  MediaError = "media_not_on_phone" // resposta do media retry: já não existe
-	ErrMediaNoReference MediaError = "media_no_reference" // sem direct_path/media_key
+	ErrMediaGone        MediaError = "media_gone"         // 403/404/410 on the CDN → media retry
+	ErrMediaCorrupt     MediaError = "media_corrupt"      // invalid hash/MAC
+	ErrMediaNotOnPhone  MediaError = "media_not_on_phone" // media retry response: no longer exists
+	ErrMediaNoReference MediaError = "media_no_reference" // no direct_path/media_key
 )

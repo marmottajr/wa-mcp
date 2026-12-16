@@ -1,13 +1,13 @@
-// Package webhook (Etapa 2c): entrega os eventos da webhook_outbox por POST JSON assinado.
+// Package webhook (Stage 2c): delivers the webhook_outbox events via signed JSON POST.
 //
-//	X-WA-MCP-Timestamp: <unix segundos>
-//	X-WA-MCP-Signature: sha256=<hex HMAC-SHA256(segredo, "<timestamp>.<corpo>")>
-//	X-Hub-Signature-256: sha256=<hex HMAC-SHA256(segredo, corpo cru)>  (padrão GitHub, sem timestamp)
-//	X-WA-MCP-Delivery:  <delivery_id> (estável entre tentativas → idempotência no recetor)
+//	X-WA-MCP-Timestamp: <unix seconds>
+//	X-WA-MCP-Signature: sha256=<hex HMAC-SHA256(secret, "<timestamp>.<body>")>
+//	X-Hub-Signature-256: sha256=<hex HMAC-SHA256(secret, raw body)>  (GitHub convention, no timestamp)
+//	X-WA-MCP-Delivery:  <delivery_id> (stable across attempts → idempotency at the receiver)
 //
-// Retry com backoff exponencial até MaxAttempts; depois 'failed' (fica na tabela para auditoria).
-// Sem URL configurado o worker não arranca e nada é enfileirado (Etapa 2c desligada).
-// Erros guardados nunca incluem conteúdo de mensagens (só estado HTTP / erro de rede).
+// Retry with exponential backoff up to MaxAttempts; then 'failed' (stays in the table for auditing).
+// With no URL configured the worker does not start and nothing is enqueued (Stage 2c disabled).
+// Stored errors never include message content (only HTTP status / network error).
 package webhook
 
 import (
@@ -82,7 +82,7 @@ func (w *Worker) Stats() map[string]any {
 	return map[string]any{"delivered": w.stats.delivered, "failed": w.stats.failed, "attempts": w.stats.attempts, "last_error": w.last}
 }
 
-// Sign devolve o valor do cabeçalho X-WA-MCP-Signature (HMAC sobre "<timestamp>.<corpo>").
+// Sign returns the value of the X-WA-MCP-Signature header (HMAC over "<timestamp>.<body>").
 func Sign(secret []byte, ts string, body []byte) string {
 	m := hmac.New(sha256.New, secret)
 	m.Write([]byte(ts))
@@ -91,14 +91,14 @@ func Sign(secret []byte, ts string, body []byte) string {
 	return "sha256=" + hex.EncodeToString(m.Sum(nil))
 }
 
-// SignHub devolve o valor de X-Hub-Signature-256 (HMAC sobre o corpo cru, padrão GitHub).
+// SignHub returns the value of X-Hub-Signature-256 (HMAC over the raw body, GitHub convention).
 func SignHub(secret, body []byte) string {
 	m := hmac.New(sha256.New, secret)
 	m.Write(body)
 	return "sha256=" + hex.EncodeToString(m.Sum(nil))
 }
 
-// Verify — para recetores/testes: compara em tempo constante e rejeita timestamps com mais de `skew`.
+// Verify — for receivers/tests: compares in constant time and rejects timestamps older than `skew`.
 func Verify(secret []byte, ts, sig string, body []byte, now time.Time, skew time.Duration) bool {
 	n, err := strconv.ParseInt(ts, 10, 64)
 	if err != nil {
@@ -139,7 +139,7 @@ func backoff(attempt int) time.Duration {
 	return d
 }
 
-// RunOne entrega um evento pronto. Devolve false se não havia nenhum.
+// RunOne delivers one ready event. Returns false if there was none.
 func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 	w.init()
 	now := w.Now()
@@ -171,12 +171,12 @@ func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 	}
 	msg := fmt.Sprintf("http %d", status)
 	if derr != nil {
-		msg = "rede: " + errClass(derr)
+		msg = "network: " + errClass(derr)
 	}
 	w.mu.Lock()
 	w.last = msg
 	w.mu.Unlock()
-	// 4xx (exceto 408/429) não melhora com retry
+	// 4xx (except 408/429) does not improve with retry
 	permanent := status >= 400 && status < 500 && status != 408 && status != 429
 	if permanent || attempts+1 >= w.MaxAttempts {
 		w.mu.Lock()
@@ -202,13 +202,13 @@ func errClass(err error) string {
 	case errors.Is(err, context.DeadlineExceeded):
 		return "timeout"
 	case errors.Is(err, context.Canceled):
-		return "cancelado"
+		return "canceled"
 	}
 	var ne interface{ Timeout() bool }
 	if errors.As(err, &ne) && ne.Timeout() {
 		return "timeout"
 	}
-	return "falha de ligação"
+	return "connection failure"
 }
 
 func (w *Worker) deliver(ctx context.Context, body []byte) (int, error) {
@@ -235,7 +235,7 @@ func (w *Worker) deliver(ctx context.Context, body []byte) (int, error) {
 	return resp.StatusCode, nil
 }
 
-// deliveryID extrai "delivery_id" do corpo sem o reinterpretar (campo de metadados confiável).
+// deliveryID extracts "delivery_id" from the body without reinterpreting it (trusted metadata field).
 func deliveryID(body []byte) string {
 	k := []byte(`"delivery_id":"`)
 	i := bytes.Index(body, k)
@@ -250,7 +250,7 @@ func deliveryID(body []byte) string {
 	return string(rest[:j])
 }
 
-// TestPayload é um evento sintético (event=test), sem dados reais de conversa.
+// TestPayload is a synthetic event (event=test), with no real conversation data.
 func TestPayload(now time.Time) []byte {
 	arch := false
 	ev := contract.WebhookEvent{
@@ -268,7 +268,7 @@ func TestPayload(now time.Time) []byte {
 			Archived:  &arch,
 		},
 		Untrusted: contract.WebhookUntrusted{
-			Text: "evento de teste wa-mcp; sem dados reais de conversa",
+			Text: "wa-mcp test event; no real conversation data",
 		},
 	}
 	b, err := json.Marshal(ev)
@@ -278,12 +278,12 @@ func TestPayload(now time.Time) []byte {
 	return b
 }
 
-// SendTest entrega um evento de teste pelo mesmo caminho (cabeçalhos e HMAC) do worker.
-// Não escreve na outbox (o esquema só admite message_new e audio_transcribed).
+// SendTest delivers a test event through the same path (headers and HMAC) as the worker.
+// Does not write to the outbox (the schema only allows message_new and audio_transcribed).
 func (w *Worker) SendTest(ctx context.Context) (int, error) {
 	w.init()
 	if w.URL == "" || len(w.Secret) == 0 {
-		return 0, fmt.Errorf("webhook sem URL ou segredo")
+		return 0, fmt.Errorf("webhook without URL or secret")
 	}
 	return w.deliver(ctx, TestPayload(w.Now()))
 }

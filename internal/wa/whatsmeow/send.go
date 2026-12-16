@@ -16,7 +16,7 @@ import (
 	"wa-mcp/internal/wa"
 )
 
-// Envio (Etapa 4). Só chamado por internal/send depois das guardas.
+// Sending (Stage 4). Only called by internal/send after the guards.
 
 func (a *Adapter) NewMessageID() string { return string(a.cli.GenerateMessageID()) }
 
@@ -90,7 +90,7 @@ func (a *Adapter) build(ctx context.Context, chat types.JID, m wa.OutMessage) (*
 	}
 	md := m.Media
 	if md == nil {
-		return nil, errors.New("média em falta")
+		return nil, errors.New("missing media")
 	}
 	up, err := a.cli.Upload(ctx, md.Data, mediaType(m.Kind))
 	if err != nil {
@@ -139,7 +139,7 @@ func (a *Adapter) build(ctx context.Context, chat types.JID, m wa.OutMessage) (*
 			Mimetype: proto.String("image/webp"), FileEncSHA256: up.FileEncSHA256, FileSHA256: up.FileSHA256, FileLength: proto.Uint64(up.FileLength),
 			MediaKeyTimestamp: now, Width: u32(md.Width), Height: u32(md.Height), IsAnimated: proto.Bool(md.Animated), ContextInfo: ci}}, nil
 	}
-	return nil, fmt.Errorf("tipo %q não suportado", m.Kind)
+	return nil, fmt.Errorf("unsupported kind %q", m.Kind)
 }
 
 func (a *Adapter) Send(ctx context.Context, m wa.OutMessage) (wa.SentMessage, error) {
@@ -148,7 +148,7 @@ func (a *Adapter) Send(ctx context.Context, m wa.OutMessage) (wa.SentMessage, er
 		return wa.SentMessage{}, err
 	}
 	if a.cli.Store.ID == nil {
-		return wa.SentMessage{}, errors.New("não emparelhado")
+		return wa.SentMessage{}, errors.New("not paired")
 	}
 	msg, err := a.build(ctx, chat, m)
 	if err != nil {

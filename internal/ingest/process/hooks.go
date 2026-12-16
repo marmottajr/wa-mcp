@@ -12,8 +12,8 @@ import (
 	"wa-mcp/internal/wa"
 )
 
-// enqueueWebhook escreve o evento na webhook_outbox NA MESMA transação da mensagem (outbox
-// transacional). Decisão só por metadados confiáveis (tipo, from_me, chat negado), nunca pelo texto.
+// enqueueWebhook writes the event to webhook_outbox IN THE SAME transaction as the message (transactional
+// outbox). Decided only on trusted metadata (type, from_me, denied chat), never on the text.
 func (t *txn) enqueueWebhook(event string, msgID int64, chatJID string, info wa.MsgInfo, m *wa.Message, transcriptionPending bool) error {
 	o := t.p.Opt
 	if !o.WebhookEnabled || t.p.replay {
@@ -49,7 +49,7 @@ func typeAllowed(types []string, typ string) bool {
 	return false
 }
 
-// WebhookPayload constrói o corpo JSON a partir da BD (também usado pelo worker de transcrição).
+// WebhookPayload builds the JSON body from the DB (also used by the transcription worker).
 func WebhookPayload(q Querier, event string, msgID int64, transcriptionPending bool, transcription string) (string, error) {
 	var (
 		chatJID, waID, sender, typ                  string
@@ -130,7 +130,7 @@ func WebhookPayload(q Querier, event string, msgID int64, transcriptionPending b
 	return string(b), err
 }
 
-// Querier: *sql.DB ou *sql.Tx.
+// Querier: *sql.DB or *sql.Tx.
 type Querier interface {
 	QueryRow(query string, args ...any) *sql.Row
 }
@@ -139,7 +139,7 @@ func (t *txn) webhookPayload(event string, msgID int64, pending bool, transcript
 	return WebhookPayload(t.Tx, event, msgID, pending, transcription)
 }
 
-// ReindexMedia reindexa no FTS as mensagens que usam esta média (ex.: transcrição nova).
+// ReindexMedia reindexes in FTS the messages that use this media (e.g. a new transcription).
 func ReindexMedia(tx *sql.Tx, mediaSHA string) ([]int64, error) {
 	rows, err := tx.Query(`SELECT message_id FROM message_media WHERE media_sha256=?`, mediaSHA)
 	if err != nil {

@@ -10,7 +10,7 @@ import (
 
 var statusRank = map[string]int{"": 0, "pending": 1, "server_ack": 2, "delivered": 3, "read": 4, "played": 5}
 
-// applyParsed aplica uma mensagem ou mutação descodificada.
+// applyParsed applies a decoded message or mutation.
 func (t *txn) applyParsed(pm *wa.Parsed, source string) error {
 	if pm == nil || t.excluded(pm.Info.ChatJID) {
 		return nil
@@ -26,7 +26,7 @@ func (t *txn) applyParsed(pm *wa.Parsed, source string) error {
 	return err
 }
 
-// learnAlt regista mapeamentos LID↔PN vistos nos metadados da mensagem.
+// learnAlt records LID↔PN mappings seen in the message metadata.
 func (t *txn) learnAlt(i wa.MsgInfo) {
 	pair := func(a, b string) {
 		if a == "" || b == "" {
@@ -49,7 +49,7 @@ type existing struct {
 	typ         string
 	revoked     bool
 	status      string
-	placeholder bool // criada a partir de uma edição sem original
+	placeholder bool // created from an edit without an original
 }
 
 func (t *txn) findMessage(chatID int64, waID string) (*existing, error) {
@@ -58,7 +58,7 @@ func (t *txn) findMessage(chatID int64, waID string) (*existing, error) {
 	var rts *int64
 	err := t.QueryRow(`SELECT id, type, revoked_ts, status, system_event_json FROM messages WHERE chat_id=? AND wa_message_id=? ORDER BY id LIMIT 1`, chatID, waID).Scan(&e.id, &e.typ, &rts, &st, &sys)
 	if err != nil {
-		return nil, nil //nolint:nilerr // sem linhas
+		return nil, nil //nolint:nilerr // no rows
 	}
 	e.placeholder = sys != nil && *sys == placeholderJSON
 	e.revoked = rts != nil
@@ -68,7 +68,7 @@ func (t *txn) findMessage(chatID int64, waID string) (*existing, error) {
 	return &e, nil
 }
 
-// upsertMessage insere (ou funde) a mensagem pela chave natural. Devolve (id, inserida).
+// upsertMessage inserts (or merges) the message by its natural key. Returns (id, inserted).
 func (t *txn) upsertMessage(info wa.MsgInfo, m *wa.Message, source string) (int64, bool, error) {
 	chatJID := info.ChatJID
 	if !info.IsGroup {
@@ -140,7 +140,7 @@ func (t *txn) upsertMessage(info wa.MsgInfo, m *wa.Message, source string) (int6
 	if err := t.insertChildren(id, chatID, chatJID, sender, info, m, source, tsMS); err != nil {
 		return id, true, err
 	}
-	// citações que chegaram antes desta mensagem
+	// quotes that arrived before this message
 	if _, err := t.Exec(`UPDATE messages SET quoted_message_id=?, quoted_snapshot=NULL WHERE chat_id=? AND quoted_wa_id=? AND quoted_message_id IS NULL`, id, chatID, info.WAMessageID); err != nil {
 		return id, true, err
 	}
@@ -207,7 +207,7 @@ func (t *txn) insertChildren(id, chatID int64, chatJID, sender string, info wa.M
 		return err
 	}
 	isAudio := m.Type == "audio" || m.Type == "ptt"
-	// Recebidos e enviados (from_me): todos os audios/PTT novos entram na fila assim que a media estiver pronta.
+	// Received and sent (from_me): all new audio/PTT enters the queue as soon as the media is ready.
 	transcribe := t.p.Opt.TranscribeEnabled && isAudio && m.Media != nil
 	if transcribe {
 		state := "waiting_media"
@@ -222,11 +222,11 @@ func (t *txn) insertChildren(id, chatID int64, chatJID, sender string, info wa.M
 	return t.enqueueWebhook("message_new", id, chatJID, info, m, transcribe)
 }
 
-// mergeMessage: a mesma mensagem chegou outra vez (ao vivo + histórico, reentrega, placeholder).
+// mergeMessage: the same message arrived again (live + history, redelivery, placeholder).
 func (t *txn) mergeMessage(ex *existing, info wa.MsgInfo, m *wa.Message, source string, tsMS int64) error {
 	t.p.Metrics.add(func(x *Metrics) { x.MsgUpdated++ })
 	if ex.placeholder && m.Type != "revoked" && m.Type != "undecryptable" {
-		// chegou o original de uma edição: texto original + tipo + média; o texto atual mantém-se
+		// the original of an edit arrived: original text + type + media; the current text is kept
 		if _, err := t.Exec(`UPDATE messages SET type=?, text=?, caption=COALESCE(caption, ?), system_event_json=NULL, ts=?, is_view_once=?, is_forwarded=?,
 			quoted_wa_id=COALESCE(quoted_wa_id, ?), updated_ts=? WHERE id=?`, m.Type, nz(m.Text), nz(m.Caption), tsMS, b2i(m.IsViewOnce), b2i(m.IsForwarded),
 			nz(m.QuotedID), t.now, ex.id); err != nil {
@@ -241,7 +241,7 @@ func (t *txn) mergeMessage(ex *existing, info wa.MsgInfo, m *wa.Message, source 
 			return err
 		}
 	} else if (ex.typ == "revoked" || ex.typ == "undecryptable") && m.Type != "revoked" && m.Type != "undecryptable" {
-		// o conteúdo chegou depois do placeholder (ex.: histórico só tinha o stub)
+		// the content arrived after the placeholder (e.g. history only had the stub)
 		if _, err := t.Exec(`UPDATE messages SET type=?, text=?, current_text=COALESCE(current_text, ?), caption=?, link_preview_json=?, system_event_json=?,
 			is_view_once=?, is_forwarded=?, updated_ts=? WHERE id=?`, m.Type, nz(m.Text), nz(m.Text), nz(m.Caption), nz(m.LinkPreviewJSON), nz(m.SystemEventJSON),
 			b2i(m.IsViewOnce), b2i(m.IsForwarded), t.now, ex.id); err != nil {
@@ -279,7 +279,7 @@ func (t *txn) mergeMessage(ex *existing, info wa.MsgInfo, m *wa.Message, source 
 	return nil
 }
 
-// insertChildrenNoHooks: filhos de dados sem feed/webhook (preenchimento tardio de placeholder).
+// insertChildrenNoHooks: data children without feed/webhook (late filling of a placeholder).
 func (t *txn) insertChildrenNoHooks(id int64, m *wa.Message, source string, tsMS int64) error {
 	for _, mj := range m.Mentions {
 		if _, err := t.Exec(`INSERT OR IGNORE INTO message_mentions (message_id, jid) VALUES (?,?)`, id, t.canon(mj)); err != nil {
@@ -296,7 +296,7 @@ func (t *txn) insertChildrenNoHooks(id int64, m *wa.Message, source string, tsMS
 	return t.ftsIndex(id)
 }
 
-// insertMedia cria message_media + download_jobs. Devolve true se a média já está no CAS.
+// insertMedia creates message_media + download_jobs. Returns true if the media is already in the CAS.
 func (t *txn) insertMedia(id int64, md *wa.Media, source string, tsMS int64) (bool, error) {
 	sha := ""
 	if len(md.FileSHA256) == 32 {
@@ -342,7 +342,7 @@ func (t *txn) insertMedia(id int64, md *wa.Media, source string, tsMS int64) (bo
 	}
 	var lastErr any
 	if state == "not_available" {
-		lastErr = "sem referência de download"
+		lastErr = "no download reference"
 	}
 	_, err = t.Exec(`INSERT INTO download_jobs (message_media_id, state, priority, next_attempt_ts, last_error, created_ts, updated_ts) VALUES (?,?,?,?,?,?,?)`,
 		mmID, jobState, prio, t.now, lastErr, t.now, t.now)
@@ -363,7 +363,7 @@ func nilIfEmpty(b []byte) any {
 	return b
 }
 
-// ftsIndex (re)indexa a mensagem: body = texto atual + legenda + nome do ficheiro + transcrição.
+// ftsIndex (re)indexes the message: body = current text + caption + file name + transcription.
 func (t *txn) ftsIndex(id int64) error {
 	var body, sender, chat string
 	err := t.QueryRow(`SELECT trim(COALESCE(m.current_text,'') || ' ' || COALESCE(m.caption,'') || ' ' || COALESCE(mm.file_name,'') || ' ' ||
@@ -384,17 +384,17 @@ func (t *txn) ftsIndex(id int64) error {
 	return err
 }
 
-// Prioridades da fila de transcrição (transcription_jobs.priority); menor = primeiro.
+// Transcription queue priorities (transcription_jobs.priority); lower = first.
 const (
-	PrioLive     = 0 // mensagem recebida em tempo real
-	PrioOnDemand = 1 // pedida por get_transcription (alguém está à espera)
-	PrioBackfill = 2 // mensagem antiga entregue tarde (sessão em baixo, reentrega)
+	PrioLive     = 0 // message received in real time
+	PrioOnDemand = 1 // requested by get_transcription (someone is waiting)
+	PrioBackfill = 2 // old message delivered late (session down, redelivery)
 
-	// LiveWindowMS: uma mensagem com mais do que isto entre o seu timestamp e a ingestão já não é "em tempo real".
+	// LiveWindowMS: a message with more than this between its timestamp and ingestion is no longer "real time".
 	LiveWindowMS = 30 * 60 * 1000
 )
 
-// TranscribePriority decide a prioridade de um áudio acabado de ingerir (nowMS = ingestão, tsMS = hora da mensagem).
+// TranscribePriority decides the priority of a just-ingested audio (nowMS = ingestion, tsMS = message time).
 func TranscribePriority(nowMS, tsMS int64) int {
 	if nowMS-tsMS > LiveWindowMS {
 		return PrioBackfill

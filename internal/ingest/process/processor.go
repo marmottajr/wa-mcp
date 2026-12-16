@@ -1,12 +1,12 @@
-// Package process transforma o BRUTO (raw_events + blobs de history sync) nas tabelas derivadas
-// (§3.4): classify → upsert → mutações → events_feed/FTS/chats na mesma transação → filas de média,
-// transcrição e webhook.
+// Package process turns the RAW data (raw_events + history sync blobs) into the derived tables
+// (§3.4): classify → upsert → mutations → events_feed/FTS/chats in the same transaction → media,
+// transcription and webhook queues.
 //
-// Anti prompt-injection: o conteúdo das mensagens é apenas GRAVADO. Nenhuma decisão deste pacote
-// depende do texto (só de metadados do protocolo: tipo, JIDs, flags, timestamps).
+// Anti prompt-injection: message content is only STORED. No decision in this package
+// depends on the text (only on protocol metadata: type, JIDs, flags, timestamps).
 //
-// Determinismo: os tempos gravados (created_ts/updated_ts) vêm do received_ts do bruto, e a ordem de
-// processamento é a ordem de receção → `reprocess` reproduz exatamente as tabelas derivadas.
+// Determinism: the stored times (created_ts/updated_ts) come from the raw received_ts, and the processing
+// order is the receive order → `reprocess` reproduces the derived tables exactly.
 package process
 
 import (
@@ -28,7 +28,7 @@ import (
 
 const ParserVersion = 2
 
-// Decoder é implementado pelo adaptador (internal/wa/whatsmeow).
+// Decoder is implemented by the adapter (internal/wa/whatsmeow).
 type Decoder interface {
 	DecodeLive(payload []byte) (*wa.Parsed, error)
 	DecodeHistory(blob []byte) (*wa.HistoryBatch, error)
@@ -51,12 +51,12 @@ type Processor struct {
 	OwnPN, OwnLID string
 	Opt           Options
 	Log           *slog.Logger
-	// OnWork: acordar workers de média/transcrição/webhook depois de cada commit (opcional).
+	// OnWork: wake the media/transcription/webhook workers after each commit (optional).
 	OnWork func()
-	// Ident devolve o decodificador e os meus JIDs quando ainda não eram conhecidos no arranque
-	// (antes de emparelhar). Enquanto não houver número, a ingestão espera.
+	// Ident returns the decoder and my JIDs when they were not yet known at startup
+	// (before pairing). While there is no number, ingestion waits.
 	Ident func() (Decoder, string, string)
-	// Replay: reprocessamento (sem webhooks novos).
+	// Replay: reprocessing (no new webhooks).
 	Replay bool
 
 	wake    chan struct{}
@@ -92,7 +92,7 @@ func (p *Processor) init() {
 	})
 }
 
-// Wake acorda o processador (chamado depois de gravar bruto novo).
+// Wake wakes the processor (called after storing new raw data).
 func (p *Processor) Wake() {
 	p.init()
 	select {
@@ -101,7 +101,7 @@ func (p *Processor) Wake() {
 	}
 }
 
-// Run processa continuamente até ctx terminar.
+// Run processes continuously until ctx is done.
 func (p *Processor) Run(ctx context.Context) {
 	p.init()
 	t := time.NewTicker(5 * time.Second)
@@ -110,7 +110,7 @@ func (p *Processor) Run(ctx context.Context) {
 		for {
 			n, err := p.ProcessPending(ctx, 2000)
 			if err != nil {
-				p.Log.Error("ingestão", "err", err)
+				p.Log.Error("ingestion", "err", err)
 				break
 			}
 			if n == 0 || ctx.Err() != nil {
@@ -126,8 +126,8 @@ func (p *Processor) Run(ctx context.Context) {
 	}
 }
 
-// ProcessPending processa até `limit` itens brutos pendentes, por ordem de receção.
-// Devolve quantos itens processou.
+// ProcessPending processes up to `limit` pending raw items, in receive order.
+// Returns how many items it processed.
 func (p *Processor) ProcessPending(ctx context.Context, limit int) (int, error) {
 	p.init()
 	p.replay = p.Replay
@@ -154,7 +154,7 @@ func (p *Processor) ProcessPending(ctx context.Context, limit int) (int, error) 
 			done++
 			continue
 		}
-		// bloco de raw_events até ao próximo lote de histórico (mantém a ordem global)
+		// block of raw_events up to the next history batch (keeps the global order)
 		maxTS := int64(1<<62 - 1)
 		if hID.Valid {
 			maxTS = hTS.Int64
@@ -196,7 +196,7 @@ func (p *Processor) processRawBlock(ctx context.Context, maxTS int64, n int) (in
 	}
 	rows.Close()
 	if len(list) == 0 {
-		// pendentes com received_ts == maxTS: processar 1 para não bloquear
+		// pending items with received_ts == maxTS: process 1 so as not to block
 		return 0, nil
 	}
 	tx, err := p.begin(ctx)
@@ -251,7 +251,7 @@ func (p *Processor) applyRaw(tx *txn, r rawRow) error {
 		}
 		src := "live"
 		if !pm.Info.TS.IsZero() && r.receivedTS-pm.Info.TS.UnixMilli() > 120_000 {
-			src = "offline" // entregue depois de estarmos desligados (fila do servidor)
+			src = "offline" // delivered after we were offline (server queue)
 		}
 		if pm.Info.SentVia == "wa-mcp" {
 			src = "sent"
@@ -277,7 +277,7 @@ func (p *Processor) applyRaw(tx *txn, r rawRow) error {
 		}
 		return tx.applyOther(o)
 	}
-	return nil // undecryptable etc.: ficam só no bruto (a biblioteca volta a pedir ao telemóvel)
+	return nil // undecryptable etc.: stay only in the raw data (the library asks the phone again)
 }
 
 func (p *Processor) processBatch(ctx context.Context, id int64) error {
@@ -289,11 +289,11 @@ func (p *Processor) processBatch(ctx context.Context, id int64) error {
 	mark := func(errStr string) error {
 		_, err := p.DB.ExecContext(ctx, `UPDATE history_sync_batches SET processed_ts=? WHERE id=?`, recv, id)
 		if errStr != "" {
-			p.Log.Warn("lote de histórico com erro", "id", id, "err", errStr)
+			p.Log.Warn("history batch failed", "id", id, "err", errStr)
 		}
 		return err
 	}
-	if typ == "INITIAL_STATUS_V3" { // status/stories: nunca arquivados
+	if typ == "INITIAL_STATUS_V3" { // status/stories: never archived
 		return mark("")
 	}
 	b, err := os.ReadFile(filepath.Join(p.RawDir, rel))
@@ -308,9 +308,9 @@ func (p *Processor) processBatch(ctx context.Context, id int64) error {
 	if err != nil {
 		return mark("pb: " + err.Error())
 	}
-	// Transações curtas (~500 mensagens) para não prender o escritor do SQLite: o bruto ao vivo
-	// tem de conseguir gravar sempre. Se o processo morrer a meio, o lote volta a ser aplicado do
-	// início — idempotente (upsert pela chave natural).
+	// Short transactions (~500 messages) so as not to hold the SQLite writer: live raw data
+	// must always be able to be written. If the process dies midway, the batch is reapplied from
+	// the start — idempotent (upsert by natural key).
 	chunks := chunkConversations(hb, 500)
 	for i, ch := range chunks {
 		tx, err := p.begin(ctx)
@@ -333,7 +333,7 @@ func (p *Processor) processBatch(ctx context.Context, id int64) error {
 			return err
 		}
 		if d := time.Since(t0); d > 2*time.Second {
-			p.Log.Warn("transação de histórico lenta", "ms", d.Milliseconds(), "conversas", len(ch.Conversations))
+			p.Log.Warn("slow history transaction", "ms", d.Milliseconds(), "conversations", len(ch.Conversations))
 		}
 	}
 	p.Metrics.add(func(m *Metrics) { m.BatchesProcessed++ })
@@ -354,7 +354,7 @@ func truncate(s string, n int) string {
 	return s
 }
 
-// chunkConversations parte o lote em pedaços com ~max mensagens (mapeamentos e nomes no primeiro).
+// chunkConversations splits the batch into chunks of ~max messages (mappings and names in the first one).
 func chunkConversations(hb *wa.HistoryBatch, max int) []*wa.HistoryBatch {
 	cur := &wa.HistoryBatch{SyncType: hb.SyncType, PushNames: hb.PushNames, LIDMappings: hb.LIDMappings}
 	out := []*wa.HistoryBatch{cur}

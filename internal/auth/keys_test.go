@@ -30,48 +30,48 @@ func TestKeyLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(tok, "wamcp_k_") || len(tok) != len("wamcp_k_00000000_")+43 {
-		t.Fatalf("formato %d", len(tok))
+		t.Fatalf("format %d", len(tok))
 	}
 	if _, err := s.Verify(ctx, tok, "1.2.3.4"); err != nil {
 		t.Fatal(err)
 	}
-	// segredo errado
+	// wrong secret
 	bad := tok[:len(tok)-2] + "AA"
 	if bad == tok {
 		bad = tok[:len(tok)-2] + "BB"
 	}
 	if _, err := s.Verify(ctx, bad, ""); err == nil {
-		t.Fatal("aceitou segredo errado")
+		t.Fatal("accepted wrong secret")
 	}
 	if _, err := s.Verify(ctx, "lixo", ""); err == nil {
-		t.Fatal("aceitou lixo")
+		t.Fatal("accepted garbage")
 	}
-	// rotação com sobreposição: ambas válidas
+	// rotation with overlap: both valid
 	tok2, k2, err := s.Rotate(ctx, k.KeyID, 7*24*time.Hour, 90)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Verify(ctx, tok, ""); err != nil {
-		t.Fatal("antiga devia valer na sobreposição")
+		t.Fatal("old key should be valid during the overlap")
 	}
 	if _, err := s.Verify(ctx, tok2, ""); err != nil {
 		t.Fatal(err)
 	}
-	// após a sobreposição: antiga expira
+	// after the overlap: the old one expires
 	s.Now = func() time.Time { return time.Now().Add(8 * 24 * time.Hour) }
 	if _, err := s.Verify(ctx, tok, ""); err == nil {
-		t.Fatal("antiga devia ter expirado")
+		t.Fatal("old key should have expired")
 	}
 	s.Now = nil
-	// revogação imediata
+	// immediate revocation
 	if err := s.Revoke(ctx, k2.KeyID, "teste"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Verify(ctx, tok2, ""); err == nil {
-		t.Fatal("revogada aceite")
+		t.Fatal("revoked key accepted")
 	}
 	if _, _, err := s.Create(ctx, "x", []string{"root"}, 0); err == nil {
-		t.Fatal("escopo inválido aceite")
+		t.Fatal("invalid scope accepted")
 	}
 }
 
@@ -79,11 +79,11 @@ func TestFailLimiter(t *testing.T) {
 	l := NewFailLimiter(10)
 	for i := 0; i < 10; i++ {
 		if l.Fail("ip") {
-			t.Fatal("bloqueou cedo")
+			t.Fatal("blocked too early")
 		}
 	}
 	if !l.Fail("ip") || !l.Blocked("ip") {
-		t.Fatal("devia bloquear à 11.ª")
+		t.Fatal("should block on the 11th")
 	}
 	if l.Blocked("outro") {
 		t.Fatal()
@@ -97,12 +97,12 @@ func FuzzParseToken(f *testing.F) {
 	f.Fuzz(func(t *testing.T, s string) {
 		id, sec, err := ParseToken(s)
 		if err == nil && (len(id) != 10 || len(sec) != 43) {
-			t.Fatalf("aceitou formato inválido %q", s)
+			t.Fatalf("accepted invalid format %q", s)
 		}
 	})
 }
 
-// Escopo `groups`: dar a uma chave existente sem trocar o token (efeito imediato em Verify).
+// `groups` scope: grant it to an existing key without changing the token (immediate effect in Verify).
 func TestSetScopesGroups(t *testing.T) {
 	ctx := context.Background()
 	s := newStore(t)
@@ -111,25 +111,25 @@ func TestSetScopesGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	if v, _ := s.Verify(ctx, tok, "1.2.3.4"); v == nil || v.Has("groups") {
-		t.Fatalf("chave nova não deve ter groups: %+v", v)
+		t.Fatalf("new key must not have groups: %+v", v)
 	}
 	nk, err := s.SetScopes(ctx, k.KeyID, append(k.Scopes, "groups", "send"))
 	if err != nil || !nk.Has("groups") || len(nk.Scopes) != 5 {
 		t.Fatalf("SetScopes: %+v %v", nk, err)
 	}
 	if v, _ := s.Verify(ctx, tok, "1.2.3.4"); v == nil || !v.Has("groups") || !v.Has("send") {
-		t.Fatalf("Verify depois de SetScopes: %+v", v)
+		t.Fatalf("Verify after SetScopes: %+v", v)
 	}
 	if _, err := s.SetScopes(ctx, k.KeyID, []string{"tudo"}); err == nil {
-		t.Fatal("escopo inválido aceite")
+		t.Fatal("invalid scope accepted")
 	}
 	if _, err := s.SetScopes(ctx, k.KeyID, nil); err == nil {
-		t.Fatal("lista vazia aceite")
+		t.Fatal("empty list accepted")
 	}
 	if err := s.Revoke(ctx, k.KeyID, "teste"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SetScopes(ctx, k.KeyID, []string{"read"}); err == nil {
-		t.Fatal("SetScopes numa chave revogada")
+		t.Fatal("SetScopes on a revoked key")
 	}
 }

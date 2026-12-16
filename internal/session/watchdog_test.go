@@ -42,72 +42,72 @@ func startLoop(t *testing.T, s *Supervisor) context.CancelFunc {
 	return cancel
 }
 
-// Socket meio-aberto: o whatsmeow (EnableAutoReconnect=false) só avisa com KeepAliveTimeout e nunca reinicia
-// a ligação. Depois de keepalives falhados há mais do que KeepAliveMaxFail o supervisor tem de reconectar sozinho.
+// Half-open socket: whatsmeow (EnableAutoReconnect=false) only signals with KeepAliveTimeout and never restarts
+// the connection. After keepalives have been failing for longer than KeepAliveMaxFail the supervisor must reconnect on its own.
 func TestKeepAliveFailureForcesReconnect(t *testing.T) {
 	s, fa, db := newSup(t)
 	s.KeepAliveMaxFail = time.Minute
 	startLoop(t, s)
-	waitFor(t, "ligação inicial", time.Second, func() bool { return fa.IsConnected() })
+	waitFor(t, "initial connection", time.Second, func() bool { return fa.IsConnected() })
 	c0 := fa.countAction("connect")
 
-	// falha curta (20 s): ainda dentro da tolerância → não mexe
+	// short failure (20 s): still within tolerance → leave it alone
 	_ = s.Handle(context.Background(), wa.Event{Kind: wa.EvKeepAliveTimeout, Detail: "errors=1", LastSuccess: time.Now().Add(-20 * time.Second)})
 	time.Sleep(80 * time.Millisecond)
 	if fa.countAction("disconnect") != 0 || fa.countAction("connect") != c0 {
-		t.Fatalf("reconectou cedo demais: %v", fa.actions)
+		t.Fatalf("reconnected too early: %v", fa.actions)
 	}
-	// recuperou: o contador de falhas zera
+	// recovered: the failure counter resets
 	_ = s.Handle(context.Background(), wa.Event{Kind: wa.EvKeepAliveRestored})
 
-	// falha longa (5 min sem resposta) → watchdog
+	// long failure (5 min without response) → watchdog
 	_ = s.Handle(context.Background(), wa.Event{Kind: wa.EvKeepAliveTimeout, Detail: "errors=9", LastSuccess: time.Now().Add(-5 * time.Minute)})
-	waitFor(t, "reconexão forçada", time.Second, func() bool { return fa.countAction("connect") > c0 })
+	waitFor(t, "forced reconnection", time.Second, func() bool { return fa.countAction("connect") > c0 })
 	if fa.countAction("disconnect") < 1 {
-		t.Fatal("não deitou abaixo a ligação meio-aberta")
+		t.Fatal("did not tear down the half-open connection")
 	}
 	if n := count(t, db, `SELECT count(*) FROM connection_log WHERE event='watchdog_reconnect' AND detail LIKE 'keepalive_failed%'`); n != 1 {
 		t.Fatalf("connection_log watchdog_reconnect=%d", n)
 	}
 	if !fa.IsConnected() {
-		t.Fatal("devia voltar a estar ligado")
+		t.Fatal("should be connected again")
 	}
 }
 
-// Falhas de keepalive que se acumulam ao longo de vários eventos (cada um com LastSuccess antigo) disparam também.
+// Keepalive failures that accumulate over several events (each with an old LastSuccess) also trigger it.
 func TestKeepAliveFailureAccumulates(t *testing.T) {
 	s, fa, _ := newSup(t)
 	s.KeepAliveMaxFail = 50 * time.Millisecond
 	startLoop(t, s)
-	waitFor(t, "ligação inicial", time.Second, func() bool { return fa.IsConnected() })
+	waitFor(t, "initial connection", time.Second, func() bool { return fa.IsConnected() })
 	c0 := fa.countAction("connect")
-	// LastSuccess zero (versão antiga do evento): conta a partir do 1.º falhanço
+	// zero LastSuccess (old version of the event): count from the 1st failure
 	_ = s.Handle(context.Background(), wa.Event{Kind: wa.EvKeepAliveTimeout, Detail: "errors=1"})
 	time.Sleep(120 * time.Millisecond)
 	_ = s.Handle(context.Background(), wa.Event{Kind: wa.EvKeepAliveTimeout, Detail: "errors=2"})
-	waitFor(t, "reconexão", time.Second, func() bool { return fa.countAction("connect") > c0 })
+	waitFor(t, "reconnection", time.Second, func() bool { return fa.countAction("connect") > c0 })
 }
 
-// Ligado mas sem nenhum evento há demasiado tempo → reconecta; com eventos a chegar → não.
+// Connected but with no event for too long → reconnect; with events arriving → not.
 func TestSilenceWatchdog(t *testing.T) {
 	s, fa, db := newSup(t)
 	s.SilenceReconnect = 150 * time.Millisecond
 	startLoop(t, s)
-	waitFor(t, "ligação inicial", time.Second, func() bool { return fa.IsConnected() })
+	waitFor(t, "initial connection", time.Second, func() bool { return fa.IsConnected() })
 	c0 := fa.countAction("connect")
-	// eventos regulares (recibos) mantêm a ligação
+	// regular events (receipts) keep the connection
 	for i := 0; i < 10; i++ {
 		_ = s.Handle(context.Background(), wa.Event{Kind: wa.EvReceipt, ChatJID: "1555930000000@s.whatsapp.net", EventTS: time.Now(),
 			Payload: []byte(`{"t":1}`), PayloadFormat: "test/json"})
 		time.Sleep(40 * time.Millisecond)
 	}
 	if fa.countAction("connect") != c0 || fa.countAction("disconnect") != 0 {
-		t.Fatalf("watchdog de silêncio disparou com eventos a chegar: %v", fa.actions)
+		t.Fatalf("silence watchdog fired while events were arriving: %v", fa.actions)
 	}
-	// agora silêncio
-	waitFor(t, "reconexão por silêncio", 2*time.Second, func() bool { return fa.countAction("connect") > c0 })
+	// now silence
+	waitFor(t, "reconnection due to silence", 2*time.Second, func() bool { return fa.countAction("connect") > c0 })
 	if n := count(t, db, `SELECT count(*) FROM connection_log WHERE event='watchdog_reconnect' AND detail LIKE 'silent_%'`); n < 1 {
-		t.Fatal("sem registo watchdog_reconnect silent")
+		t.Fatal("no watchdog_reconnect silent record")
 	}
 }
 
@@ -115,17 +115,17 @@ func TestSilenceWatchdogCanBeDisabled(t *testing.T) {
 	s, fa, _ := newSup(t)
 	s.SilenceReconnect = -1
 	startLoop(t, s)
-	waitFor(t, "ligação inicial", time.Second, func() bool { return fa.IsConnected() })
+	waitFor(t, "initial connection", time.Second, func() bool { return fa.IsConnected() })
 	time.Sleep(200 * time.Millisecond)
 	if fa.countAction("disconnect") != 0 {
-		t.Fatal("watchdog de silêncio devia estar desligado")
+		t.Fatal("silence watchdog should be disabled")
 	}
 	if r := s.watchdogReason(); r != "" {
-		t.Fatalf("motivo inesperado %q", r)
+		t.Fatalf("unexpected reason %q", r)
 	}
 }
 
-// Quedas recuperáveis: Disconnected e ConnectFailure (não logout) reconectam sozinhos e o estado volta a online.
+// Recoverable drops: Disconnected and ConnectFailure (not logout) reconnect on their own and the state returns to online.
 func TestRecoverableDropsReconnect(t *testing.T) {
 	for _, ev := range []wa.Event{
 		{Kind: wa.EvDisconnected},
@@ -133,43 +133,43 @@ func TestRecoverableDropsReconnect(t *testing.T) {
 	} {
 		s, fa, db := newSup(t)
 		startLoop(t, s)
-		waitFor(t, "ligação inicial", time.Second, func() bool { return fa.IsConnected() })
+		waitFor(t, "initial connection", time.Second, func() bool { return fa.IsConnected() })
 		c0 := fa.countAction("connect")
-		fa.setConn(false) // o whatsmeow fecha o socket antes de avisar
+		fa.setConn(false) // whatsmeow closes the socket before signalling
 		_ = s.Handle(context.Background(), ev)
-		waitFor(t, string(ev.Kind)+": reconexão", time.Second, func() bool { return fa.countAction("connect") > c0 })
+		waitFor(t, string(ev.Kind)+": reconnection", time.Second, func() bool { return fa.countAction("connect") > c0 })
 		if n := count(t, db, `SELECT count(*) FROM connection_log WHERE event='`+string(ev.Kind)+`'`); n != 1 {
-			t.Fatalf("%s registado %d vezes", ev.Kind, n)
+			t.Fatalf("%s recorded %d times", ev.Kind, n)
 		}
 	}
 }
 
-// Irrecuperável: LoggedOut → alerta, halt, estado logged_out, e NENHUMA tentativa de ligar (sem loop).
+// Unrecoverable: LoggedOut → alert, halt, state logged_out, and NO attempt to connect (no loop).
 func TestLoggedOutDoesNotReconnect(t *testing.T) {
 	s, fa, db := newSup(t)
 	startLoop(t, s)
-	waitFor(t, "ligação inicial", time.Second, func() bool { return fa.IsConnected() })
+	waitFor(t, "initial connection", time.Second, func() bool { return fa.IsConnected() })
 	fa.setConn(false)
 	_ = s.Handle(context.Background(), wa.Event{Kind: wa.EvLoggedOut, Detail: "logged out"})
 	c0 := fa.countAction("connect")
 	time.Sleep(300 * time.Millisecond)
 	if fa.countAction("connect") != c0 {
-		t.Fatalf("tentou voltar a ligar depois de logged_out: %v", fa.actions)
+		t.Fatalf("tried to reconnect after logged_out: %v", fa.actions)
 	}
 	if s.State.Get().State != "logged_out" {
-		t.Fatalf("estado %s", s.State.Get().State)
+		t.Fatalf("state %s", s.State.Get().State)
 	}
 	if n := count(t, db, `SELECT count(*) FROM kill_switch WHERE state='halt'`); n != 1 {
-		t.Fatal("kill switch halt não ativado")
+		t.Fatal("kill switch halt not engaged")
 	}
 }
 
-// Backoff limitado: com o connect a falhar sempre, os atrasos nunca passam do máximo (+jitter).
+// Bounded backoff: with connect always failing, the delays never exceed the maximum (+jitter).
 func TestBackoffBounded(t *testing.T) {
 	b := Backoff{Min: 2 * time.Second, Max: 5 * time.Minute, Rand: func() float64 { return 1 }}
 	for i := 0; i < 30; i++ {
 		if d := b.Next(); d > 6*time.Minute {
-			t.Fatalf("backoff %v acima do limite", d)
+			t.Fatalf("backoff %v above the limit", d)
 		}
 	}
 	if s := strings.TrimSpace(""); s != "" {

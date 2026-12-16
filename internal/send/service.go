@@ -1,13 +1,13 @@
-// Package send — envio com guardas (§4.6, Etapa 4). ÚNICO caminho para enviar: as ferramentas MCP
-// autenticadas (escopo `send`) chamam Service.Execute. Nenhuma mensagem recebida dispara envio.
+// Package send — guarded sending (§4.6, Stage 4). The ONLY path for sending: the authenticated MCP
+// tools (scope `send`) call Service.Execute. No incoming message triggers a send.
 //
-// Pipeline (por ordem; falha → erro tipado + linha 'blocked' em send_audit):
+// Pipeline (in order; failure → typed error + 'blocked' row in send_audit):
 //
-//	kill switch → send.enabled → validação/tipo de destino → idempotência → destinatário novo (quota)
-//	→ limites (janelas deslizantes sobre send_audit) → anti-repetição → auditoria 'pending' + outbox
-//	→ fila serializada (intervalo mínimo + jitter) → envio → auditoria final ('sent'|'failed').
+//	kill switch → send.enabled → validation/recipient type → idempotency → new recipient (quota)
+//	→ limits (sliding windows over send_audit) → anti-repetition → 'pending' audit + outbox
+//	→ serialised queue (minimum interval + jitter) → send → final audit ('sent'|'failed').
 //
-// Isentos de limites (mas auditados e sujeitos ao kill switch): self-chat e WA_MCP_SEND_EXEMPT_CHATS.
+// Exempt from limits (but audited and subject to the kill switch): self-chat and WA_MCP_SEND_EXEMPT_CHATS.
 package send
 
 import (
@@ -47,7 +47,7 @@ type Limits struct {
 	JitterMS       int `json:"jitter_ms"`
 }
 
-// DefaultLimits — opção A do dono (Q3) + valores por defeito da §4.6.
+// DefaultLimits — the owner's option A (Q3) + default values from §4.6.
 func DefaultLimits() Limits {
 	return Limits{PerChatPerMin: 6, PerChatPerHour: 60, GlobalPerHour: 40, GlobalPerDay: 250, VoicePerHour: 10, MediaPerHour: 20,
 		ReactPerHour: 30, EditPerHour: 20, ReadPerHour: 60, NewPerDay: 5, NewPerWeek: 15, SameTextMax24h: 2, MinGapMS: 3000, JitterMS: 2000}
@@ -69,9 +69,9 @@ type Service struct {
 	Cfg        Config
 	Loc        *time.Location
 	Log        *slog.Logger
-	SaveRaw    func(ctx context.Context, ev wa.Event) error                    // grava o bruto da mensagem enviada e acorda a ingestão
-	StoreMedia func(ctx context.Context, data []byte, mime, kind string) error // CAS (para não voltar a descarregar)
-	OnHalt     func()                                                          // kill switch 'halt' → supervisor fecha o socket
+	SaveRaw    func(ctx context.Context, ev wa.Event) error                    // stores the raw sent message and wakes up ingestion
+	StoreMedia func(ctx context.Context, data []byte, mime, kind string) error // CAS (so it is not downloaded again)
+	OnHalt     func()                                                          // kill switch 'halt' → supervisor closes the socket
 	Now        func() time.Time
 	Sleep      func(ctx context.Context, d time.Duration) error
 
@@ -80,33 +80,33 @@ type Service struct {
 	consecFails int
 }
 
-// Err — erro tipado (código §2.1) com detalhes opcionais (nunca conteúdo).
+// Err — typed error (code §2.1) with optional details (never content).
 type Err struct {
 	Code       string
 	RetryAfter int
 	Rule       string
-	Extra      map[string]any // metadados extra para details (ex.: índice do participante inválido); nunca conteúdo
+	Extra      map[string]any // extra metadata for details (e.g. index of the invalid participant); never content
 }
 
 func (e *Err) Error() string { return e.Code }
 
 func E(code string) *Err { return &Err{Code: code} }
 
-// Request — um envio (1 pedido → 1 destinatário).
+// Request — one send (1 request → 1 recipient).
 type Request struct {
 	Tool, KeyID, IP, ClientRequestID string
 	DryRun                           bool
-	To                               string // JID ou E.164 (nunca nome)
+	To                               string // JID or E.164 (never a name)
 	Kind                             string // text|image|video|document|audio|ptt|sticker|reaction|edit|read
-	Preview                          string // ≤ 80 car. (fica só na auditoria)
-	Hash                             string // sha256 do conteúdo (auditoria + anti-repetição)
-	RepeatCheck                      bool   // aplica anti-repetição (texto)
-	ReqHash                          string // sha256 do pedido normalizado (idempotência)
+	Preview                          string // ≤ 80 chars (kept only in the audit)
+	Hash                             string // sha256 of the content (audit + anti-repetition)
+	RepeatCheck                      bool   // applies anti-repetition (text)
+	ReqHash                          string // sha256 of the normalised request (idempotency)
 	Bytes                            int64
-	AllowNew                         bool   // só envios "novos" (texto/média) podem ir para destinatários novos
-	TargetRef                        string // reação/edição/leitura: ref da mensagem alvo
+	AllowNew                         bool   // only "new" sends (text/media) may go to new recipients
+	TargetRef                        string // reaction/edit/read: ref of the target message
 	Build                            func(chatJID, id string) (wa.OutMessage, error)
-	Read                             []ReadBatch // mark_as_read: um lote por remetente
+	Read                             []ReadBatch // mark_as_read: one batch per sender
 }
 
 type ReadBatch struct {
@@ -162,7 +162,7 @@ func (s *Service) log() *slog.Logger {
 	return slog.Default()
 }
 
-// Hash utilitário (sha256 hex).
+// Hash helper (sha256 hex).
 func Hash(parts ...string) string {
 	h := sha256.New()
 	for _, p := range parts {
@@ -174,7 +174,7 @@ func Hash(parts ...string) string {
 
 var spaceRe = regexp.MustCompile(`\s+`)
 
-// NormText: hash normalizado para a anti-repetição (minúsculas, espaços colapsados).
+// NormText: normalised hash for anti-repetition (lowercase, collapsed whitespace).
 func NormText(t string) string {
 	return Hash(strings.ToLower(strings.TrimSpace(spaceRe.ReplaceAllString(t, " "))))
 }
@@ -187,14 +187,14 @@ func Preview(t string) string {
 	return string(r)
 }
 
-// ---------- destino ----------
+// ---------- recipient ----------
 
 type target struct {
 	JID    string
 	Group  bool
 	Self   bool
 	Known  bool
-	Phone  string // E.164 por resolver (IsOnWhatsApp)
+	Phone  string // E.164 still to be resolved (IsOnWhatsApp)
 	ChatID int64
 }
 
@@ -205,8 +205,8 @@ var (
 	groupRe = regexp.MustCompile(`^[0-9]{5,25}(-[0-9]{5,15})?@g\.us$`)
 )
 
-// PhoneJID: telefone E.164 (+<cc><número>) ou só dígitos (com código do país) → JID PN, pela mesma regra
-// e164Re dos envios. Não consulta o WhatsApp (IsOnWhatsApp) nem conta para quotas.
+// PhoneJID: E.164 phone (+<cc><number>) or digits only (with country code) → PN JID, by the same
+// e164Re rule as sends. Does not query WhatsApp (IsOnWhatsApp) nor count towards quotas.
 func PhoneJID(p string) (string, bool) {
 	p = strings.TrimSpace(p)
 	if p != "" && p[0] != '+' {
@@ -239,7 +239,7 @@ func (s *Service) resolve(ctx context.Context, to string) (*target, *Err) {
 	case groupRe.MatchString(to):
 		t.JID, t.Group = to, true
 	default:
-		return nil, E("invalid_argument") // nomes, JIDs com dispositivo, formatos desconhecidos
+		return nil, E("invalid_argument") // names, JIDs with device, unknown formats
 	}
 	ownPN, ownLID := "", ""
 	if s.Client != nil {
@@ -261,7 +261,7 @@ func (s *Service) resolve(ctx context.Context, to string) (*target, *Err) {
 		}
 	case errors.Is(err, sql.ErrNoRows):
 		if t.Group {
-			return t, E("not_found") // só grupos onde o dono está (conhecidos do arquivo)
+			return t, E("not_found") // only groups the owner is in (known from the archive)
 		}
 	default:
 		return t, E("internal")
@@ -279,7 +279,7 @@ func (s *Service) resolve(ctx context.Context, to string) (*target, *Err) {
 	return t, nil
 }
 
-// isKnown: ≥ 1 mensagem no arquivo (entrada ou saída), na agenda, ou já enviado antes por nós.
+// isKnown: ≥ 1 message in the archive (incoming or outgoing), in the address book, or already sent to by us before.
 func (s *Service) isKnown(ctx context.Context, t *target) bool {
 	var one int
 	if t.ChatID > 0 && s.DB.QueryRowContext(ctx, `SELECT 1 FROM messages WHERE chat_id=? LIMIT 1`, t.ChatID).Scan(&one) == nil {
@@ -309,13 +309,13 @@ func (s *Service) exemptOf(t *target) string {
 	return ""
 }
 
-// ---------- limites ----------
+// ---------- limits ----------
 
 var msgKinds = `('text','image','video','document','audio','ptt','sticker')`
 
-// globalCond: o que conta nos limites globais de envio (global_per_hour/day, quota). Ficam de fora as
-// leituras (limite próprio) e as operações de gestão de grupos (content_kind group_*, limites próprios
-// em GroupService). O detetor de rajadas (autoGuards) continua a contar tudo.
+// globalCond: what counts towards the global send limits (global_per_hour/day, quota). Excluded are
+// reads (own limit) and group management operations (content_kind group_*, own limits
+// in GroupService). The burst detector (autoGuards) still counts everything.
 const globalCond = `content_kind != 'read' AND substr(content_kind,1,6) != 'group_'`
 
 func (s *Service) count(ctx context.Context, since time.Time, cond string, args ...any) (int, int64) {
@@ -401,7 +401,7 @@ func (s *Service) quota(ctx context.Context) Quota {
 	return Quota{HourRemaining: clamp(L.GlobalPerHour - h), DayRemaining: clamp(L.GlobalPerDay - d), NewRecipientsDayRemaining: clamp(L.NewPerDay - nd)}
 }
 
-// ---------- auditoria ----------
+// ---------- audit ----------
 
 type audit struct {
 	r             *Request
@@ -441,7 +441,7 @@ func truncate(s string, n int) string {
 	return s
 }
 
-// ---------- kill switch automático ----------
+// ---------- automatic kill switch ----------
 
 func (s *Service) autoGuards(ctx context.Context, lastCode string) {
 	now := s.now()
@@ -452,15 +452,15 @@ func (s *Service) autoGuards(ctx context.Context, lastCode string) {
 	var burst int
 	_ = s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM send_audit WHERE ts > ? AND limit_exempt IS NULL AND content_kind != 'read'`, now.Add(-10*time.Minute).UnixMilli()).Scan(&burst)
 	if L.GlobalPerHour > 0 && burst > 2*L.GlobalPerHour {
-		s.engage(ctx, "read_only", "rajada anómala de pedidos de envio (> 2× o limite horário em 10 min)", "auto:burst")
+		s.engage(ctx, "read_only", "abnormal burst of send requests (> 2× the hourly limit within 10 min)", "auto:burst")
 	}
 	if lastCode == "new_recipient_blocked" {
 		var n int
 		_ = s.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM send_audit WHERE ts > ? AND outcome='blocked' AND block_reason='new_recipient_blocked'`, now.Add(-time.Hour).UnixMilli()).Scan(&n)
 		if n >= 10 {
-			s.engage(ctx, "read_only", "tentativas repetidas para destinatários novos acima da quota", "auto:new_recipients")
+			s.engage(ctx, "read_only", "repeated attempts to new recipients above the quota", "auto:new_recipients")
 		} else if n >= 5 {
-			alert.Raise("AVISO", "new_recipient_blocks", "≥ 5 envios bloqueados por destinatário novo na última hora", "n", n)
+			alert.Raise("AVISO", "new_recipient_blocks", "≥ 5 sends blocked for new recipients in the last hour", "n", n)
 		}
 	}
 }
@@ -468,7 +468,7 @@ func (s *Service) autoGuards(ctx context.Context, lastCode string) {
 func (s *Service) engage(ctx context.Context, mode, reason, by string) {
 	st, err := s.KS.Engage(ctx, mode, reason, by)
 	if err == nil {
-		alert.Raise("CRÍTICO", "kill_switch_auto", "kill switch ativado automaticamente ("+st.State+")", "by", by)
+		alert.Raise("CRÍTICO", "kill_switch_auto", "kill switch activated automatically ("+st.State+")", "by", by)
 		if st.State == "halt" && s.OnHalt != nil {
 			s.OnHalt()
 		}
@@ -477,7 +477,7 @@ func (s *Service) engage(ctx context.Context, mode, reason, by string) {
 
 // ---------- pipeline ----------
 
-// Execute aplica as guardas e envia. Serializado: um envio de cada vez (limites exatos sob concorrência).
+// Execute applies the guards and sends. Serialised: one send at a time (exact limits under concurrency).
 func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -497,7 +497,7 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 		}
 		return Result{}, e
 	}
-	// 2. kill switch (aplica-se a todos, isentos incluídos)
+	// 2. kill switch (applies to everyone, exempt ones included)
 	if s.KS != nil {
 		ks, err := s.KS.Get(ctx)
 		if err != nil {
@@ -507,14 +507,14 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 			return block(E("kill_switch_active"))
 		}
 	}
-	// 3. configuração
+	// 3. configuration
 	if !s.Cfg.Enabled {
 		return block(E("disabled"))
 	}
 	if r.Kind == "read" && !s.Cfg.AllowMarkRead {
 		return block(E("disabled"))
 	}
-	// 4–5. validação e tipo de destino
+	// 4–5. validation and recipient type
 	t, e := s.resolve(ctx, r.To)
 	if t != nil && t.JID != "" {
 		a.to = t.JID
@@ -531,7 +531,7 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 	default:
 		a.rk = "new"
 	}
-	// 6. idempotência
+	// 6. idempotency
 	if r.ClientRequestID != "" {
 		if res, e, found := s.previous(ctx, &r, t); found {
 			if e != nil {
@@ -540,7 +540,7 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 			return res, nil
 		}
 	}
-	// 7–8. destinatário novo: sem confirmação, só quota
+	// 7–8. new recipient: no confirmation, quota only
 	if !t.Known {
 		if !r.AllowNew {
 			return block(E("not_found"))
@@ -550,7 +550,7 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 			return block(E("new_recipient_blocked"))
 		}
 	}
-	// 9–10. limites e anti-repetição (isentos saltam, mas ficam auditados)
+	// 9–10. limits and anti-repetition (exempt ones skip them, but are still audited)
 	if a.exmpt == "" {
 		if e := s.checkLimits(ctx, t.JID, r.Kind); e != nil {
 			return block(e)
@@ -570,7 +570,7 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 	if s.Client == nil || !s.Client.IsConnected() {
 		return block(E("not_connected"))
 	}
-	// telefone novo: resolver no WhatsApp (conta para a quota quando enviado)
+	// new phone: resolve on WhatsApp (counts towards the quota when sent)
 	if t.Phone != "" {
 		lctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		jid, ok, err := s.Client.ResolvePhone(lctx, t.Phone)
@@ -583,7 +583,7 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 		}
 		t.JID, a.to = jid, jid
 	}
-	// 11. auditoria 'pending' + outbox (antes de enviar: rasto se o processo morrer)
+	// 11. 'pending' audit + outbox (before sending: trail if the process dies)
 	waID := ""
 	if r.Build != nil {
 		waID = s.Client.NewMessageID()
@@ -595,7 +595,7 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 		outboxID, _ = res.LastInsertId()
 		_, _ = s.DB.ExecContext(ctx, `UPDATE send_audit SET outbox_id=? WHERE id=?`, outboxID, auditID)
 	}
-	// 12. fila serializada + intervalo mínimo com jitter (humanização)
+	// 12. serialised queue + minimum interval with jitter (humanisation)
 	gap := time.Duration(s.Cfg.Limits.MinGapMS) * time.Millisecond
 	if s.Cfg.Limits.JitterMS > 0 {
 		gap += time.Duration(rand.Intn(s.Cfg.Limits.JitterMS)) * time.Millisecond
@@ -606,14 +606,14 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 			return Result{}, E("internal")
 		}
 	}
-	// a fila pode ter esperado: o kill switch é verificado outra vez imediatamente antes de enviar
+	// the queue may have waited: the kill switch is checked again immediately before sending
 	if s.KS != nil {
 		if ks, _ := s.KS.Get(ctx); ks.State != "off" {
 			s.finish(ctx, auditID, outboxID, "blocked", "kill_switch_active", nil, start)
 			return Result{}, E("kill_switch_active")
 		}
 	}
-	// 13. envio
+	// 13. send
 	sctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	res := Result{OK: true, ChatJID: t.JID, Status: "sent", AuditID: auditID, RecipientKind: a.rk, LimitExempt: a.exmpt, Ref: r.TargetRef}
@@ -637,10 +637,10 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 	if sendErr != nil {
 		s.consecFails++
 		code := classify(sendErr)
-		s.log().Warn("envio falhou", "tool", r.Tool, "code", code, "audit_id", auditID)
+		s.log().Warn("send failed", "tool", r.Tool, "code", code, "audit_id", auditID)
 		s.finish(ctx, auditID, outboxID, "failed", code, nil, start)
 		if s.consecFails >= 3 {
-			s.engage(ctx, "read_only", "3 falhas de envio seguidas", "auto:send_failures")
+			s.engage(ctx, "read_only", "3 consecutive send failures", "auto:send_failures")
 		}
 		if code == "not_connected" {
 			return Result{}, E("not_connected")
@@ -658,12 +658,12 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 		res.TS = &ts
 		if out.Media != nil && s.StoreMedia != nil {
 			if err := s.StoreMedia(ctx, out.Media.Data, out.Media.Mime, out.Kind); err != nil {
-				s.log().Warn("CAS da média enviada", "err", err)
+				s.log().Warn("storing sent media in CAS", "err", err)
 			}
 		}
 		if s.SaveRaw != nil {
 			if err := s.SaveRaw(ctx, sent.Raw); err != nil {
-				s.log().Error("bruto da mensagem enviada", "err", err)
+				s.log().Error("storing raw sent message", "err", err)
 			}
 		}
 		if r.Kind != "reaction" && r.Kind != "edit" {
@@ -695,7 +695,7 @@ func (s *Service) finish(ctx context.Context, auditID, outboxID int64, outcome, 
 	}
 }
 
-// waitMessage espera (≤ 3 s) que a ingestão grave a mensagem enviada, para devolver o ref.
+// waitMessage waits (≤ 3 s) for ingestion to store the sent message, in order to return the ref.
 func (s *Service) waitMessage(ctx context.Context, chat, waID string) int64 {
 	for i := 0; i < 30; i++ {
 		var id int64
@@ -703,7 +703,7 @@ func (s *Service) waitMessage(ctx context.Context, chat, waID string) int64 {
 		if err == nil {
 			return id
 		}
-		if s.Sleep != nil { // testes: sem espera real
+		if s.Sleep != nil { // tests: no real wait
 			return 0
 		}
 		time.Sleep(100 * time.Millisecond)
@@ -711,7 +711,7 @@ func (s *Service) waitMessage(ctx context.Context, chat, waID string) int64 {
 	return 0
 }
 
-// previous: idempotência por (key_id, client_request_id).
+// previous: idempotency by (key_id, client_request_id).
 func (s *Service) previous(ctx context.Context, r *Request, t *target) (Result, *Err, bool) {
 	var sha, state string
 	var waID, errCode sql.NullString
@@ -734,7 +734,7 @@ func (s *Service) previous(ctx context.Context, r *Request, t *target) (Result, 
 		res.Status = "sent"
 	case "pending", "sending":
 		res.Status = "pending"
-	default: // falhou antes: devolve a mesma falha (não reenvia com o mesmo ID)
+	default: // failed earlier: returns the same failure (does not resend with the same ID)
 		code := "internal"
 		if errCode.String == "not_connected" {
 			code = "not_connected"
@@ -756,8 +756,8 @@ func classify(err error) string {
 	}
 }
 
-// Recover: no arranque, envios que ficaram a meio (kill -9) passam a 'failed: interrupted'.
-// NUNCA são reenviados automaticamente (pode já ter chegado ao destinatário).
+// Recover: at startup, sends left half-way (kill -9) become 'failed: interrupted'.
+// They are NEVER resent automatically (they may already have reached the recipient).
 func (s *Service) Recover(ctx context.Context) (int64, error) {
 	now := time.Now().UnixMilli()
 	r, err := s.DB.ExecContext(ctx, `UPDATE outbox SET state='failed', error_code='interrupted', updated_ts=? WHERE state IN ('pending','sending')`, now)
@@ -776,7 +776,7 @@ type QuotaReport struct {
 	Resets      map[string]any    `json:"resets"`
 	Exempt      []string          `json:"exempt"`
 	SendEnabled bool              `json:"send_enabled"`
-	Groups      *GroupQuotaReport `json:"groups,omitempty"` // gestão de grupos (limites próprios); nil se não configurada
+	Groups      *GroupQuotaReport `json:"groups,omitempty"` // group management (own limits); nil if not configured
 }
 
 func (s *Service) Report(ctx context.Context) QuotaReport {

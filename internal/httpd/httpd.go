@@ -1,5 +1,5 @@
-// Package httpd: listener público (só alcançável pelo cloudflared na rede Docker 'edge')
-// com /mcp, /m/{token}, /u/{id}; tudo o resto → 404. Admin separado em 127.0.0.1.
+// Package httpd: public listener (reachable only by cloudflared on the 'edge' Docker network)
+// with /mcp, /m/{token}, /u/{id}; everything else → 404. Admin separate on 127.0.0.1.
 package httpd
 
 import (
@@ -39,7 +39,7 @@ type Public struct {
 	UploadsDir   string
 	ProxyHdr     string
 	RequireProxy bool
-	AllowedHosts []string // vazio = qualquer
+	AllowedHosts []string // empty = any
 	MaxMCPBody   int64
 }
 
@@ -71,7 +71,7 @@ func (p *Public) hostOK(r *http.Request) bool {
 
 func notFound(w http.ResponseWriter) { http.Error(w, "404 page not found", http.StatusNotFound) }
 
-// statusRecorder deteta 401 para contar falhas por IP.
+// statusRecorder detects 401 to count failures per IP.
 type statusRecorder struct {
 	http.ResponseWriter
 	code int
@@ -104,7 +104,7 @@ func (p *Public) Handler() http.Handler {
 			http.Error(w, "too many requests", http.StatusTooManyRequests)
 			return
 		}
-		if r.Header.Get("Origin") != "" { // recusar origens de navegador (§4.3)
+		if r.Header.Get("Origin") != "" { // refuse browser origins (§4.3)
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -113,8 +113,8 @@ func (p *Public) Handler() http.Handler {
 		protected.ServeHTTP(rec, r)
 		if rec.code == http.StatusUnauthorized && p.Fails != nil {
 			if p.Fails.Fail(ip) {
-				p.Log.Error("ALERTA: IP bloqueado por falhas de autenticação", "ip", ip)
-				alert.Raise("AVISO", "auth_ip_blocked", "um IP foi bloqueado por falhas de autenticação (ver logs)")
+				p.Log.Error("ALERT: IP blocked after authentication failures", "ip", ip)
+				alert.Raise("AVISO", "auth_ip_blocked", "an IP was blocked after authentication failures (see logs)")
 			}
 		}
 	})
@@ -136,7 +136,7 @@ func (p *Public) Handler() http.Handler {
 		mux.ServeHTTP(rec, r)
 		path := r.URL.Path
 		if strings.HasPrefix(path, "/m/") || strings.HasPrefix(path, "/u/") {
-			path = path[:3] + signedurl.ShortHash(path[3:]) // nunca registar tokens
+			path = path[:3] + signedurl.ShortHash(path[3:]) // never log tokens
 		}
 		p.Log.Info("http", "method", r.Method, "path", path, "status", rec.code, "ms", time.Since(start).Milliseconds(), "ip", p.clientIP(r))
 	})
@@ -144,7 +144,7 @@ func (p *Public) Handler() http.Handler {
 
 var shaRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
-// CASPath devolve o caminho do ficheiro CAS (media/ab/cd/<sha>.<ext>) ou "".
+// CASPath returns the path of the CAS file (media/ab/cd/<sha>.<ext>) or "".
 func CASPath(mediaDir, sha string) string {
 	if !shaRe.MatchString(sha) {
 		return ""
@@ -166,7 +166,7 @@ func (p *Public) serveMedia(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	// chave revogada → URLs dela deixam de valer
+	// revoked key → its URLs stop being valid
 	if k, err := p.Keys.Get(r.Context(), c.KeyID); err != nil || k.RevokedTS.Valid {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
@@ -197,7 +197,7 @@ func (p *Public) serveMedia(w http.ResponseWriter, r *http.Request) {
 	} else {
 		w.Header().Set("Content-Type", "application/octet-stream")
 	}
-	http.ServeContent(w, r, "", st.ModTime(), f) // suporta Range
+	http.ServeContent(w, r, "", st.ModTime(), f) // supports Range
 }
 
 func (p *Public) serveUpload(w http.ResponseWriter, r *http.Request) {
@@ -237,7 +237,7 @@ func (p *Public) serveUpload(w http.ResponseWriter, r *http.Request) {
 		}
 		body = http.MaxBytesReader(w, r.Body, limit)
 	} else {
-		// multipart/form-data: campo "file" (+ "sha256" opcional, antes do ficheiro)
+		// multipart/form-data: field "file" (+ optional "sha256", before the file)
 		r.Body = http.MaxBytesReader(w, r.Body, limit+64<<10)
 		mr, err := r.MultipartReader()
 		if err != nil {
@@ -299,7 +299,7 @@ func (p *Public) serveUpload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// sniffing: o conteúdo real tem de corresponder ao tipo declarado (§4.7)
+	// sniffing: the actual content must match the declared type (§4.7)
 	if !MimeMatches(mimeT, head.b) {
 		os.Remove(tmp)
 		http.Error(w, "unsupported media type", http.StatusUnsupportedMediaType)
@@ -329,8 +329,8 @@ func (h *headBuf) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// MimeMatches: o tipo detetado pelos magic bytes é compatível com o declarado. Conteúdo
-// genérico (texto/binário sem assinatura) só é aceite para documentos/áudio sem assinatura forte.
+// MimeMatches: the type detected from the magic bytes is compatible with the declared one. Generic
+// content (text/binary without a signature) is only accepted for documents/audio without a strong signature.
 func MimeMatches(declared string, head []byte) bool {
 	d := http.DetectContentType(head)
 	if i := strings.Index(d, ";"); i > 0 {
@@ -342,7 +342,7 @@ func MimeMatches(declared string, head []byte) bool {
 	case d == decl:
 		return true
 	case d == "application/octet-stream" || d == "text/plain":
-		// sem assinatura reconhecida: aceitável para documentos/áudio (ex. m4a/aac/amr), nunca para imagem
+		// no recognised signature: acceptable for documents/audio (e.g. m4a/aac/amr), never for images
 		return fam(decl) != "image" && fam(decl) != "video"
 	case decl == "audio/ogg" && (d == "application/ogg" || d == "audio/ogg"):
 		return true
@@ -355,9 +355,9 @@ func MimeMatches(declared string, head []byte) bool {
 	case decl == "audio/mp3" && d == "audio/mpeg":
 		return true
 	case d == "application/zip" && fam(decl) == "application":
-		return true // docx/xlsx/pptx são zip
+		return true // docx/xlsx/pptx are zip
 	case d == "application/pdf" || fam(d) == "image" || fam(d) == "video" || fam(d) == "audio":
-		return false // assinatura forte diferente do declarado → falsificação
+		return false // strong signature different from the declared one → spoofing
 	}
 	return fam(decl) == "application" || fam(decl) == "text"
 }

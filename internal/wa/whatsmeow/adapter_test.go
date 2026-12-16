@@ -12,7 +12,7 @@ import (
 	"wa-mcp/internal/wa"
 )
 
-// Spike (b): sqlstore do whatsmeow sobre modernc.org/sqlite (dialeto "sqlite") com FK ligadas.
+// Spike (b): whatsmeow's sqlstore on top of modernc.org/sqlite (dialect "sqlite") with FKs enabled.
 func TestSessionStoreOnModernc(t *testing.T) {
 	db, err := sqlite.OpenSession(filepath.Join(t.TempDir(), "session.db"))
 	if err != nil {
@@ -24,23 +24,23 @@ func TestSessionStoreOnModernc(t *testing.T) {
 		t.Fatal(err)
 	}
 	if a.IsPaired() {
-		t.Fatal("dispositivo novo não devia estar emparelhado")
+		t.Fatal("new device should not be paired")
 	}
 	var fk int
 	db.QueryRow(`PRAGMA foreign_keys`).Scan(&fk)
 	if fk != 1 {
-		t.Fatal("foreign_keys off no session.db")
+		t.Fatal("foreign_keys off in session.db")
 	}
 	var n int
 	if err := db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name LIKE 'whatsmeow_%'`).Scan(&n); err != nil || n < 5 {
-		t.Fatalf("tabelas whatsmeow: %d %v", n, err)
+		t.Fatalf("whatsmeow tables: %d %v", n, err)
 	}
 	if a.Version() == "" {
 		t.Fatal()
 	}
 }
 
-// Os eventos de saúde da ligação chegam ao supervisor com o que o watchdog precisa.
+// Connection health events reach the supervisor with what the watchdog needs.
 func TestDispatchKeepAliveEvents(t *testing.T) {
 	var got []wa.Event
 	a := &Adapter{}

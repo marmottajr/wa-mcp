@@ -74,7 +74,7 @@ func TestDownloadCASAndTranscriptionQueued(t *testing.T) {
 	db, dir := setup(t)
 	ogg := append([]byte("OggS\x00\x02"), make([]byte, 100)...)
 	addMedia(t, db, 1, "ptt", "/a", ogg)
-	addMedia(t, db, 2, "ptt", "/b", ogg) // mesma média reencaminhada
+	addMedia(t, db, 2, "ptt", "/b", ogg) // same media forwarded
 	_, _ = db.Exec(`INSERT INTO transcription_jobs (message_id, state, next_attempt_ts, created_ts, updated_ts) VALUES (1,'waiting_media',0,0,0)`)
 	fc := &fakeClient{data: map[string][]byte{"/a": ogg, "/b": ogg}}
 	w := &Worker{DB: db, MediaDir: dir, Client: fc, DiskUsage: func(string) (float64, error) { return 0.5, nil }}
@@ -97,15 +97,15 @@ func TestDownloadCASAndTranscriptionQueued(t *testing.T) {
 	var n int
 	_ = db.QueryRow(`SELECT count(*) FROM download_jobs WHERE state='done'`).Scan(&n)
 	if n != 2 {
-		t.Fatalf("jobs done=%d (dedupe por sha)", n)
+		t.Fatalf("jobs done=%d (dedupe by sha)", n)
 	}
 	var st string
 	_ = db.QueryRow(`SELECT state FROM transcription_jobs`).Scan(&st)
 	if st != "queued" {
-		t.Fatalf("transcrição=%s", st)
+		t.Fatalf("transcription=%s", st)
 	}
 	if ok, _ := w.RunOne(context.Background()); ok {
-		t.Fatal("não devia haver mais jobs")
+		t.Fatal("there should be no more jobs")
 	}
 }
 
@@ -118,18 +118,18 @@ func TestDiskFullPauses(t *testing.T) {
 		Alert: func(string, string, ...any) { alerts++ }}
 	w.init()
 	if w.checkDisk() || !w.Paused() || alerts != 1 {
-		t.Fatal("devia pausar com alerta")
+		t.Fatal("should pause with an alert")
 	}
 	if w.checkDisk() || alerts != 1 {
-		t.Fatal("alerta repetido")
+		t.Fatal("repeated alert")
 	}
-	used = 0.94 // acima do limiar de retoma (0.93): continua em pausa
+	used = 0.94 // above the resume threshold (0.93): stays paused
 	if w.checkDisk() {
-		t.Fatal("histerese")
+		t.Fatal("hysteresis")
 	}
 	used = 0.80
 	if !w.checkDisk() || w.Paused() {
-		t.Fatal("devia retomar")
+		t.Fatal("should resume")
 	}
 }
 
@@ -144,7 +144,7 @@ func TestMediaRetryFlow(t *testing.T) {
 	var st string
 	_ = db.QueryRow(`SELECT state FROM download_jobs`).Scan(&st)
 	if st != "retry_requested" || fc.retries != 1 {
-		t.Fatalf("estado=%s retries=%d", st, fc.retries)
+		t.Fatalf("state=%s retries=%d", st, fc.retries)
 	}
 	w.HandleRetry(context.Background(), &wa.MediaRetry{MessageID: "M/old", Raw: []byte("/new")})
 	w.RunOne(context.Background())
@@ -159,14 +159,14 @@ func TestSniff(t *testing.T) {
 		t.Fatal("png")
 	}
 	if Sniff([]byte("????"), "application/pdf") != "application/pdf" {
-		t.Fatal("declarado")
+		t.Fatal("declared")
 	}
 	if Ext("application/x-evil/../", "document") != "bin" {
 		t.Fatal("ext")
 	}
 }
 
-// Etapa 5: a pausa por disco cheio abre um alerta persistente e fecha-o ao retomar; os jobs ficam em fila (não falham).
+// Stage 5: the disk-full pause opens a persistent alert and closes it on resume; jobs stay queued (do not fail).
 func TestDiskFullAlertLifecycle(t *testing.T) {
 	db, dir := setup(t)
 	addMedia(t, db, 1, "image", "/a", []byte("x"))
@@ -177,7 +177,7 @@ func TestDiskFullAlertLifecycle(t *testing.T) {
 	w := &Worker{DB: db, MediaDir: dir, Client: &fakeClient{data: map[string][]byte{"/a": []byte("x")}}, DiskUsage: func(string) (float64, error) { return used, nil }}
 	w.init()
 	if w.checkDisk() {
-		t.Fatal("devia pausar")
+		t.Fatal("should pause")
 	}
 	al := hub.OpenAlerts(context.Background())
 	if len(al) != 1 || al[0].Code != "media_paused_disk_full" || al[0].Level != "ALTO" {
@@ -186,13 +186,13 @@ func TestDiskFullAlertLifecycle(t *testing.T) {
 	var queued int
 	_ = db.QueryRow(`SELECT count(*) FROM download_jobs WHERE state='queued'`).Scan(&queued)
 	if queued != 1 {
-		t.Fatalf("jobs em fila=%d", queued)
+		t.Fatalf("queued jobs=%d", queued)
 	}
 	used = 0.50
 	if !w.checkDisk() {
-		t.Fatal("devia retomar")
+		t.Fatal("should resume")
 	}
 	if al = hub.OpenAlerts(context.Background()); len(al) != 0 {
-		t.Fatalf("alerta ficou aberto: %+v", al)
+		t.Fatalf("alert left open: %+v", al)
 	}
 }

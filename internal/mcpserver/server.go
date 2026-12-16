@@ -1,6 +1,6 @@
-// Package mcpserver: servidor MCP (go-sdk, streamable HTTP stateless) e registo das ferramentas.
-// Regras: descrições FIXAS (nunca interpolam dados) e sempre com contract.UntrustedNotice;
-// cada chamada passa pela verificação de escopo e fica em tool_calls (argumentos redigidos).
+// Package mcpserver: MCP server (go-sdk, stateless streamable HTTP) and tool registration.
+// Rules: FIXED descriptions (never interpolate data) and always with contract.UntrustedNotice;
+// every call goes through the scope check and is recorded in tool_calls (arguments redacted).
 package mcpserver
 
 import (
@@ -36,22 +36,22 @@ type Deps struct {
 	WebhookEnabled bool
 	MediaPaused    func() bool
 	Media          *MediaDeps
-	Transcribe     func() // acorda o worker de transcrição (nil = transcrição desligada)
+	Transcribe     func() // wakes the transcription worker (nil = transcription disabled)
 	Backfill       func(ctx context.Context, chatJID string, count int) (anchorRef string, code string)
-	Send           *SendDeps // Etapa 4 (nil = ferramentas de envio não registadas)
-	// get_profile_picture (escopo read; nil = ferramenta não registada, ex. modo stub)
+	Send           *SendDeps // Stage 4 (nil = sending tools not registered)
+	// get_profile_picture (scope read; nil = tool not registered, e.g. stub mode)
 	ProfilePic *profilepic.Service
-	// Etapa 5 (operação)
+	// Stage 5 (operations)
 	Alerts        *alert.Hub
 	MediaDir      string
 	DBDir         string
-	BackupMaxAgeH int // alerta se o último backup do banco tiver mais horas (0 = 30)
+	BackupMaxAgeH int // alert if the last database backup is older than this many hours (0 = 30)
 }
 
-// ToolNames regista os nomes expostos (usado nos testes de contrato).
+// ToolNames records the exposed names (used in the contract tests).
 var ToolNames []string
 
-// errDetail: detalhes opcionais do erro (retry_after_s, details) postos pelo handler via setErr.
+// errDetail: optional error details (retry_after_s, details) set by the handler via setErr.
 type errDetail struct {
 	retry   int
 	details any
@@ -93,7 +93,7 @@ func has(scopes []string, s string) bool {
 	return false
 }
 
-// redact: só nomes de argumentos e valores curtos; nunca texto de mensagens/base64.
+// redact: only argument names and short values; never message text/base64.
 func redact(in any) string {
 	b, _ := json.Marshal(in)
 	var m map[string]any
@@ -115,7 +115,7 @@ func redact(in any) string {
 	return string(out)
 }
 
-// addTool envolve o handler com escopo + auditoria + descrição fixa com aviso.
+// addTool wraps the handler with scope + audit + fixed description with notice.
 func addTool[In, Out any](s *mcp.Server, d *Deps, name, desc, scope string, h func(context.Context, In) (Out, string)) {
 	ToolNames = append(ToolNames, name)
 	t := &mcp.Tool{Name: name, Description: desc + " " + contract.UntrustedNotice}
@@ -156,7 +156,7 @@ func nullStr(s string) any {
 	return s
 }
 
-// New cria o servidor MCP com as ferramentas da etapa atual.
+// New creates the MCP server with the tools of the current stage.
 func New(d *Deps) *mcp.Server {
 	ToolNames = nil
 	s := mcp.NewServer(&mcp.Implementation{Name: "wa-mcp", Version: AppVersion}, &mcp.ServerOptions{
@@ -181,7 +181,7 @@ func New(d *Deps) *mcp.Server {
 	return s
 }
 
-// TokenInfo é o que o middleware de autenticação coloca no contexto.
+// TokenInfo is what the authentication middleware puts in the context.
 func TokenInfo(keyID string, scopes []string, ip string, exp time.Time) *mcpauth.TokenInfo {
 	return &mcpauth.TokenInfo{UserID: keyID, Scopes: scopes, Expiration: exp, Extra: map[string]any{"ip": ip}}
 }
@@ -191,7 +191,7 @@ type ctxIP struct{}
 
 func ipFrom(ctx context.Context) string { v, _ := ctx.Value(ctxIP{}).(string); return v }
 
-// keyIDFrom: key_id da chamada atual (posto no contexto por addTool).
+// keyIDFrom: key_id of the current call (put in the context by addTool).
 func keyIDFrom(ctx context.Context) string {
 	v, _ := ctx.Value(ctxKeyID{}).(string)
 	return v

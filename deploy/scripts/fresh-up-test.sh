@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# "compose up do zero": clona o que está COMMITADO, corre bootstrap.sh, constrói a imagem e sobe o serviço
-# num projeto compose isolado (wa-fresh; imagem wa-mcp:fresh; volume, portas e dados próprios em /tmp), em modo
-# --stub (sem WhatsApp, sem túnel). Verifica healthcheck, MCP autenticado, snapshot→restore→verify, e remove tudo.
-# NÃO toca na produção (outro projeto, outro volume, outras portas) nem em /Volumes/Dock.
+# "compose up from scratch": clones what is COMMITTED, runs bootstrap.sh, builds the image and brings the service up
+# in an isolated compose project (wa-fresh; image wa-mcp:fresh; its own volume, ports and data in /tmp), in
+# --stub mode (no WhatsApp, no tunnel). Checks healthcheck, authenticated MCP, snapshot→restore→verify, and removes everything.
+# Does NOT touch production (different project, different volume, different ports) nor the data disk (/Volumes/<data-disk>).
 set -euo pipefail
 export PATH="/usr/local/bin:/opt/homebrew/bin:$PATH"
 SRC="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -26,12 +26,12 @@ echo "== up"; docker compose -p $P up -d --no-deps wa-mcp >/dev/null
 for i in $(seq 1 40); do
   s="$(docker compose -p $P ps --format '{{.Health}}' wa-mcp 2>/dev/null | head -1)"; [ "$s" = healthy ] && break; sleep 2
 done
-[ "$s" = healthy ] || { echo "FALHOU: não ficou healthy ($s)"; docker compose -p $P logs --tail 20 wa-mcp | sed 's/"time":"[^"]*",//' ; exit 1; }
+[ "$s" = healthy ] || { echo "FAILED: did not become healthy ($s)"; docker compose -p $P logs --tail 20 wa-mcp | sed 's/"time":"[^"]*",//' ; exit 1; }
 echo "healthy ✔"
 ADM="$T/repo/secrets/admin_api_key"
-[ "$(curl -s -o /dev/null -w '%{http_code}' localhost:18081/status)" = 401 ] || { echo "FALHOU: /status sem chave devia ser 401"; exit 1; }
-curl -sf localhost:18081/healthz >/dev/null || { echo "FALHOU: /healthz"; exit 1; }
-echo "admin: 401 sem chave ✔, /healthz livre ✔"
+[ "$(curl -s -o /dev/null -w '%{http_code}' localhost:18081/status)" = 401 ] || { echo "FAILED: /status without key should be 401"; exit 1; }
+curl -sf localhost:18081/healthz >/dev/null || { echo "FAILED: /healthz"; exit 1; }
+echo "admin: 401 without key ✔, /healthz open ✔"
 echo "/status: $(printf 'header = "Authorization: Bearer %s"\n' "$(cat "$ADM")" | curl -sf -K - localhost:18081/status | python3 -c 'import json,sys;d=json.load(sys.stdin);print({k:d[k] for k in ("state",) if k in d}, "alerts=",len(d.get("alerts",[])))')"
 TOK="$(docker compose -p $P exec -T wa-mcp /wa-mcp key create --name fresh --expiry-days 1 2>/dev/null)"
 python3 - "$TOK" <<'PY'
@@ -45,10 +45,10 @@ def rpc(m, p=None, i=1):
 rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "fresh", "version": "1"}})
 n = len(rpc("tools/list")["result"]["tools"])
 st = rpc("tools/call", {"name": "get_connection_status", "arguments": {}}, 3)["result"]["structuredContent"]
-assert n >= 17, n  # modo --stub: só as ferramentas de leitura (o envio exige WhatsApp)
-print(f"MCP autenticado ✔ ({n} ferramentas; estado={st['state']}; alerts={len(st['alerts'])}; backup.never_ran={st['backup']['never_ran']})")
+assert n >= 17, n  # --stub mode: read tools only (sending requires WhatsApp)
+print(f"authenticated MCP ✔ ({n} tools; state={st['state']}; alerts={len(st['alerts'])}; backup.never_ran={st['backup']['never_ran']})")
 PY
-echo "== snapshot → restore → verify (volume separado)"
+echo "== snapshot → restore → verify (separate volume)"
 docker compose -p $P exec -T wa-mcp /wa-mcp snapshot --keep 3 | python3 -c 'import json,sys;d=json.loads(sys.stdin.readlines()[-1]);print("snapshot ✔", d["file"], "integrity_ok=",d["integrity_ok"])'
 Z="$(docker compose -p $P exec -T wa-mcp sh -c 'ls /data/snapshots/archive-*.db.zst' 2>/dev/null || true)"
 docker run --rm --network none --read-only --user 10001:10001 -v wa-fresh-restore:/data/db --mount "type=bind,src=$DATA_DIR/snapshots,dst=/s,ro" \
@@ -56,6 +56,6 @@ docker run --rm --network none --read-only --user 10001:10001 -v wa-fresh-restor
   restore --from "/s/$(ls "$DATA_DIR/snapshots" | grep '\.db\.zst$' | head -1)" --to /data/db/archive.db >/dev/null
 docker run --rm --network none --read-only --user 10001:10001 -v wa-fresh-restore:/data/db --mount "type=bind,src=$DATA_DIR/snapshots,dst=/s,ro" \
   --mount "type=bind,src=$T/repo/config.toml,dst=/etc/wa-mcp/config.toml,ro" --entrypoint /wa-mcp wa-mcp:fresh \
-  verify-restore --snapshot "/s/$(ls "$DATA_DIR/snapshots" | grep '\.db\.zst$' | head -1)" --sample 0 --fts 0 | python3 -c 'import json,sys;d=json.load(sys.stdin);print("restore+verify ✔ ok=",d["ok"],"tabelas=",d["tables_checked"])'
+  verify-restore --snapshot "/s/$(ls "$DATA_DIR/snapshots" | grep '\.db\.zst$' | head -1)" --sample 0 --fts 0 | python3 -c 'import json,sys;d=json.load(sys.stdin);print("restore+verify ✔ ok=",d["ok"],"tables=",d["tables_checked"])'
 docker volume rm -f wa-fresh-restore >/dev/null
-echo "OK: do zero → healthy → MCP → snapshot/restore. A limpar…"
+echo "OK: from scratch → healthy → MCP → snapshot/restore. Cleaning up…"

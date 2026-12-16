@@ -1,6 +1,6 @@
-// Package raw grava o BRUTO (fonte da verdade, §3.4): raw_events (zstd) e blobs de history sync.
-// Nenhuma interpretação do conteúdo acontece aqui: o texto das mensagens nunca é lido,
-// logo nunca pode disparar ações (requisito anti prompt-injection).
+// Package raw stores the RAW data (source of truth, §3.4): raw_events (zstd) and history sync blobs.
+// No interpretation of the content happens here: message text is never read,
+// so it can never trigger actions (anti prompt-injection requirement).
 package raw
 
 import (
@@ -36,7 +36,7 @@ func New(db *sql.DB, rawDir string, newsletters bool) (*Store, error) {
 	return &Store{DB: db, RawDir: rawDir, Newsletters: newsletters, enc: enc}, nil
 }
 
-// Excluded: status/stories NUNCA entram no arquivo (decisão do dono); newsletters por config.
+// Excluded: status/stories NEVER enter the archive (owner decision); newsletters per config.
 func (s *Store) Excluded(chatJID string) bool {
 	if chatJID == "status@broadcast" {
 		return true
@@ -47,24 +47,24 @@ func (s *Store) Excluded(chatJID string) bool {
 	return false
 }
 
-// naturalKey: chave de dedupe estável entre reentregas (kill -9 / retry da biblioteca).
+// naturalKey: dedupe key stable across redeliveries (kill -9 / library retry).
 func naturalKey(ev wa.Event) string {
 	switch ev.Kind {
 	case wa.EvUndecryptable:
 		return fmt.Sprintf("%s|%s|%s|%s", ev.Kind, ev.ChatJID, ev.SenderJID, ev.WAMessageID)
 	case wa.EvMessage:
-		// Uma mensagem de grupo pode chegar como DOIS eventos com o mesmo id: a distribuição da chave de
-		// remetente (SKDM) e o conteúdo. Só (chat, remetente, id) fazia o segundo ser descartado como
-		// «reentrega» e a mensagem perdia-se. O adaptador junta uma marca do conteúdo (DedupeSuffix): reentregas
-		// do mesmo evento continuam deduplicadas, eventos de conteúdo diferente com o mesmo id são ambos guardados
-		// (a ingestão funde por id).
+		// A group message can arrive as TWO events with the same id: the sender key distribution
+		// (SKDM) and the content. Keying only on (chat, sender, id) made the second one be discarded as a
+		// «redelivery» and the message was lost. The adapter appends a content marker (DedupeSuffix): redeliveries
+		// of the same event are still deduplicated, events with different content and the same id are both stored
+		// (ingestion merges by id).
 		return fmt.Sprintf("%s|%s|%s|%s|%s", ev.Kind, ev.ChatJID, ev.SenderJID, ev.WAMessageID, ev.DedupeSuffix)
 	}
 	h := sha256.Sum256(ev.Payload)
 	return fmt.Sprintf("%s|%s|%s", ev.Kind, ev.Subtype, hex.EncodeToString(h[:]))
 }
 
-// SaveEvent grava um evento de dados. Devolve (inserted, err). Idempotente.
+// SaveEvent stores a data event. Returns (inserted, err). Idempotent.
 func (s *Store) SaveEvent(ctx context.Context, ev wa.Event) (bool, error) {
 	if s.Excluded(ev.ChatJID) {
 		return false, nil
@@ -94,7 +94,7 @@ func (s *Store) SaveEvent(ctx context.Context, ev wa.Event) (bool, error) {
 	return n == 1, nil
 }
 
-// SaveHistory persiste o blob bruto (zstd) ANTES de qualquer processamento e regista o lote.
+// SaveHistory persists the raw blob (zstd) BEFORE any processing and records the batch.
 func (s *Store) SaveHistory(ctx context.Context, ev wa.Event) (bool, error) {
 	sum := sha256.Sum256(ev.Payload)
 	sha := hex.EncodeToString(sum[:])
@@ -140,7 +140,7 @@ func nullStr(s string) any {
 	return s
 }
 
-// execRetry: o bruto nunca pode perder-se por o escritor estar ocupado (busy_timeout esgotado).
+// execRetry: raw data must never be lost because the writer is busy (busy_timeout exhausted).
 func execRetry(ctx context.Context, db *sql.DB, q string, args ...any) (sql.Result, error) {
 	var err error
 	for i := 0; i < 6; i++ {

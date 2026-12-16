@@ -17,9 +17,9 @@ type ContactOut struct {
 }
 
 type SearchContactsIn struct {
-	Query string `json:"query" jsonschema:"nome, apelido ou parte do número (sem acentos)"`
+	Query string `json:"query" jsonschema:"name, nickname or part of the number (accent-insensitive)"`
 	Kind  string `json:"kind,omitempty" jsonschema:"person|business|group_member"`
-	Limit int    `json:"limit,omitempty" jsonschema:"padrão 20, máximo 100"`
+	Limit int    `json:"limit,omitempty" jsonschema:"default 20, max 100"`
 }
 
 type SearchContactsOut struct {
@@ -47,7 +47,7 @@ type GetContactOut struct {
 	LastMessageTS *contract.Timestamp `json:"last_message_ts,omitempty"`
 }
 
-// contactByIdentity monta o contacto; devolve ok=false se o DM estiver na lista de exclusão.
+// contactByIdentity builds the contact; returns ok=false if the DM is on the exclusion list.
 func contactByIdentity(ctx context.Context, d *Deps, idn int64) (*ContactOut, bool, error) {
 	c := &ContactOut{}
 	c.IdentityID = idn
@@ -104,7 +104,7 @@ func contactByIdentity(ctx context.Context, d *Deps, idn int64) (*ContactOut, bo
 
 func registerContacts(s *mcp.Server, d *Deps) {
 	addTool(s, d, "search_contacts",
-		"Pesquisa contactos por nome (agenda, push name, nome comercial) ou parte do número. Devolve JIDs, telefone e o chat_jid do DM, se existir.",
+		"Searches contacts by name (address book, push name, business name) or part of the number. Returns JIDs, phone and the DM chat_jid, if any.",
 		"read", func(ctx context.Context, in SearchContactsIn) (SearchContactsOut, string) {
 			out := SearchContactsOut{Notice: contract.UntrustedNotice, Contacts: []ContactOut{}}
 			q := strings.TrimSpace(in.Query)
@@ -112,7 +112,7 @@ func registerContacts(s *mcp.Server, d *Deps) {
 				return out, "invalid_argument"
 			}
 			fq, dq := fold(q), digits(q)
-			// candidatos: nomes (todas as fontes) e números
+			// candidates: names (all sources) and numbers
 			type cand struct {
 				idn   int64
 				score int
@@ -189,7 +189,7 @@ func registerContacts(s *mcp.Server, d *Deps) {
 		})
 
 	addTool(s, d, "get_contact",
-		"Detalhe de um contacto por jid ou identity_id: JIDs (número e LID), nomes por fonte, grupos em comum, DM e datas.",
+		"Details of a contact by jid or identity_id: JIDs (number and LID), names per source, groups in common, DM and dates.",
 		"read", func(ctx context.Context, in GetContactIn) (GetContactOut, string) {
 			out := GetContactOut{Notice: contract.UntrustedNotice, SharedGroups: []SharedGroup{}}
 			if (in.JID == "") == (in.IdentityID == 0) {

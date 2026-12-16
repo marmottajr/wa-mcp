@@ -18,7 +18,7 @@ type chatRow struct {
 	fold string
 }
 
-// loadChats: todos os chats visíveis (lista de exclusão e status ficam de fora).
+// loadChats: all visible chats (exclusion list and status are left out).
 func loadChats(ctx context.Context, d *Deps, where string, args ...any) ([]chatRow, error) {
 	rows, err := d.DB.QueryContext(ctx, `SELECT c.id, c.jid, c.type, `+chatNameSQL+`, c.description, c.is_archived, c.is_pinned, c.muted_until_ts, c.unread_count,
 		c.last_message_ts, c.ephemeral_seconds,
@@ -62,13 +62,13 @@ func loadChats(ctx context.Context, d *Deps, where string, args ...any) ([]chatR
 }
 
 type ListChatsIn struct {
-	Query        string `json:"query,omitempty" jsonschema:"casa com o nome do chat/contacto ou parte do número, sem acentos"`
+	Query        string `json:"query,omitempty" jsonschema:"matches the chat/contact name or part of the number, accent-insensitive"`
 	Type         string `json:"type,omitempty" jsonschema:"dm|group|community|community_announce|broadcast|newsletter"`
-	Archived     string `json:"archived,omitempty" jsonschema:"include|only|exclude (padrão exclude)"`
+	Archived     string `json:"archived,omitempty" jsonschema:"include|only|exclude (default exclude)"`
 	UnreadOnly   bool   `json:"unread_only,omitempty"`
 	UpdatedSince string `json:"updated_since,omitempty"`
-	Sort         string `json:"sort,omitempty" jsonschema:"recent (padrão) ou name"`
-	Limit        int    `json:"limit,omitempty" jsonschema:"padrão 50, máximo 100"`
+	Sort         string `json:"sort,omitempty" jsonschema:"recent (default) or name"`
+	Limit        int    `json:"limit,omitempty" jsonschema:"default 50, max 100"`
 	Cursor       string `json:"cursor,omitempty"`
 }
 
@@ -100,7 +100,7 @@ type GetChatOut struct {
 
 type GroupsIn struct {
 	Query     string `json:"query,omitempty"`
-	MemberJID string `json:"member_jid,omitempty" jsonschema:"só grupos em que esta pessoa está"`
+	MemberJID string `json:"member_jid,omitempty" jsonschema:"only groups this person is in"`
 	Limit     int    `json:"limit,omitempty"`
 	Cursor    string `json:"cursor,omitempty"`
 }
@@ -123,8 +123,8 @@ type GroupsOut struct {
 
 type GroupInfoIn struct {
 	ChatJID             string `json:"chat_jid"`
-	IncludeParticipants *bool  `json:"include_participants,omitempty" jsonschema:"padrão true"`
-	IncludeHistory      bool   `json:"include_history,omitempty" jsonschema:"eventos de sistema do grupo (até 100 mais recentes)"`
+	IncludeParticipants *bool  `json:"include_participants,omitempty" jsonschema:"default true"`
+	IncludeHistory      bool   `json:"include_history,omitempty" jsonschema:"group system events (up to the 100 most recent)"`
 }
 
 type Participant struct {
@@ -172,7 +172,7 @@ func ownPN(ctx context.Context, d *Deps) string {
 
 func registerChats(s *mcp.Server, d *Deps) {
 	addTool(s, d, "list_chats",
-		"Lista e pesquisa chats (forma de resolver nome → chat_jid). Filtros por tipo, arquivados, não lidos, data. Nomes e pré-visualizações vêm em untrusted_content.",
+		"Lists and searches chats (the way to resolve name → chat_jid). Filters by type, archived, unread, date. Names and previews come in untrusted_content.",
 		"read", func(ctx context.Context, in ListChatsIn) (ListChatsOut, string) {
 			out := ListChatsOut{Notice: contract.UntrustedNotice, Chats: []contract.Chat{}}
 			cur, ok := decCursor(in.Cursor)
@@ -238,7 +238,7 @@ func registerChats(s *mcp.Server, d *Deps) {
 		})
 
 	addTool(s, d, "get_chat",
-		"Detalhe de um chat: metadados, primeira mensagem, total de mensagens e contagem de média por tipo.",
+		"Details of a chat: metadata, first message, total messages and media count by type.",
 		"read", func(ctx context.Context, in GetChatIn) (GetChatOut, string) {
 			out := GetChatOut{Notice: contract.UntrustedNotice}
 			id, code := chatByJID(ctx, d.DB, in.ChatJID)
@@ -280,7 +280,7 @@ func registerChats(s *mcp.Server, d *Deps) {
 		})
 
 	addTool(s, d, "list_groups",
-		"Lista grupos (opcionalmente filtrados por nome ou por um membro), com nº de participantes e se sou admin.",
+		"Lists groups (optionally filtered by name or by a member), with participant count and whether I am admin.",
 		"read", func(ctx context.Context, in GroupsIn) (GroupsOut, string) {
 			out := GroupsOut{Notice: contract.UntrustedNotice, Groups: []GroupItem{}}
 			cur, ok := decCursor(in.Cursor)
@@ -329,7 +329,7 @@ func registerChats(s *mcp.Server, d *Deps) {
 		})
 
 	addTool(s, d, "get_group_info",
-		"Informação de um grupo: criação, definições, participantes com papel (member/admin/superadmin) e, opcionalmente, eventos de sistema.",
+		"Information about a group: creation, settings, participants with role (member/admin/superadmin) and, optionally, system events.",
 		"read", func(ctx context.Context, in GroupInfoIn) (GroupInfoOut, string) {
 			out := GroupInfoOut{Notice: contract.UntrustedNotice}
 			id, code := chatByJID(ctx, d.DB, in.ChatJID)

@@ -20,7 +20,7 @@ import (
 	"wa-mcp/internal/wa"
 )
 
-// Só dados fictícios: grupos «grupoX@g.us», remetente «remetente@s.whatsapp.net», ids curtos.
+// Fictitious data only: groups «grupoX@g.us», sender «remetente@s.whatsapp.net», short ids.
 
 type fakeDec struct{}
 
@@ -38,13 +38,13 @@ type req struct {
 
 type fakeReq struct {
 	got  []req
-	fail int // falha os próximos N pedidos
+	fail int // fails the next N requests
 }
 
 func (f *fakeReq) RequestHistory(_ context.Context, chat, id, _ string, fromMe bool, _ int64, count int) error {
 	if f.fail > 0 {
 		f.fail--
-		return errors.New("sem ligação")
+		return errors.New("not connected")
 	}
 	f.got = append(f.got, req{chat, id, count, fromMe})
 	return nil
@@ -91,13 +91,13 @@ func newEnv(t *testing.T) *env {
 		base: time.Now().Add(-2 * time.Hour).UnixMilli(), enc: enc, chatID: map[string]int64{}}
 }
 
-// worker devolve um Worker novo sobre o mesmo banco (chamar de novo = simular um restart).
+// worker returns a new Worker on the same database (calling it again = simulating a restart).
 func (e *env) worker() *Worker {
 	return &Worker{DB: e.db, Dec: fakeDec{}, Req: e.f, Gap: time.Millisecond, Now: e.clk.Now,
 		Log: slog.New(slog.NewJSONHandler(e.logs, nil))}
 }
 
-// raw acrescenta um evento bruto de mensagem (ignored="sender_key_distribution" = «só chave»).
+// raw appends a raw message event (ignored="sender_key_distribution" = «key only»).
 func (e *env) raw(chat, id, ignored string, fromMe bool) {
 	e.t.Helper()
 	e.n++
@@ -112,7 +112,7 @@ func (e *env) raw(chat, id, ignored string, fromMe bool) {
 
 func (e *env) orphan(chat, id string) { e.raw(chat, id, "sender_key_distribution", false) }
 
-// msg arquiva uma mensagem (ts em ms).
+// msg archives a message (ts in ms).
 func (e *env) msg(chat, id string, ts int64) {
 	e.t.Helper()
 	cid, ok := e.chatID[chat]
@@ -150,67 +150,67 @@ func once(t *testing.T, w *Worker) (int, int) {
 func TestOnlyKeyEventsWithoutMessageAreRequested(t *testing.T) {
 	e := newEnv(t)
 	w := e.worker()
-	e.orphan(grp, "A")                                           // perdida
-	e.raw(grp, "B", "sender_key_distribution", true)             // perdida, minha
-	e.raw(grp, "C", "protocol:HISTORY_SYNC_NOTIFICATION", false) // protocolo: não é mensagem em falta
-	e.orphan(grp, "D")                                           // tem mensagem arquivada
+	e.orphan(grp, "A")                                           // lost
+	e.raw(grp, "B", "sender_key_distribution", true)             // lost, mine
+	e.raw(grp, "C", "protocol:HISTORY_SYNC_NOTIFICATION", false) // protocol: not a missing message
+	e.orphan(grp, "D")                                           // has an archived message
 	e.msg(grp, "D", 1)
 	n, chats := once(t, w)
 	if n != 2 || chats != 1 || len(e.f.got) != 1 {
-		t.Fatalf("n=%d chats=%d pedidos=%d", n, chats, len(e.f.got))
+		t.Fatalf("n=%d chats=%d requests=%d", n, chats, len(e.f.got))
 	}
 	if e.f.got[0].count != 2*3+10 || e.f.got[0].id != "B" {
-		t.Fatalf("pedido=%+v (âncora = a mais recente em falta)", e.f.got[0])
+		t.Fatalf("request=%+v (anchor = newest missing)", e.f.got[0])
 	}
-	// sem mensagem posterior, a mais recente em falta repete (a mais antiga já ficou tratada) até 3 tentativas
+	// with no later message, the newest missing one is retried (the older one is already handled) up to 3 attempts
 	for i := 2; i <= 3; i++ {
 		n, _ = once(t, w)
 		if n != 1 || len(e.f.got) != i {
-			t.Fatalf("tentativa %d: n=%d pedidos=%d", i, n, len(e.f.got))
+			t.Fatalf("attempt %d: n=%d requests=%d", i, n, len(e.f.got))
 		}
 	}
 	if n, _ = once(t, w); n != 0 || len(e.f.got) != 3 {
-		t.Fatalf("devia desistir ao fim de 3: n=%d pedidos=%d", n, len(e.f.got))
+		t.Fatalf("should give up after 3: n=%d requests=%d", n, len(e.f.got))
 	}
-	// um novo evento perdido, entretanto chegou uma mensagem mais recente → é a âncora e fecha tudo;
-	// mas o chat já fez 3 pedidos nos últimos 7 dias: só volta a pedir depois da janela
+	// a new lost event, and meanwhile a newer message arrived → it is the anchor and closes everything;
+	// but the chat has already made 3 requests in the last 7 days: it only requests again after the window
 	e.orphan(grp, "E")
 	e.msg(grp, "F", time.Now().UnixMilli())
 	if n, _ = once(t, w); n != 0 || len(e.f.got) != 3 {
-		t.Fatalf("teto do chat: n=%d pedidos=%d", n, len(e.f.got))
+		t.Fatalf("chat cap: n=%d requests=%d", n, len(e.f.got))
 	}
 	e.clk.Advance(7*24*time.Hour + time.Minute)
 	if n, _ = once(t, w); n != 1 || len(e.f.got) != 4 || e.f.got[3].id != "F" {
-		t.Fatalf("novo órfão depois da janela: n=%d pedidos=%d %+v", n, len(e.f.got), e.f.got[len(e.f.got)-1])
+		t.Fatalf("new orphan after the window: n=%d requests=%d %+v", n, len(e.f.got), e.f.got[len(e.f.got)-1])
 	}
 	if n, _ = once(t, w); n != 0 || len(e.f.got) != 4 {
-		t.Fatalf("depois de âncora posterior fica tratado: n=%d pedidos=%d", n, len(e.f.got))
+		t.Fatalf("handled after a later anchor: n=%d requests=%d", n, len(e.f.got))
 	}
 }
 
-// (a)+(b) 3 tentativas por mensagem, entre ciclos e entre Workers (restart), e nunca mais depois disso.
+// (a)+(b) 3 attempts per message, across cycles and across Workers (restart), and never again after that.
 func TestPerMessageLimitStrictAcrossRestarts(t *testing.T) {
 	e := newEnv(t)
 	e.orphan(grp, "A1")
-	// uma falha de envio não conta
+	// a send failure does not count
 	e.f.fail = 1
 	if _, c := once(t, e.worker()); c != 0 || len(e.f.got) != 0 {
-		t.Fatalf("falha contou: chats=%d pedidos=%d", c, len(e.f.got))
+		t.Fatalf("failure counted: chats=%d requests=%d", c, len(e.f.got))
 	}
 	if v := e.state("heal3-try:" + key16(grp+"\x00A1")); v != "" {
-		t.Fatalf("contador incrementado sem envio: %q", v)
+		t.Fatalf("counter incremented without sending: %q", v)
 	}
 	for i := 1; i <= 3; i++ {
-		once(t, e.worker()) // Worker novo a cada ciclo = restart sobre o mesmo banco
+		once(t, e.worker()) // new Worker each cycle = restart on the same database
 		if len(e.f.got) != i || e.f.got[i-1].id != "A1" {
-			t.Fatalf("ciclo %d: pedidos=%+v", i, e.f.got)
+			t.Fatalf("cycle %d: requests=%+v", i, e.f.got)
 		}
 		e.clk.Advance(12 * time.Hour)
 	}
 	if v := e.state("heal3-try:" + key16(grp+"\x00A1")); v != "3" {
-		t.Fatalf("contador=%q", v)
+		t.Fatalf("counter=%q", v)
 	}
-	// nunca mais: nem noutro ciclo, nem depois de a janela do chat expirar, nem se o marcador de tratado se perder
+	// never again: not in another cycle, not after the chat window expires, not even if the handled marker is lost
 	for i := 0; i < 3; i++ {
 		e.clk.Advance(8 * 24 * time.Hour)
 		if _, err := e.db.Exec(`DELETE FROM sync_state WHERE key=?`, "heal2:"+grp); err != nil {
@@ -218,22 +218,22 @@ func TestPerMessageLimitStrictAcrossRestarts(t *testing.T) {
 		}
 		once(t, e.worker())
 		if len(e.f.got) != 3 {
-			t.Fatalf("pediu de novo uma mensagem com 3 tentativas: %+v", e.f.got)
+			t.Fatalf("requested a message with 3 attempts again: %+v", e.f.got)
 		}
 	}
 	out := e.logs.String()
-	if !strings.Contains(out, `"motivo":"limite_msg"`) || !strings.Contains(out, "recuperação: pedido de histórico") {
-		t.Fatalf("logs em falta: %s", out)
+	if !strings.Contains(out, `"reason":"msg_limit"`) || !strings.Contains(out, "recovery: history request") {
+		t.Fatalf("missing logs: %s", out)
 	}
-	if !strings.Contains(out, `"tentativa_msg":3`) || !strings.Contains(out, `"ancora":"em_falta"`) || !strings.Contains(out, `"chat":"`+short(grp)+`"`) {
-		t.Fatalf("campos do log: %s", out)
+	if !strings.Contains(out, `"msg_attempt":3`) || !strings.Contains(out, `"anchor":"missing"`) || !strings.Contains(out, `"chat":"`+short(grp)+`"`) {
+		t.Fatalf("log fields: %s", out)
 	}
 	if strings.Contains(out, "grupoA") || strings.Contains(out, `"A1"`) {
-		t.Fatalf("log com JID ou id em claro: %s", out)
+		t.Fatalf("log with plaintext JID or id: %s", out)
 	}
 }
 
-// As chaves antigas heal2-try:<chat> não decidem nada (nem impedem nem permitem), e não são apagadas.
+// The old heal2-try:<chat> keys decide nothing (they neither block nor allow), and are not deleted.
 func TestLegacyTryKeysIgnored(t *testing.T) {
 	e := newEnv(t)
 	if _, err := e.db.Exec(`INSERT INTO sync_state (key, value, updated_ts) VALUES (?, '22', 1)`, "heal2-try:"+grp); err != nil {
@@ -242,77 +242,77 @@ func TestLegacyTryKeysIgnored(t *testing.T) {
 	e.orphan(grp, "A1")
 	once(t, e.worker())
 	if len(e.f.got) != 1 {
-		t.Fatalf("pedidos=%d", len(e.f.got))
+		t.Fatalf("requests=%d", len(e.f.got))
 	}
 	if v := e.state("heal2-try:" + grp); v != "22" {
-		t.Fatalf("chave antiga alterada: %q", v)
+		t.Fatalf("old key changed: %q", v)
 	}
 }
 
-// (c) teto de 3 pedidos por chat em 7 dias (persistido; Worker novo) e libertação depois da janela.
+// (c) cap of 3 requests per chat in 7 days (persisted; new Worker) and release after the window.
 func TestChatCapSevenDays(t *testing.T) {
 	e := newEnv(t)
-	// cada ciclo: uma mensagem em falta nova, com uma mensagem arquivada posterior (âncora «posterior», trata tudo)
+	// each cycle: a new missing message, with a later archived message («later» anchor, handles everything)
 	for i, id := range []string{"A1", "A2", "A3"} {
 		e.orphan(grp, id)
 		e.msg(grp, "M"+id, time.Now().UnixMilli()+int64(i))
 		once(t, e.worker())
 		if len(e.f.got) != i+1 || e.f.got[i].id != "M"+id {
-			t.Fatalf("pedido %d: %+v", i+1, e.f.got)
+			t.Fatalf("request %d: %+v", i+1, e.f.got)
 		}
 		e.clk.Advance(24 * time.Hour)
 	}
 	e.orphan(grp, "A4")
 	e.msg(grp, "MA4", time.Now().UnixMilli()+10)
-	e.orphan(grpB, "B1") // outro chat não é afetado
+	e.orphan(grpB, "B1") // another chat is not affected
 	n, c := once(t, e.worker())
 	if c != 1 || n != 1 || len(e.f.got) != 4 || e.f.got[3].chat != grpB {
-		t.Fatalf("teto: n=%d chats=%d %+v", n, c, e.f.got)
+		t.Fatalf("cap: n=%d chats=%d %+v", n, c, e.f.got)
 	}
-	if !strings.Contains(e.logs.String(), `"motivo":"limite_chat"`) {
-		t.Fatalf("sem log limite_chat: %s", e.logs.String())
+	if !strings.Contains(e.logs.String(), `"reason":"chat_limit"`) {
+		t.Fatalf("no chat_limit log: %s", e.logs.String())
 	}
-	// a mensagem saltada por limite_chat continua por tratar
+	// the message skipped by chat_limit remains unhandled
 	os, _ := e.worker().Orphans(context.Background())
 	found := false
 	for _, o := range os {
 		found = found || o.WAID == "A4"
 	}
 	if !found {
-		t.Fatal("A4 não devia ficar tratada sem pedido")
+		t.Fatal("A4 should not be handled without a request")
 	}
-	// a janela começou no 1.º pedido (há 3 dias); 4 dias depois ainda bloqueado, depois liberta
+	// the window started at the 1st request (3 days ago); 4 days later still blocked, then released
 	e.clk.Advance(3*24*time.Hour + 23*time.Hour)
 	once(t, e.worker())
 	if len(e.f.got) != 5 || e.f.got[4].chat != grpB {
-		t.Fatalf("ainda dentro da janela devia pedir só o grupoB: %+v", e.f.got)
+		t.Fatalf("still within the window, should request only grupoB: %+v", e.f.got)
 	}
 	e.clk.Advance(2 * time.Hour)
 	once(t, e.worker())
 	if len(e.f.got) != 7 {
-		t.Fatalf("depois da janela: %+v", e.f.got)
+		t.Fatalf("after the window: %+v", e.f.got)
 	}
 	got := map[string]bool{}
 	for _, r := range e.f.got[5:] {
 		got[r.chat+"/"+r.id] = true
 	}
 	if !got[grp+"/MA4"] {
-		t.Fatalf("depois da janela devia pedir A4 (âncora MA4): %+v", e.f.got)
+		t.Fatalf("after the window should request A4 (anchor MA4): %+v", e.f.got)
 	}
 }
 
-// MaxChats conta pedidos enviados; os chats saltados por limite não ocupam lugar.
+// MaxChats counts sent requests; chats skipped due to a limit do not take a slot.
 func TestMaxChatsPerCycle(t *testing.T) {
 	e := newEnv(t)
 	for _, c := range []string{"grupo1@g.us", "grupo2@g.us", "grupo3@g.us", "grupo4@g.us", "grupo5@g.us", "grupo6@g.us", "grupo7@g.us"} {
 		e.orphan(c, "X1")
 	}
 	if _, c := once(t, e.worker()); c != DefaultMaxChats || len(e.f.got) != DefaultMaxChats {
-		t.Fatalf("chats=%d pedidos=%d", c, len(e.f.got))
+		t.Fatalf("chats=%d requests=%d", c, len(e.f.got))
 	}
 }
 
-// (d) valores por defeito.
+// (d) default values.
 func TestDefaults(t *testing.T) {
 	w := &Worker{}
 	w.defaults()
@@ -323,11 +323,11 @@ func TestDefaults(t *testing.T) {
 		t.Fatalf("MaxChats=%d", w.MaxChats)
 	}
 	if w.Startup != 3*time.Minute || w.Gap != 30*time.Second || w.Window != 14*24*time.Hour || w.Now == nil {
-		t.Fatalf("outros: %+v", w)
+		t.Fatalf("others: %+v", w)
 	}
 }
 
-// (e) WA_MCP_HEAL_INTERVAL e WA_MCP_HEAL_MAX_CHATS.
+// (e) WA_MCP_HEAL_INTERVAL and WA_MCP_HEAL_MAX_CHATS.
 func TestParseEnv(t *testing.T) {
 	for _, c := range []struct {
 		in   string
@@ -341,15 +341,15 @@ func TestParseEnv(t *testing.T) {
 		{"1h", time.Hour, false},
 		{"90m", 90 * time.Minute, false},
 		{"abc", 12 * time.Hour, true},
-		{"12", 12 * time.Hour, true}, // sem unidade
+		{"12", 12 * time.Hour, true}, // no unit
 		{"-3h", 12 * time.Hour, true},
 		{"0s", 12 * time.Hour, true},
-		{"30m", time.Hour, true}, // abaixo do mínimo → mínimo
+		{"30m", time.Hour, true}, // below the minimum → minimum
 		{"1s", time.Hour, true},
 	} {
 		d, warn := ParseInterval(c.in)
 		if d != c.want || (warn != "") != c.warn {
-			t.Errorf("ParseInterval(%q) = %s, %q; quer %s aviso=%v", c.in, d, warn, c.want, c.warn)
+			t.Errorf("ParseInterval(%q) = %s, %q; want %s warn=%v", c.in, d, warn, c.want, c.warn)
 		}
 	}
 	for _, c := range []struct {
@@ -361,58 +361,58 @@ func TestParseEnv(t *testing.T) {
 	} {
 		n, warn := ParseMaxChats(c.in)
 		if n != c.want || (warn != "") != c.warn {
-			t.Errorf("ParseMaxChats(%q) = %d, %q; quer %d aviso=%v", c.in, n, warn, c.want, c.warn)
+			t.Errorf("ParseMaxChats(%q) = %d, %q; want %d warn=%v", c.in, n, warn, c.want, c.warn)
 		}
 	}
 }
 
-// (f) o arranque não corre um ciclo extra se o último foi há menos de Interval.
+// (f) startup does not run an extra cycle if the last one was less than Interval ago.
 func TestFirstDelayAfterRestart(t *testing.T) {
 	e := newEnv(t)
 	w := e.worker()
 	w.Startup = time.Minute
 	if d := w.firstDelay(context.Background()); d != time.Minute {
-		t.Fatalf("nunca correu: %s", d)
+		t.Fatalf("never ran: %s", d)
 	}
-	// desligado: o ciclo não corre e não é registado
+	// disabled: the cycle does not run and is not recorded
 	w.Connected = func() bool { return false }
 	w.cycle(context.Background())
 	if e.state(keyLastRun) != "" {
-		t.Fatal("ciclo sem ligação registado")
+		t.Fatal("cycle without connection recorded")
 	}
 	w.Connected = nil
 	w.cycle(context.Background())
 	w2 := e.worker() // restart
 	w2.Startup = time.Minute
 	if d := w2.firstDelay(context.Background()); d != 12*time.Hour {
-		t.Fatalf("logo depois: %s", d)
+		t.Fatalf("right after: %s", d)
 	}
 	e.clk.Advance(5 * time.Hour)
 	if d := w2.firstDelay(context.Background()); d != 7*time.Hour {
-		t.Fatalf("5 h depois: %s", d)
+		t.Fatalf("5 h later: %s", d)
 	}
 	e.clk.Advance(7*time.Hour - 30*time.Second)
 	if d := w2.firstDelay(context.Background()); d != time.Minute {
-		t.Fatalf("quase no intervalo, nunca abaixo do Startup: %s", d)
+		t.Fatalf("almost at the interval, never below Startup: %s", d)
 	}
 	e.clk.Advance(time.Minute)
 	if d := w2.firstDelay(context.Background()); d != time.Minute {
-		t.Fatalf("intervalo cumprido: %s", d)
+		t.Fatalf("interval elapsed: %s", d)
 	}
 }
 
-// (f) ponta a ponta: com um ciclo recente registado, Run não pede nada no arranque; sem registo, pede.
+// (f) end to end: with a recent cycle recorded, Run requests nothing at startup; without a record, it does.
 func TestRunDoesNotRequestOnRestartWithinInterval(t *testing.T) {
 	e := newEnv(t)
 	e.orphan(grp, "A1")
 	w := e.worker()
 	w.Startup = time.Millisecond
-	w.setState(context.Background(), keyLastRun, "x") // valor inválido = nunca correu
+	w.setState(context.Background(), keyLastRun, "x") // invalid value = never ran
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	w.Run(ctx)
 	if len(e.f.got) != 1 {
-		t.Fatalf("primeiro arranque devia pedir: %+v", e.f.got)
+		t.Fatalf("first startup should request: %+v", e.f.got)
 	}
 	e.clk.Advance(time.Hour)
 	e.orphan(grpB, "B1")
@@ -422,6 +422,6 @@ func TestRunDoesNotRequestOnRestartWithinInterval(t *testing.T) {
 	defer cancel2()
 	w2.Run(ctx2)
 	if len(e.f.got) != 1 {
-		t.Fatalf("restart 1 h depois do último ciclo não devia pedir: %+v", e.f.got)
+		t.Fatalf("restart 1 h after the last cycle should not request: %+v", e.f.got)
 	}
 }

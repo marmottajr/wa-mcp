@@ -26,8 +26,8 @@ func newStore(t *testing.T) *Store {
 	return s
 }
 
-// Regressão (07/12/2026): numa mensagem de grupo a chave de remetente (SKDM) e o conteúdo chegam como
-// dois eventos com o MESMO id; o segundo era descartado como «reentrega» e a mensagem perdia-se.
+// Regression (07/12/2026): in a group message the sender key (SKDM) and the content arrive as
+// two events with the SAME id; the second was discarded as a «redelivery» and the message was lost.
 func TestSameIDDifferentPayloadBothSaved(t *testing.T) {
 	s := newStore(t)
 	ctx := context.Background()
@@ -36,21 +36,21 @@ func TestSameIDDifferentPayloadBothSaved(t *testing.T) {
 		return wa.Event{Kind: wa.EvMessage, WAMessageID: "ID1", ChatJID: "1555900000000-1@g.us", SenderJID: "1555911111111@s.whatsapp.net",
 			Payload: []byte(payload), PayloadFormat: "test", DedupeSuffix: suffix}
 	}
-	for i, p := range []string{"so-chave", "conteudo"} {
+	for i, p := range []string{"key-only", "content"} {
 		ins, err := s.SaveEvent(ctx, ev(p))
 		if err != nil || !ins {
-			t.Fatalf("evento %d: inserido=%v err=%v", i, ins, err)
+			t.Fatalf("event %d: inserted=%v err=%v", i, ins, err)
 		}
 	}
-	// reentrega do mesmo evento continua deduplicada, mesmo com o payload ligeiramente diferente
-	re := ev("conteudo")
-	re.Payload = []byte("conteudo-retry")
+	// redelivery of the same event is still deduplicated, even with a slightly different payload
+	re := ev("content")
+	re.Payload = []byte("content-retry")
 	if ins, _ := s.SaveEvent(ctx, re); ins {
-		t.Fatal("reentrega devia ser ignorada")
+		t.Fatal("redelivery should be ignored")
 	}
 	var n int
 	_ = s.DB.QueryRow(`SELECT count(*) FROM raw_events WHERE kind='message'`).Scan(&n)
 	if n != 2 {
-		t.Fatalf("eventos=%d", n)
+		t.Fatalf("events=%d", n)
 	}
 }

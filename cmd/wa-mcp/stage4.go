@@ -20,7 +20,7 @@ import (
 	wm "wa-mcp/internal/wa/whatsmeow"
 )
 
-// sendLimits: valores da opção A (config.toml [send] pode apertar/alterar; o resto fica no padrão).
+// sendLimits: option A values (config.toml [send] can tighten/change them; the rest stays at the default).
 func sendLimits(cfg *config.Config) send.Limits {
 	L := send.DefaultLimits()
 	set := func(dst *int, v int) {
@@ -37,7 +37,7 @@ func sendLimits(cfg *config.Config) send.Limits {
 	return L
 }
 
-// groupLimits: [groups] do config.toml (valores ≤ 0 ficam no padrão conservador).
+// groupLimits: [groups] from config.toml (values ≤ 0 stay at the conservative default).
 func groupLimits(cfg *config.Config) send.GroupLimits {
 	L := send.DefaultGroupLimits()
 	set := func(dst *int, v int) {
@@ -58,7 +58,7 @@ func groupLimits(cfg *config.Config) send.GroupLimits {
 	return L
 }
 
-// startSend liga a Etapa 4: serviço de envio (guardas), ferramentas MCP e limpeza de uploads.
+// startSend enables Stage 4: sending service (guards), MCP tools and upload cleanup.
 func startSend(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Adapter, rs *raw.Store, sup *session.Supervisor, ks *killswitch.KS,
 	deps *mcpserver.Deps, onSaved func(), log *slog.Logger) {
 	enabled := cfg.Send.Enabled
@@ -83,21 +83,21 @@ func startSend(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Adapt
 		OnHalt: sup.Kick,
 	}
 	if n, err := svc.Recover(ctx); err == nil && n > 0 {
-		log.Warn("envios interrompidos marcados como falhados (não são reenviados)", "n", n)
+		log.Warn("interrupted sends marked as failed (not resent)", "n", n)
 	}
 	deps.Send = &mcpserver.SendDeps{Svc: svc, Conv: &send.Converter{Timeout: 60 * time.Second, MaxVoiceSeconds: 900},
 		Fetch: &send.Fetcher{MaxBytes: 25 << 20, Timeout: 30 * time.Second}, Signer: signer(cfg), PublicBaseURL: cfg.Server.PublicBaseURL,
 		UploadsDir: cfg.Paths.UploadsDir, MaxUpload: 64 << 20, InlineMaxUpload: cfg.MCP.InlineMaxUploadBytes,
 		CASPath:    func(sha string) string { return httpd.CASPath(cfg.Paths.MediaDir, sha) },
 		EditWindow: 15 * time.Minute, Halt: sup.Kick, OwnJIDs: ad.OwnJIDs,
-		// gestão de grupos: mesmas guardas/fila/auditoria do envio; ferramentas só para chaves com o escopo `groups`
+		// group management: same guards/queue/audit as sending; tools only for keys with the `groups` scope
 		Groups: &send.GroupService{Svc: svc, Client: ad, Cfg: send.GroupConfig{Enabled: cfg.Groups.Enabled, Limits: groupLimits(cfg),
 			MaxImageBytes: cfg.MCP.InlineMaxUploadBytes}}}
 	go uploadsJanitor(ctx, db, log)
-	log.Info("etapa 4 ativa", "send_enabled", enabled, "groups_enabled", cfg.Groups.Enabled, "exempt_self", cfg.Send.ExemptSelfChat, "exempt_chats", len(cfg.Send.ExemptChats))
+	log.Info("stage 4 active", "send_enabled", enabled, "groups_enabled", cfg.Groups.Enabled, "exempt_self", cfg.Send.ExemptSelfChat, "exempt_chats", len(cfg.Send.ExemptChats))
 }
 
-// uploadsJanitor: reservas expiradas → 'expired'; ficheiros usados/expirados apagados 1 h depois.
+// uploadsJanitor: expired reservations → 'expired'; used/expired files deleted 1 h later.
 func uploadsJanitor(ctx context.Context, db *sql.DB, log *slog.Logger) {
 	t := time.NewTicker(10 * time.Minute)
 	defer t.Stop()
@@ -123,7 +123,7 @@ func uploadsJanitor(ctx context.Context, db *sql.DB, log *slog.Logger) {
 				_, _ = db.ExecContext(ctx, `UPDATE uploads SET tmp_path=NULL WHERE upload_id=?`, id)
 			}
 			if len(done) > 0 {
-				log.Info("uploads apagados", "n", len(done))
+				log.Info("uploads deleted", "n", len(done))
 			}
 		}
 		select {

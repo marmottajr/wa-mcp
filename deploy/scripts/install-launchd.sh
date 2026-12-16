@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Instala/remove os agendamentos de backup como LaunchAgents DO UTILIZADOR (gui/<uid>), sem sudo.
-# Não mexe em energia, segurança, FileVault nem TCC.
-#   install-launchd.sh install [--hourly-files]   backup diário 04:00 (full) + restore drill mensal (dia 2, 05:30)
-#                                                 + vigilante de alertas de 5 em 5 min + ensure-up (login + 2 min)
-#                                                 [+ média de hora a hora, :17]
+# Installs/removes the backup schedules as the USER's LaunchAgents (gui/<uid>), without sudo.
+# Does not touch power, security, disk-encryption or TCC settings.
+#   install-launchd.sh install [--hourly-files]   daily backup 04:00 (full) + monthly restore drill (day 2, 05:30)
+#                                                 + alert watcher every 5 min + ensure-up (login + 2 min)
+#                                                 [+ hourly media, :17]
 #   install-launchd.sh uninstall | status
-# Nota: LaunchAgents só correm com a sessão do utilizador iniciada (como o Docker Desktop). Se o Mac estava
-# em suspensão às 04:00, o launchd executa o trabalho ao acordar.
+# Note: LaunchAgents only run while the user's session is logged in (like Docker Desktop). If the Mac was
+# asleep at 04:00, launchd runs the job on wake.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 AGENTS="$HOME/Library/LaunchAgents"
 UIDN="$(id -u)"
-PFX="${WA_MCP_LAUNCHD_PREFIX:-local.wa-mcp}"   # prefixo dos rótulos launchd (ex.: org.exemplo.wa-mcp)
+PFX="${WA_MCP_LAUNCHD_PREFIX:-local.wa-mcp}"   # prefix for the launchd labels (e.g. org.example.wa-mcp)
 cmd="${1:-status}"; shift || true
 render() { # name label script args schedule [skey] [extra]
   sed -e "s#@LABEL@#$2#g" -e "s#@ROOT@#$ROOT#g" -e "s#@HOME@#$HOME#g" -e "s#@NAME@#$1#g" -e "s#@SCRIPT@#$3#g" \
@@ -35,18 +35,18 @@ case "$cmd" in
       launchctl bootout "gui/$UIDN/$l" 2>/dev/null || true
       launchctl bootstrap "gui/$UIDN" "$AGENTS/$l.plist"
       launchctl enable "gui/$UIDN/$l"
-      echo "instalado: $l"
+      echo "installed: $l"
     done ;;
   uninstall)
     for l in $labels; do
       launchctl bootout "gui/$UIDN/$l" 2>/dev/null || true
-      rm -f "$AGENTS/$l.plist"; echo "removido: $l"
+      rm -f "$AGENTS/$l.plist"; echo "removed: $l"
     done ;;
   status)
     for l in $labels; do
       if launchctl print "gui/$UIDN/$l" >/dev/null 2>&1; then
-        echo "$l: carregado ($(launchctl print "gui/$UIDN/$l" | grep -E 'state =|last exit code' | tr -s ' ' | tr '\n' ';'))"
-      else echo "$l: não instalado"; fi
+        echo "$l: loaded ($(launchctl print "gui/$UIDN/$l" | grep -E 'state =|last exit code' | tr -s ' ' | tr '\n' ';'))"
+      else echo "$l: not installed"; fi
     done ;;
-  *) echo "uso: $0 install [--hourly-files] | uninstall | status" >&2; exit 2 ;;
+  *) echo "usage: $0 install [--hourly-files] | uninstall | status" >&2; exit 2 ;;
 esac

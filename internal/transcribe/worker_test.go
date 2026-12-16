@@ -64,7 +64,7 @@ func TestTranscribeStoresAndQueuesWebhook(t *testing.T) {
 	var n int
 	_ = db.QueryRow(`SELECT count(*) FROM messages_fts WHERE messages_fts MATCH 'saldo'`).Scan(&n)
 	if n != 1 {
-		t.Fatal("fts sem transcrição")
+		t.Fatal("fts missing the transcription")
 	}
 	var body string
 	if err := db.QueryRow(`SELECT payload_json FROM webhook_outbox WHERE event_type='audio_transcribed'`).Scan(&body); err != nil {
@@ -73,19 +73,19 @@ func TestTranscribeStoresAndQueuesWebhook(t *testing.T) {
 	var ev contract.WebhookEvent
 	_ = json.Unmarshal([]byte(body), &ev)
 	if ev.Untrusted.Transcription != text || !ev.Message.HasTranscription {
-		t.Fatal("transcrição fora de untrusted_content")
+		t.Fatal("transcription outside untrusted_content")
 	}
 	var top map[string]json.RawMessage
 	_ = json.Unmarshal([]byte(body), &top)
 	for k, v := range top {
 		if k != "untrusted_content" && strings.Contains(string(v), "saldo") {
-			t.Fatalf("vazou para %s", k)
+			t.Fatalf("leaked into %s", k)
 		}
 	}
-	// sem efeitos colaterais
+	// no side effects
 	_ = db.QueryRow(`SELECT count(*) FROM outbox`).Scan(&n)
 	if n != 0 {
-		t.Fatal("envio criado")
+		t.Fatal("send created")
 	}
 	_ = sql.ErrNoRows
 }

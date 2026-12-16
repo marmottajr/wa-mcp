@@ -10,22 +10,22 @@ import (
 	"wa-mcp/internal/contract"
 )
 
-// nameOfJID: nome conhecido para um JID (conteúdo não confiável — vai sempre para untrusted_content).
+// nameOfJID: known name for a JID (untrusted content — always goes to untrusted_content).
 const nameSQL = `(SELECT COALESCE(
 	(SELECT cn.name FROM jids j JOIN contact_names cn ON cn.identity_id=j.identity_id WHERE j.jid=%[1]s AND cn.source='address_book' ORDER BY cn.last_seen_ts DESC LIMIT 1),
 	(SELECT i.display_name FROM jids j JOIN identities i ON i.id=j.identity_id WHERE j.jid=%[1]s)))`
 
 func nameOf(col string) string { return strings.ReplaceAll(nameSQL, "%[1]s", col) }
 
-// Nome do chat: grupos usam o nome do grupo; DMs usam o nome da pessoa (agenda > comercial > push),
-// e só então o nome que o histórico trouxe para o chat.
+// Chat name: groups use the group name; DMs use the person's name (address book > business > push),
+// and only then the name that history brought for the chat.
 var chatNameSQL = `(CASE WHEN c.type='dm' THEN COALESCE(` + nameOf("c.jid") + `, c.name) ELSE COALESCE(c.name, ` + nameOf("c.jid") + `) END)`
 
 type loadOpts struct {
 	revisions bool
 }
 
-// loadMessages devolve as mensagens pela ordem dos ids pedidos (ids inexistentes são ignorados).
+// loadMessages returns the messages in the order of the requested ids (nonexistent ids are ignored).
 func loadMessages(ctx context.Context, db *sql.DB, loc *time.Location, ids []int64, o loadOpts) ([]contract.Message, error) {
 	out := make([]contract.Message, 0, len(ids))
 	for _, id := range ids {
@@ -84,7 +84,7 @@ func loadMessage(ctx context.Context, db *sql.DB, loc *time.Location, id int64, 
 			m.Untrusted.LinkPreview = &lp
 		}
 	}
-	// citação
+	// quote
 	if quotedWA.Valid && quotedWA.String != "" {
 		q := &contract.QuotedMeta{MessageID: quotedWA.String, SenderJID: ns(quotedSender)}
 		qu := &contract.QuotedUntrusted{}
@@ -123,7 +123,7 @@ func loadMessage(ctx context.Context, db *sql.DB, loc *time.Location, id int64, 
 			m.Untrusted.Quoted = qu
 		}
 	}
-	// menções
+	// mentions
 	if rows, err := db.QueryContext(ctx, `SELECT jid FROM message_mentions WHERE message_id=? ORDER BY jid`, id); err == nil {
 		for rows.Next() {
 			var j string
@@ -133,7 +133,7 @@ func loadMessage(ctx context.Context, db *sql.DB, loc *time.Location, id int64, 
 		}
 		rows.Close()
 	}
-	// média
+	// media
 	if md, fileName, tr, err := loadMedia(ctx, db, id); err == nil && md != nil {
 		m.Media = md
 		m.Untrusted.FileName = fileName
@@ -142,7 +142,7 @@ func loadMessage(ctx context.Context, db *sql.DB, loc *time.Location, id int64, 
 			m.Untrusted.Transcription = contract.FormatAudioTranscript(tr, md.DurationS)
 		}
 	}
-	// localização
+	// location
 	var lat, lon sql.NullFloat64
 	var lname, laddr sql.NullString
 	if db.QueryRowContext(ctx, `SELECT latitude, longitude, name, address FROM message_locations WHERE message_id=?`, id).Scan(&lat, &lon, &lname, &laddr) == nil {
@@ -151,7 +151,7 @@ func loadMessage(ctx context.Context, db *sql.DB, loc *time.Location, id int64, 
 			m.Untrusted.Location = &contract.LocationUntrusted{Name: lname.String, Address: laddr.String}
 		}
 	}
-	// contactos (vCards)
+	// contacts (vCards)
 	if rows, err := db.QueryContext(ctx, `SELECT display_name, vcard FROM message_contacts WHERE message_id=? ORDER BY id`, id); err == nil {
 		for rows.Next() {
 			var n sql.NullString
@@ -162,14 +162,14 @@ func loadMessage(ctx context.Context, db *sql.DB, loc *time.Location, id int64, 
 		}
 		rows.Close()
 	}
-	// enquete
+	// poll
 	var pq, popts string
 	if db.QueryRowContext(ctx, `SELECT question, options_json FROM polls WHERE message_id=?`, id).Scan(&pq, &popts) == nil {
 		p := &contract.PollUntrusted{Question: pq}
 		_ = json.Unmarshal([]byte(popts), &p.Options)
 		m.Untrusted.Poll = p
 	}
-	// reações (atuais; emoji vazio = removida)
+	// reactions (current; empty emoji = removed)
 	if rows, err := db.QueryContext(ctx, `SELECT emoji, reactor_jid FROM reactions WHERE message_id=? AND emoji IS NOT NULL AND emoji<>'' ORDER BY ts`, id); err == nil {
 		idx := map[string]int{}
 		for rows.Next() {
@@ -191,7 +191,7 @@ func loadMessage(ctx context.Context, db *sql.DB, loc *time.Location, id int64, 
 	return m, nil
 }
 
-// loadMedia: metadados técnicos + nome do ficheiro (não confiável) + transcrição (não confiável).
+// loadMedia: technical metadata + file name (untrusted) + transcription (untrusted).
 func loadMedia(ctx context.Context, db *sql.DB, msgID int64) (*contract.MediaMeta, string, string, error) {
 	var kind, dstate string
 	var mime, fname, sha, jobState sql.NullString
@@ -225,7 +225,7 @@ func loadMedia(ctx context.Context, db *sql.DB, msgID int64) (*contract.MediaMet
 	return md, ns(fname), tr, nil
 }
 
-// mediaState: estado exposto (§2.1): ready|downloading|pending|expired|failed|not_available.
+// mediaState: exposed state (§2.1): ready|downloading|pending|expired|failed|not_available.
 func mediaState(dl, job string) string {
 	switch dl {
 	case "done":

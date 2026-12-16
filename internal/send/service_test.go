@@ -24,7 +24,7 @@ const (
 
 func known(i int) string { return fmt.Sprintf("15559110000%02d@s.whatsapp.net", i) }
 
-// fakeClient — adaptador falso: nunca toca no WhatsApp.
+// fakeClient — fake adapter: never touches WhatsApp.
 type fakeClient struct {
 	mu        sync.Mutex
 	sent      []wa.OutMessage
@@ -142,17 +142,17 @@ func TestIdempotency(t *testing.T) {
 	ctx := context.Background()
 	r1, err := e.svc.Execute(ctx, textReq(known(0), "olá", "req-1"))
 	if err != nil || r1.Duplicate || r1.Status != "sent" {
-		t.Fatalf("1.º: %+v %v", r1, err)
+		t.Fatalf("1st: %+v %v", r1, err)
 	}
 	r2, err := e.svc.Execute(ctx, textReq(known(0), "olá", "req-1"))
 	if err != nil || !r2.Duplicate || r2.MessageID != r1.MessageID {
-		t.Fatalf("repetido: %+v %v", r2, err)
+		t.Fatalf("repeated: %+v %v", r2, err)
 	}
 	if e.fc.count() != 1 {
-		t.Fatalf("enviadas %d, esperado 1", e.fc.count())
+		t.Fatalf("sent %d, expected 1", e.fc.count())
 	}
 	if _, err := e.svc.Execute(ctx, textReq(known(0), "outro texto", "req-1")); code(err) != "duplicate_request" {
-		t.Fatalf("esperado duplicate_request, veio %v", err)
+		t.Fatalf("expected duplicate_request, got %v", err)
 	}
 }
 
@@ -162,15 +162,15 @@ func TestPerChatPerMinute(t *testing.T) {
 	ctx := context.Background()
 	for i := 0; i < 6; i++ {
 		if _, err := e.svc.Execute(ctx, textReq(known(1), fmt.Sprintf("m%d", i), "")); err != nil {
-			t.Fatalf("envio %d: %v", i+1, err)
+			t.Fatalf("send %d: %v", i+1, err)
 		}
 	}
 	_, err := e.svc.Execute(ctx, textReq(known(1), "m7", ""))
 	if code(err) != "rate_limited" || err.Rule != "per_chat_per_min" || err.RetryAfter < 1 {
-		t.Fatalf("7.ª: esperado rate_limited/per_chat_per_min com retry_after, veio %+v", err)
+		t.Fatalf("7th: expected rate_limited/per_chat_per_min with retry_after, got %+v", err)
 	}
 	if e.fc.count() != 6 {
-		t.Fatalf("enviadas %d", e.fc.count())
+		t.Fatalf("sent %d", e.fc.count())
 	}
 }
 
@@ -193,10 +193,10 @@ func TestParallelSerialized(t *testing.T) {
 	}
 	wg.Wait()
 	if codes[""] != 6 || codes["rate_limited"] != 44 || e.fc.count() != 6 {
-		t.Fatalf("50 em paralelo: %v enviadas=%d (esperado 6 enviadas, 44 rate_limited)", codes, e.fc.count())
+		t.Fatalf("50 in parallel: %v sent=%d (expected 6 sent, 44 rate_limited)", codes, e.fc.count())
 	}
 	if n := auditCount(t, e.db, "sent") + auditCount(t, e.db, "blocked"); n != 50 {
-		t.Fatalf("auditoria: %d linhas, esperado 50", n)
+		t.Fatalf("audit: %d rows, expected 50", n)
 	}
 }
 
@@ -209,27 +209,27 @@ func TestGlobalHourAndDay(t *testing.T) {
 		if _, err := e.svc.Execute(ctx, textReq(known(i%10), fmt.Sprintf("g%d", i), "")); err == nil {
 			sent++
 		} else if err.Rule != "per_chat_per_min" {
-			t.Fatalf("envio %d: %+v", i, err)
+			t.Fatalf("send %d: %+v", i, err)
 		} else {
 			e.advance(time.Minute)
 		}
 	}
 	_, err := e.svc.Execute(ctx, textReq(known(11), "41", ""))
 	if code(err) != "rate_limited" || err.Rule != "global_per_hour" {
-		t.Fatalf("41.ª na hora: %+v", err)
+		t.Fatalf("41st in the hour: %+v", err)
 	}
-	// limite diário: 250
+	// daily limit: 250
 	e.svc.Cfg.Limits.GlobalPerHour = 1000
 	e.svc.Cfg.Limits.PerChatPerMin, e.svc.Cfg.Limits.PerChatPerHour = 1000, 1000
 	for sent < 250 {
 		if _, err := e.svc.Execute(ctx, textReq(known(sent%10), fmt.Sprintf("d%d", sent), "")); err != nil {
-			t.Fatalf("dia %d: %+v", sent, err)
+			t.Fatalf("day %d: %+v", sent, err)
 		}
 		sent++
 		e.advance(10 * time.Second)
 	}
 	if _, err := e.svc.Execute(ctx, textReq(known(3), "251", "")); code(err) != "rate_limited" || err.Rule != "global_per_day" {
-		t.Fatalf("251.ª no dia: %+v", err)
+		t.Fatalf("251st in the day: %+v", err)
 	}
 }
 
@@ -240,30 +240,30 @@ func TestNewRecipientQuota(t *testing.T) {
 	for i := 1; i <= 5; i++ {
 		r, err := e.svc.Execute(ctx, textReq(fmt.Sprintf("+155593000000%d", i), "olá", ""))
 		if err != nil || r.RecipientKind != "new" {
-			t.Fatalf("novo %d: %+v %v", i, r, err)
+			t.Fatalf("new %d: %+v %v", i, r, err)
 		}
 	}
 	if _, err := e.svc.Execute(ctx, textReq("+1555930000006", "olá", "")); code(err) != "new_recipient_blocked" {
-		t.Fatalf("6.º novo no dia: %v", err)
+		t.Fatalf("6th new in the day: %v", err)
 	}
-	// já conhecido depois do 1.º envio → passa sem gastar quota
+	// already known after the 1st send → passes without using quota
 	if r, err := e.svc.Execute(ctx, textReq("+1555930000001", "de novo", "")); err != nil || r.RecipientKind != "known" {
-		t.Fatalf("repetido: %+v %v", r, err)
+		t.Fatalf("repeated: %+v %v", r, err)
 	}
-	// semana: 15
+	// week: 15
 	n := 5
 	for d := 1; n < 15; d++ {
 		e.advance(25 * time.Hour)
 		for k := 0; k < 5 && n < 15; k++ {
 			n++
 			if _, err := e.svc.Execute(ctx, textReq(fmt.Sprintf("+15559400000%02d", n), "olá", "")); err != nil {
-				t.Fatalf("novo %d (dia %d): %v", n, d, err)
+				t.Fatalf("new %d (day %d): %v", n, d, err)
 			}
 		}
 	}
 	e.advance(25 * time.Hour)
 	if _, err := e.svc.Execute(ctx, textReq("+1555950000016", "olá", "")); code(err) != "new_recipient_blocked" {
-		t.Fatalf("16.º na semana: %v", err)
+		t.Fatalf("16th in the week: %v", err)
 	}
 }
 
@@ -278,18 +278,18 @@ func TestValidationAndChatTypes(t *testing.T) {
 		"12345678@broadcast":              "recipient_not_allowed",
 		"1203630000@newsletter":           "recipient_not_allowed",
 		"1555922222222@s.whatsapp.net":    "recipient_not_allowed", // send_blocked
-		"120363999999999999@g.us":         "not_found",             // grupo desconhecido
+		"120363999999999999@g.us":         "not_found",             // unknown group
 	}
 	for to, want := range cases {
 		if _, err := e.svc.Execute(ctx, textReq(to, "x", "")); code(err) != want {
-			t.Errorf("%q: esperado %s, veio %v", to, want, err)
+			t.Errorf("%q: expected %s, got %v", to, want, err)
 		}
 	}
 	if e.fc.count() != 0 {
-		t.Fatal("nada devia ter sido enviado")
+		t.Fatal("nothing should have been sent")
 	}
 	if r, err := e.svc.Execute(ctx, textReq(group, "olá grupo", "")); err != nil || r.RecipientKind != "group" {
-		t.Fatalf("grupo: %+v %v", r, err)
+		t.Fatalf("group: %+v %v", r, err)
 	}
 }
 
@@ -300,26 +300,26 @@ func TestKillSwitch(t *testing.T) {
 	if _, err := e.ks.Engage(ctx, "read_only", "teste", "key:k_test"); err != nil {
 		t.Fatal(err)
 	}
-	for _, to := range []string{known(0), ownPN} { // isentos também bloqueados
+	for _, to := range []string{known(0), ownPN} { // exempt ones are blocked too
 		if _, err := e.svc.Execute(ctx, textReq(to, "x", "")); code(err) != "kill_switch_active" {
 			t.Fatalf("%s: %v", to, err)
 		}
 	}
 	if time.Since(t0) > time.Second {
-		t.Fatal("kill switch demorou > 1 s")
+		t.Fatal("kill switch took > 1 s")
 	}
-	// a chave não consegue desativar: Engage com estado inferior não baixa
+	// the key cannot deactivate: Engage with a lower state does not downgrade
 	if st, _ := e.ks.Engage(ctx, "read_only", "x", "key:k_test"); st.State != "read_only" {
 		t.Fatal(st)
 	}
-	_ = e.ks.Off(ctx) // só a CLI local
+	_ = e.ks.Off(ctx) // only the local CLI
 	if _, err := e.svc.Execute(ctx, textReq(known(0), "x", "")); err != nil {
 		t.Fatal(err)
 	}
-	// ficheiro-sentinela KILL
+	// KILL sentinel file
 	os.WriteFile(filepath.Join(e.dir, "KILL"), []byte("1"), 0o600)
 	if _, err := e.svc.Execute(ctx, textReq(known(0), "y", "")); code(err) != "kill_switch_active" {
-		t.Fatalf("sentinela: %v", err)
+		t.Fatalf("sentinel: %v", err)
 	}
 }
 
@@ -336,18 +336,18 @@ func TestExemptSelfAndAllowlist(t *testing.T) {
 			t.Fatalf("allowlist %d: %v", i, err)
 		}
 	}
-	// também por LID do próprio
+	// also via the own LID
 	if r, err := e.svc.Execute(ctx, textReq(ownLID, "x", "")); err != nil || r.ChatJID != ownPN {
-		t.Fatalf("self por LID: %+v %v", r, err)
+		t.Fatalf("self via LID: %+v %v", r, err)
 	}
 	var n int
 	e.db.QueryRow(`SELECT COUNT(*) FROM send_audit WHERE outcome='sent' AND limit_exempt IN ('self_chat','allowlist')`).Scan(&n)
 	if n != 41 {
-		t.Fatalf("isentos auditados: %d", n)
+		t.Fatalf("exempt ones audited: %d", n)
 	}
-	// não consomem a quota
+	// they do not consume the quota
 	if q := e.svc.quota(ctx); q.HourRemaining != 40 {
-		t.Fatalf("quota consumida por isentos: %+v", q)
+		t.Fatalf("quota consumed by exempt ones: %+v", q)
 	}
 }
 
@@ -360,7 +360,7 @@ func TestSameTextAntiRepeat(t *testing.T) {
 		}
 	}
 	if _, err := e.svc.Execute(ctx, textReq(known(5), "promoção   IMPERDÍVEL!", "")); code(err) != "rate_limited" || err.Rule != "same_text" {
-		t.Fatalf("3.º destinatário com o mesmo texto: %+v", err)
+		t.Fatalf("3rd recipient with the same text: %+v", err)
 	}
 }
 
@@ -370,7 +370,7 @@ func TestAutoKillSwitchOnFailures(t *testing.T) {
 	ctx := context.Background()
 	for i := 0; i < 3; i++ {
 		if _, err := e.svc.Execute(ctx, textReq(known(i), fmt.Sprintf("f%d", i), "")); code(err) != "internal" {
-			t.Fatalf("falha %d: %v", i, err)
+			t.Fatalf("failure %d: %v", i, err)
 		}
 	}
 	st, _ := e.ks.Get(ctx)
@@ -378,7 +378,7 @@ func TestAutoKillSwitchOnFailures(t *testing.T) {
 		t.Fatalf("kill switch: %+v", st)
 	}
 	if auditCount(t, e.db, "failed") != 3 {
-		t.Fatal("falhas não auditadas")
+		t.Fatal("failures not audited")
 	}
 }
 
@@ -390,7 +390,7 @@ func TestAutoKillSwitchOnBurst(t *testing.T) {
 	}
 	st, _ := e.ks.Get(ctx)
 	if st.State != "read_only" || st.SetBy != "auto:burst" {
-		t.Fatalf("rajada: %+v", st)
+		t.Fatalf("burst: %+v", st)
 	}
 }
 
@@ -406,9 +406,9 @@ func TestDryRunAndRecover(t *testing.T) {
 	var n int
 	e.db.QueryRow(`SELECT COUNT(*) FROM send_audit`).Scan(&n)
 	if n != 0 {
-		t.Fatal("dry_run não devia auditar")
+		t.Fatal("dry_run should not audit")
 	}
-	// envio interrompido (kill -9 a meio) → failed, nunca reenviado
+	// interrupted send (kill -9 half-way) → failed, never resent
 	e.db.Exec(`INSERT INTO outbox(key_id,tool,to_jid,request_sha256,state,created_ts,updated_ts) VALUES('k','send_text',?,'h','sending',0,0)`, known(0))
 	e.db.Exec(`INSERT INTO send_audit(ts,key_id,tool,to_jid,recipient_kind,content_kind,outcome) VALUES(0,'k','send_text',?,'known','text','pending')`, known(0))
 	if n, err := e.svc.Recover(ctx); err != nil || n != 1 {
@@ -435,9 +435,9 @@ func TestNotConnectedAndDisabled(t *testing.T) {
 func TestDefaultLimitsNewRecipientQuota(t *testing.T) {
 	L := DefaultLimits()
 	if L.NewPerDay != 5 || L.NewPerWeek != 15 {
-		t.Fatalf("quota de novos: %d/dia %d/semana", L.NewPerDay, L.NewPerWeek)
+		t.Fatalf("new-recipient quota: %d/day %d/week", L.NewPerDay, L.NewPerWeek)
 	}
 	if L.SameTextMax24h != 2 || L.GlobalPerHour != 40 || L.GlobalPerDay != 250 || L.PerChatPerMin != 6 {
-		t.Fatalf("outros limites alterados por engano: %+v", L)
+		t.Fatalf("other limits changed by mistake: %+v", L)
 	}
 }

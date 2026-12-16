@@ -1,16 +1,16 @@
-# config.toml — SEM segredos (os segredos são ficheiros em ./secrets → /run/secrets).
+# config.toml — NO secrets (secrets are files in ./secrets → /run/secrets).
 [server]
-listen            = ":8080"          # só alcançável pela rede Docker 'edge' (cloudflared)
-admin_listen      = ":8081"          # publicado só em 127.0.0.1 do host
+listen            = ":8080"          # only reachable via the Docker 'edge' network (cloudflared)
+admin_listen      = ":8081"          # published only on the host's 127.0.0.1
 public_base_url   = "https://wa-XXXXXXXX.example.com"
 allowed_hosts     = ["wa-XXXXXXXX.example.com"]
-timezone          = "UTC"            # nome IANA (ex.: "Europe/Lisbon", "America/Sao_Paulo"); env WA_MCP_TIMEZONE; omissão = UTC
+timezone          = "UTC"            # IANA name (e.g. "Europe/Lisbon", "America/Sao_Paulo"); env WA_MCP_TIMEZONE; default = UTC
 trusted_proxy_hdr = "CF-Connecting-IP"
-require_proxy     = true             # pedidos sem CF-Connecting-IP → 404
+require_proxy     = true             # requests without CF-Connecting-IP → 404
 
-[session]                            # watchdog da ligação (docs/DECISIONS.md 68)
-keepalive_max_fail_s  = 120          # keepalives do WhatsApp sem resposta há mais de N s → força reconexão
-silence_reconnect_min = 90           # ligado mas sem nenhum evento há mais de N min → força reconexão (-1 desliga)
+[session]                            # connection watchdog (docs/DECISIONS.md 68)
+keepalive_max_fail_s  = 120          # WhatsApp keepalives unanswered for more than N s → force reconnection
+silence_reconnect_min = 90           # connected but no event at all for more than N min → force reconnection (-1 disables)
 
 [mcp]
 inline_max_bytes        = 524288
@@ -25,47 +25,47 @@ warn_before_expiry_days  = 14
 max_failed_per_ip_10min  = 10
 rotate_overlap_days      = 7
 
-[archive]                            # decisões do dono (05/12/2026)
-status       = false                 # status/stories NUNCA (validação recusa true)
+[archive]                            # owner decisions (05/12/2026)
+status       = false                 # status/stories NEVER (validation rejects true)
 newsletters  = false
-ephemeral    = true                  # temporárias guardadas e marcadas
-view_once    = true                  # visualização única guardada e marcada
-revoked      = true                  # apagadas: original preservado + revoked_ts
+ephemeral    = true                  # disappearing messages stored and flagged
+view_once    = true                  # view-once stored and flagged
+revoked      = true                  # deleted: original preserved + revoked_ts
 history_depth = "max"
 
 [wa]
 device_name       = "wa-mcp (arquivo)"
-platform_type     = "DESKTOP"        # validar na Etapa 1 se entrega mais histórico
+platform_type     = "DESKTOP"        # validate in Stage 1 whether it delivers more history
 require_full_sync = true
 
-[send]                               # Etapa 4a. Envio direto, sem passo de confirmação (não existe)
-enabled                       = true    # Etapa 4 implementada; env WA_MCP_SEND_ENABLED sobrepõe
+[send]                               # Stage 4a. Direct sending, no confirmation step (there is none)
+enabled                       = true    # Stage 4 implemented; env WA_MCP_SEND_ENABLED overrides
 min_gap_ms        = 3000
 jitter_ms         = 2000
-per_chat_per_min  = 6                # opção A
+per_chat_per_min  = 6                # option A
 per_chat_per_hour = 60
-global_per_hour   = 40               # opção A
-global_per_day    = 250              # opção A
+global_per_hour   = 40               # option A
+global_per_day    = 250              # option A
 max_text_chars    = 4096
-allowed_chat_types = ["dm", "group"] # nunca status/broadcast/newsletter
-exempt_self_chat  = true             # self-chat isento dos limites (continua auditado)
-exempt_chats      = []               # ou env WA_MCP_SEND_EXEMPT_CHATS (JIDs, csv) — ex.: grupo de resumos (só com o dono)
+allowed_chat_types = ["dm", "group"] # never status/broadcast/newsletter
+exempt_self_chat  = true             # self-chat exempt from the limits (still audited)
+exempt_chats      = []               # or env WA_MCP_SEND_EXEMPT_CHATS (JIDs, csv) — e.g. a summaries group (owner only)
 
-[groups]                             # gestão de grupos (escopo `groups`; ver docs/DECISIONS.md e RUNBOOK §4.1)
-enabled                   = true     # exige também send.enabled; env WA_MCP_GROUPS_ENABLED sobrepõe (false = desliga já, com reinício)
-                                     # nenhuma chave tem o escopo `groups` por omissão: dar com `key scopes <key_id> add groups`
-max_participants_per_call = 20       # 1–50; por chamada de add/remove/promote/demote/create
-ops_per_hour              = 20       # todas as operações de grupo exceto consultar o link
+[groups]                             # group management (`groups` scope; see docs/DECISIONS.md and RUNBOOK §4.1)
+enabled                   = true     # also requires send.enabled; env WA_MCP_GROUPS_ENABLED overrides (false = disables immediately, with restart)
+                                     # no key has the `groups` scope by default: grant it with `key scopes <key_id> add groups`
+max_participants_per_call = 20       # 1–50; per add/remove/promote/demote/create call
+ops_per_hour              = 20       # all group operations except fetching the link
 ops_per_day               = 60
-participants_per_hour     = 30       # soma dos participantes pedidos (add/remove/promote/demote/create)
+participants_per_hour     = 30       # sum of requested participants (add/remove/promote/demote/create)
 participants_per_day      = 100
-new_participants_per_day  = 10       # participantes desconhecidos do arquivo adicionados (add/create) — anti-spam
-invite_link_per_hour      = 10       # consultar + revogar/gerar link de convite
+new_participants_per_day  = 10       # participants unknown to the archive that are added (add/create) — anti-spam
+invite_link_per_hour      = 10       # fetch + revoke/generate invite link
 create_per_day            = 3
-photo_per_hour            = 5        # 1–60; group_set_photo + group_remove_photo (contam também em ops_per_*)
-photo_per_day             = 20       # 1–500; a imagem segue o limite mcp.inline_max_upload_bytes
+photo_per_hour            = 5        # 1–60; group_set_photo + group_remove_photo (also count towards ops_per_*)
+photo_per_day             = 20       # 1–500; the image follows the mcp.inline_max_upload_bytes limit
 
-[webhook]                            # Etapa 2c. URL/segredo/tipos também por env
+[webhook]                            # Stage 2c. URL/secret/types also via env
 enabled         = false
 url             = ""
 secret_file     = "/run/secrets/webhook_secret"
@@ -74,20 +74,20 @@ include_from_me = false
 max_attempts    = 12
 timeout_s       = 10
 
-[transcribe]                         # Etapa 2b. Transcrição automática de todo áudio/PTT novo (recebido e enviado)
-enabled      = true                  # env WA_MCP_TRANSCRIBE_ENABLED sobrepõe; o compose usa true por omissão
+[transcribe]                         # Stage 2b. Automatic transcription of all new audio/PTT (received and sent)
+enabled      = true                  # env WA_MCP_TRANSCRIBE_ENABLED overrides; compose defaults to true
 engine       = "whisper.cpp"
 url          = "http://whisper:8080/inference"
 model        = "ggml-small-q5_1"
 language     = "pt"
 max_attempts = 5
-concurrency  = 1                     # um job de cada vez (folga de CPU); env WA_MCP_TRANSCRIBE_CONCURRENCY
+concurrency  = 1                     # one job at a time (CPU headroom); env WA_MCP_TRANSCRIBE_CONCURRENCY
 
-# Gemini Transcribe: provedor principal OPCIONAL, ligado só se GEMINI_API_KEY estiver no .env de runtime
-# (a chave nunca vem deste ficheiro). Se falhar, o mesmo job usa o whisper acima. Env WA_MCP_GEMINI_* sobrepõe.
+# Gemini Transcribe: OPTIONAL primary provider, enabled only if GEMINI_API_KEY is in the runtime .env
+# (the key never comes from this file). If it fails, the same job uses the whisper above. Env WA_MCP_GEMINI_* overrides.
 [transcribe.gemini]
 model             = "gemini-transcribe-1"
-language_codes    = ["pt-BR"]       # [] = deteção automática
-custom_vocabulary = []              # máx. 1000 termos (ex. fictício: ["Acme","Zentrix"])
-diarization       = true            # «Falante N:» com 2+ vozes; só áudios ≤ 15 min
+language_codes    = ["pt-BR"]       # [] = automatic detection
+custom_vocabulary = []              # max. 1000 terms (fictitious example: ["Acme","Zentrix"])
+diarization       = true            # «Falante N:» (Portuguese for "Speaker N:") with 2+ voices; only audio ≤ 15 min
 timeout_s         = 300

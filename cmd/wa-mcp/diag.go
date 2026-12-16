@@ -15,12 +15,12 @@ import (
 
 var longDigits = regexp.MustCompile(`\d{6,}`)
 
-// cmdConnLog: histórico de ligação (connection_log): quedas, reconexões, watchdog. Sem conteúdo de mensagens;
-// sequências longas de dígitos (números/JIDs) são mascaradas.
+// cmdConnLog: connection history (connection_log): drops, reconnects, watchdog. No message content;
+// long digit sequences (numbers/JIDs) are masked.
 func cmdConnLog(ctx context.Context, cfg *config.Config, args []string) {
 	fs := flag.NewFlagSet("connlog", flag.ExitOnError)
-	n := fs.Int("n", 40, "linhas (mais recentes)")
-	days := fs.Int("days", 30, "janela do resumo por evento")
+	n := fs.Int("n", 40, "lines (most recent)")
+	days := fs.Int("days", 30, "window for the per-event summary")
 	fs.Parse(args)
 	db := openArchive(ctx, cfg)
 	defer db.Close()
@@ -30,18 +30,18 @@ func cmdConnLog(ctx context.Context, cfg *config.Config, args []string) {
 	if err != nil {
 		die("%v", err)
 	}
-	fmt.Printf("resumo dos últimos %d dias:\n", *days)
+	fmt.Printf("summary of the last %d days:\n", *days)
 	for rows.Next() {
 		var ev string
 		var c, last int64
 		_ = rows.Scan(&ev, &c, &last)
-		fmt.Printf("  %-26s %5d  último %s\n", ev, c, time.UnixMilli(last).In(loc).Format("2006-01-02 15:04:05 MST"))
+		fmt.Printf("  %-26s %5d  last %s\n", ev, c, time.UnixMilli(last).In(loc).Format("2006-01-02 15:04:05 MST"))
 	}
 	rows.Close()
 	var first int64
 	_ = db.QueryRowContext(ctx, `SELECT COALESCE(MIN(ts),0) FROM connection_log`).Scan(&first)
 	if first > 0 {
-		fmt.Printf("connection_log desde %s\n", time.UnixMilli(first).In(loc).Format("2006-01-02 15:04:05 MST"))
+		fmt.Printf("connection_log since %s\n", time.UnixMilli(first).In(loc).Format("2006-01-02 15:04:05 MST"))
 	}
 	rows, err = db.QueryContext(ctx, `SELECT ts, event, COALESCE(detail,'') FROM connection_log ORDER BY id DESC LIMIT ?`, *n)
 	if err != nil {
@@ -49,7 +49,7 @@ func cmdConnLog(ctx context.Context, cfg *config.Config, args []string) {
 	}
 	defer rows.Close()
 	tw := tabwriter.NewWriter(os.Stdout, 2, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "\nTS\tEVENTO\tDETALHE")
+	fmt.Fprintln(tw, "\nTS\tEVENT\tDETAIL")
 	for rows.Next() {
 		var ts int64
 		var ev, d string
@@ -59,8 +59,8 @@ func cmdConnLog(ctx context.Context, cfg *config.Config, args []string) {
 	tw.Flush()
 }
 
-// cmdTranscribeQueue: estado da fila de transcrição por estado e prioridade (0 live, 1 pedido, 2 backfill),
-// com a idade do trabalho pendente mais antigo. Sem conteúdo.
+// cmdTranscribeQueue: transcription queue status by state and priority (0 live, 1 requested, 2 backfill),
+// with the age of the oldest pending job. No content.
 func cmdTranscribeQueue(ctx context.Context, cfg *config.Config) {
 	db := openArchive(ctx, cfg)
 	defer db.Close()
@@ -71,7 +71,7 @@ func cmdTranscribeQueue(ctx context.Context, cfg *config.Config) {
 	defer rows.Close()
 	now := time.Now().UnixMilli()
 	tw := tabwriter.NewWriter(os.Stdout, 2, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "ESTADO\tPRIORIDADE\tN\tMAIS ANTIGO\tMAX TENTATIVAS")
+	fmt.Fprintln(tw, "STATE\tPRIORITY\tN\tOLDEST\tMAX ATTEMPTS")
 	for rows.Next() {
 		var st string
 		var prio, c, oldest, att int64
@@ -83,7 +83,7 @@ func cmdTranscribeQueue(ctx context.Context, cfg *config.Config) {
 		fmt.Fprintf(tw, "%s\t%d\t%d\t%s\t%d\n", st, prio, c, age, att)
 	}
 	tw.Flush()
-	// transcrições guardadas por engine (gemini | whisper.cpp): confirma qual provedor está a ser usado
+	// transcriptions stored per engine (gemini | whisper.cpp): confirms which provider is being used
 	erows, err := db.QueryContext(ctx, `SELECT engine, COALESCE(model,''), COALESCE(language,''), count(*), MAX(created_ts) FROM media_text GROUP BY 1,2,3 ORDER BY 5 DESC`)
 	if err != nil {
 		die("%v", err)
@@ -91,7 +91,7 @@ func cmdTranscribeQueue(ctx context.Context, cfg *config.Config) {
 	defer erows.Close()
 	fmt.Println()
 	tw = tabwriter.NewWriter(os.Stdout, 2, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "ENGINE\tMODELO\tLÍNGUA\tN\tÚLTIMA")
+	fmt.Fprintln(tw, "ENGINE\tMODEL\tLANGUAGE\tN\tLAST")
 	for erows.Next() {
 		var eng, model, lang string
 		var c, last int64
@@ -103,15 +103,15 @@ func cmdTranscribeQueue(ctx context.Context, cfg *config.Config) {
 
 func cmdTranscribeBacklog(ctx context.Context, cfg *config.Config, args []string) {
 	fs := flag.NewFlagSet("transcribe-backlog", flag.ExitOnError)
-	days := fs.Int("days", 60, "só mensagens dos últimos N dias (pelo timestamp da mensagem)")
-	ready := fs.Bool("ready-only", false, "obrigatório: só média já descarregada (done); nunca pede redownload nem reenvio ao telemóvel")
-	dry := fs.Bool("dry-run", false, "só conta, não cria jobs")
+	days := fs.Int("days", 60, "only messages from the last N days (by message timestamp)")
+	ready := fs.Bool("ready-only", false, "required: only media already downloaded (done); never requests a redownload or re-upload from the phone")
+	dry := fs.Bool("dry-run", false, "only count, do not create jobs")
 	fs.Parse(args)
 	if !*ready {
-		die("uso: wa-mcp transcribe-backlog --days 60 --ready-only [--dry-run]\n--ready-only é obrigatório: não se pedem redownloads nem reenvio ao telemóvel; expired/failed/not_available são ignorados")
+		die("usage: wa-mcp transcribe-backlog --days 60 --ready-only [--dry-run]\n--ready-only is required: no redownloads or re-uploads are requested from the phone; expired/failed/not_available are ignored")
 	}
 	if *days <= 0 || *days > 3650 {
-		die("--days inválido")
+		die("invalid --days")
 	}
 	db := openArchive(ctx, cfg)
 	defer db.Close()
@@ -119,7 +119,7 @@ func cmdTranscribeBacklog(ctx context.Context, cfg *config.Config, args []string
 	if err != nil {
 		die("%v", err)
 	}
-	mode := "aplicado"
+	mode := "applied"
 	if *dry {
 		mode = "dry-run"
 	}
@@ -128,7 +128,7 @@ func cmdTranscribeBacklog(ctx context.Context, cfg *config.Config, args []string
 		r.Candidates, r.AlreadyTranscribed, r.AlreadyQueued, r.Inserted, r.DurationS, float64(r.DurationS)/60)
 }
 
-// cmdContactsStats mostra só contagens (nunca nomes nem números) do estado dos nomes de contacto.
+// cmdContactsStats shows only counts (never names or numbers) of the contact-name state.
 func cmdContactsStats(ctx context.Context, cfg *config.Config) {
 	db := openArchive(ctx, cfg)
 	defer db.Close()
@@ -139,36 +139,36 @@ func cmdContactsStats(ctx context.Context, cfg *config.Config) {
 		}
 		return n
 	}
-	fmt.Println("identidades (excl. eu):", q(`SELECT count(*) FROM identities WHERE is_me=0`))
-	fmt.Println("com nome de agenda:", q(`SELECT count(DISTINCT identity_id) FROM contact_names WHERE source='address_book'`))
-	fmt.Println("  dos quais com LID conhecido (jid ou mapeamento LID↔PN):", q(`SELECT count(*) FROM (SELECT cn.identity_id FROM contact_names cn WHERE cn.source='address_book'
+	fmt.Println("identities (excl. me):", q(`SELECT count(*) FROM identities WHERE is_me=0`))
+	fmt.Println("with address-book name:", q(`SELECT count(DISTINCT identity_id) FROM contact_names WHERE source='address_book'`))
+	fmt.Println("  of which with known LID (jid or LID↔PN mapping):", q(`SELECT count(*) FROM (SELECT cn.identity_id FROM contact_names cn WHERE cn.source='address_book'
 		AND (EXISTS (SELECT 1 FROM jids j WHERE j.identity_id=cn.identity_id AND j.kind='lid')
 		  OR EXISTS (SELECT 1 FROM jids j JOIN lid_pn_map m ON m.pn_jid=j.jid WHERE j.identity_id=cn.identity_id)) GROUP BY cn.identity_id)`))
-	fmt.Println("  dos quais sem LID conhecido:", q(`SELECT count(*) FROM (SELECT cn.identity_id FROM contact_names cn WHERE cn.source='address_book'
+	fmt.Println("  of which without known LID:", q(`SELECT count(*) FROM (SELECT cn.identity_id FROM contact_names cn WHERE cn.source='address_book'
 		AND NOT EXISTS (SELECT 1 FROM jids j WHERE j.identity_id=cn.identity_id AND j.kind='lid')
 		AND NOT EXISTS (SELECT 1 FROM jids j JOIN lid_pn_map m ON m.pn_jid=j.jid WHERE j.identity_id=cn.identity_id) GROUP BY cn.identity_id)`))
-	fmt.Println("com nome comercial:", q(`SELECT count(DISTINCT identity_id) FROM contact_names WHERE source='verified_business'`))
-	fmt.Println("só com push name:", q(`SELECT count(*) FROM identities i WHERE i.is_me=0 AND EXISTS (SELECT 1 FROM contact_names WHERE identity_id=i.id AND source='push_name')
+	fmt.Println("with business name:", q(`SELECT count(DISTINCT identity_id) FROM contact_names WHERE source='verified_business'`))
+	fmt.Println("push name only:", q(`SELECT count(*) FROM identities i WHERE i.is_me=0 AND EXISTS (SELECT 1 FROM contact_names WHERE identity_id=i.id AND source='push_name')
 		AND NOT EXISTS (SELECT 1 FROM contact_names WHERE identity_id=i.id AND source IN ('address_book','verified_business'))`))
-	fmt.Println("mapeamentos LID↔PN:", q(`SELECT count(*) FROM lid_pn_map`))
+	fmt.Println("LID↔PN mappings:", q(`SELECT count(*) FROM lid_pn_map`))
 	var ts, v string
 	_ = db.QueryRowContext(ctx, `SELECT value, strftime('%Y-%m-%d %H:%M:%S', updated_ts/1000, 'unixepoch') FROM sync_state WHERE key='contacts:hash'`).Scan(&v, &ts)
-	fmt.Println("último snapshot gravado (UTC):", ts)
+	fmt.Println("last snapshot saved (UTC):", ts)
 	var fs string
 	_ = db.QueryRowContext(ctx, `SELECT strftime('%Y-%m-%d %H:%M:%S', updated_ts/1000, 'unixepoch') FROM sync_state WHERE key='contacts:fullsync_ms'`).Scan(&fs)
 	if fs == "" {
-		fs = "nunca"
+		fs = "never"
 	}
-	fmt.Println("último full sync pedido (UTC):", fs)
+	fmt.Println("last full sync requested (UTC):", fs)
 }
 
-// cmdRawStats: contagens (nunca conteúdo, nomes ou números) para diagnosticar mensagens em falta:
-// mensagens por hora (recebidas vs. minhas, por origem) e eventos brutos por tipo.
+// cmdRawStats: counts (never content, names or numbers) for diagnosing missing messages:
+// messages per hour (received vs. mine, by source) and raw events by type.
 func cmdRawStats(ctx context.Context, cfg *config.Config, args []string) {
 	fs := flag.NewFlagSet("rawstats", flag.ExitOnError)
-	hours := fs.Int("hours", 48, "janela em horas")
-	chat := fs.String("chat", "", "JID de um chat: lista os eventos brutos recentes (tipo e horas, sem conteúdo)")
-	mins := fs.Int("minutes", 90, "janela (minutos) da lista de eventos do chat")
+	hours := fs.Int("hours", 48, "window in hours")
+	chat := fs.String("chat", "", "a chat JID: lists its recent raw events (type and time, no content)")
+	mins := fs.Int("minutes", 90, "window (minutes) for the chat event list")
 	fs.Parse(args)
 	db := openArchive(ctx, cfg)
 	defer db.Close()
@@ -196,13 +196,13 @@ func cmdRawStats(ctx context.Context, cfg *config.Config, args []string) {
 			fmt.Println()
 		}
 	}
-	print("mensagens por hora UTC: hora, from_me, origem, n", `SELECT strftime('%m-%d %H', ts/1000, 'unixepoch'), from_me, source, count(*) FROM messages WHERE ts>=? GROUP BY 1,2,3 ORDER BY 1,2,3`, 4)
-	print("eventos brutos por hora de receção UTC: hora, tipo, n", `SELECT strftime('%m-%d %H', received_ts/1000, 'unixepoch'), kind, count(*) FROM raw_events WHERE received_ts>=? GROUP BY 1,2 ORDER BY 1,2`, 3)
-	print("último from_me por origem: origem, ts UTC, n total", `SELECT source, strftime('%Y-%m-%d %H:%M:%S', max(ts)/1000, 'unixepoch'), count(*) FROM messages WHERE from_me=1 AND ?>=0 GROUP BY source`, 3)
-	print("from_me por dia (todo o arquivo): dia, origem, n", `SELECT strftime('%m-%d', ts/1000, 'unixepoch'), source, count(*) FROM messages WHERE from_me=1 AND ts>=?-1209600000 GROUP BY 1,2 ORDER BY 1,2`, 3)
-	print("process_error por tipo: tipo, n", `SELECT kind, count(*) FROM raw_events WHERE process_error IS NOT NULL AND received_ts>=? GROUP BY 1`, 2)
+	print("messages per UTC hour: hour, from_me, source, n", `SELECT strftime('%m-%d %H', ts/1000, 'unixepoch'), from_me, source, count(*) FROM messages WHERE ts>=? GROUP BY 1,2,3 ORDER BY 1,2,3`, 4)
+	print("raw events per UTC receive hour: hour, kind, n", `SELECT strftime('%m-%d %H', received_ts/1000, 'unixepoch'), kind, count(*) FROM raw_events WHERE received_ts>=? GROUP BY 1,2 ORDER BY 1,2`, 3)
+	print("last from_me per source: source, ts UTC, n total", `SELECT source, strftime('%Y-%m-%d %H:%M:%S', max(ts)/1000, 'unixepoch'), count(*) FROM messages WHERE from_me=1 AND ?>=0 GROUP BY source`, 3)
+	print("from_me per day (whole archive): day, source, n", `SELECT strftime('%m-%d', ts/1000, 'unixepoch'), source, count(*) FROM messages WHERE from_me=1 AND ts>=?-1209600000 GROUP BY 1,2 ORDER BY 1,2`, 3)
+	print("process_error per kind: kind, n", `SELECT kind, count(*) FROM raw_events WHERE process_error IS NOT NULL AND received_ts>=? GROUP BY 1`, 2)
 	if *chat != "" {
-		fmt.Println("## eventos brutos do chat (últimos minutos): recebido UTC, evento UTC, tipo, erro?")
+		fmt.Println("## raw events of the chat (last minutes): received UTC, event UTC, kind, error?")
 		rows, err := db.QueryContext(ctx, `SELECT strftime('%H:%M:%S', r.received_ts/1000, 'unixepoch'), COALESCE(strftime('%H:%M:%S', r.event_ts/1000, 'unixepoch'),'-'), r.kind,
 			COALESCE(r.process_error,'') || ' processed=' || (r.processed_ts IS NOT NULL) || ' msgs=' || (SELECT count(*) FROM messages m WHERE m.raw_event_id=r.id)
 			|| ' msg_by_waid=' || (SELECT count(*) FROM messages m WHERE r.wa_message_id IS NOT NULL AND m.wa_message_id=r.wa_message_id)

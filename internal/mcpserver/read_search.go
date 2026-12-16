@@ -12,9 +12,9 @@ import (
 	"wa-mcp/internal/contract"
 )
 
-// buildFTS converte a sintaxe pedida (palavras = AND, "frase", termo*, OR, -excluir) numa
-// expressão FTS5 segura: cada termo vai entre aspas (nada do texto pedido é interpretado como
-// operador além dos previstos). Pesquisa só a coluna body (texto, legenda, ficheiro, transcrição).
+// buildFTS converts the requested syntax (words = AND, "phrase", term*, OR, -exclude) into a
+// safe FTS5 expression: each term is quoted (nothing in the requested text is interpreted as an
+// operator beyond the supported ones). Searches only the body column (text, caption, file, transcription).
 func buildFTS(q string) (expr string, terms []string, ok bool) {
 	var pos, neg []string
 	pendingOR := false
@@ -94,14 +94,14 @@ func buildFTS(q string) (expr string, terms []string, ok bool) {
 	return expr, terms, true
 }
 
-// makeSnippet: excerto à volta do primeiro termo encontrado (sem acentos), com «…» a marcar o termo.
+// makeSnippet: excerpt around the first term found (accent-insensitive), with «…» marking the term.
 func makeSnippet(body string, terms []string) string {
 	if body == "" {
 		return ""
 	}
 	r := []rune(body)
 	fr := []rune(fold(body))
-	if len(fr) != len(r) { // normalização mudou o comprimento: excerto simples
+	if len(fr) != len(r) { // normalisation changed the length: simple excerpt
 		return snippetCut(body, 160)
 	}
 	fb := string(fr)
@@ -127,16 +127,16 @@ func makeSnippet(body string, terms []string) string {
 }
 
 type SearchIn struct {
-	Query     string   `json:"query" jsonschema:"palavras (AND), \"frase exata\", termo* (prefixo), OR, -excluir; sem acentos"`
+	Query     string   `json:"query" jsonschema:"words (AND), \"exact phrase\", term* (prefix), OR, -exclude; accent-insensitive"`
 	ChatJID   string   `json:"chat_jid,omitempty"`
 	SenderJID string   `json:"sender_jid,omitempty"`
 	Types     []string `json:"types,omitempty"`
 	Since     string   `json:"since,omitempty"`
 	Until     string   `json:"until,omitempty"`
 	FromMe    *bool    `json:"from_me,omitempty"`
-	Limit     int      `json:"limit,omitempty" jsonschema:"padrão 20, máximo 100"`
+	Limit     int      `json:"limit,omitempty" jsonschema:"default 20, max 100"`
 	Cursor    string   `json:"cursor,omitempty"`
-	Sort      string   `json:"sort,omitempty" jsonschema:"relevance (padrão) ou recent"`
+	Sort      string   `json:"sort,omitempty" jsonschema:"relevance (default) or recent"`
 }
 
 type SearchResult struct {
@@ -154,11 +154,11 @@ type SearchOut struct {
 }
 
 type UpdatesIn struct {
-	AfterSeq      int64    `json:"after_seq" jsonschema:"0 na primeira vez; depois o last_seq devolvido"`
+	AfterSeq      int64    `json:"after_seq" jsonschema:"0 the first time; then the returned last_seq"`
 	Kinds         []string `json:"kinds,omitempty" jsonschema:"message_new|message_edited|message_revoked|reaction|receipt|chat_update"`
 	ChatJID       string   `json:"chat_jid,omitempty"`
 	IncludeFromMe bool     `json:"include_from_me,omitempty"`
-	Limit         int      `json:"limit,omitempty" jsonschema:"padrão 100, máximo 500"`
+	Limit         int      `json:"limit,omitempty" jsonschema:"default 100, max 500"`
 }
 
 type UpdateEvent struct {
@@ -188,7 +188,7 @@ var feedKinds = map[string]bool{"message_new": true, "message_edited": true, "me
 
 func registerSearch(s *mcp.Server, d *Deps) {
 	addTool(s, d, "search_messages",
-		"Pesquisa full-text (sem acentos, com prefixos) em texto, legendas, nomes de ficheiro e transcrições, em todos os chats ou num só.",
+		"Full-text search (accent-insensitive, with prefixes) over text, captions, file names and transcriptions, across all chats or in one.",
 		"read", func(ctx context.Context, in SearchIn) (SearchOut, string) {
 			out := SearchOut{Notice: contract.UntrustedNotice, Results: []SearchResult{}}
 			expr, terms, ok := buildFTS(in.Query)
@@ -274,7 +274,7 @@ func registerSearch(s *mcp.Server, d *Deps) {
 		})
 
 	addTool(s, d, "get_updates",
-		"Alimentação incremental: o que mudou desde after_seq (mensagens novas, edições, revogações, reações). Para polling periódico; guarde o last_seq devolvido.",
+		"Incremental feed: what changed since after_seq (new messages, edits, revocations, reactions). For periodic polling; store the returned last_seq.",
 		"read", func(ctx context.Context, in UpdatesIn) (UpdatesOut, string) {
 			out := UpdatesOut{Notice: contract.UntrustedNotice, Events: []UpdateEvent{}, LastSeq: in.AfterSeq}
 			if in.AfterSeq < 0 {
@@ -308,11 +308,11 @@ func registerSearch(s *mcp.Server, d *Deps) {
 				q += ` AND c.jid=?`
 				args = append(args, in.ChatJID)
 			}
-			// sem os meus por defeito (só para message_new: edições/reações minhas também contam como mudanças)
+			// without my own by default (only for message_new: my own edits/reactions also count as changes)
 			if !in.IncludeFromMe {
 				q += ` AND NOT (f.kind='message_new' AND COALESCE(m.from_me,0)=1)`
 			}
-			// o last_seq avança também sobre eventos filtrados, para o agente não os voltar a ler
+			// last_seq also advances over filtered events, so the agent does not read them again
 			q += ` ORDER BY f.seq LIMIT ?`
 			args = append(args, lim+1)
 			rows, err := d.DB.QueryContext(ctx, q, args...)
@@ -360,7 +360,7 @@ func registerSearch(s *mcp.Server, d *Deps) {
 				out.LastSeq = e.seq
 			}
 			if !out.HasMore && maxSeq.Int64 > out.LastSeq {
-				// eventos que não passaram nos filtros também ficam para trás
+				// events that did not pass the filters are also left behind
 				out.LastSeq = maxSeq.Int64
 			}
 			return out, ""

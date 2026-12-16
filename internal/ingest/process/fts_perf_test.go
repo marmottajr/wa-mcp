@@ -14,10 +14,10 @@ import (
 	"wa-mcp/internal/store/sqlite"
 )
 
-// Critério §3.9: pesquisa FTS p95 < 150 ms com 500k mensagens. Lento: WA_MCP_PERF=1 go test -run FTSPerf
+// Criterion §3.9: FTS search p95 < 150 ms with 500k messages. Slow: WA_MCP_PERF=1 go test -run FTSPerf
 func TestFTSPerf(t *testing.T) {
 	if os.Getenv("WA_MCP_PERF") == "" {
-		t.Skip("WA_MCP_PERF=1 para correr")
+		t.Skip("WA_MCP_PERF=1 to run")
 	}
 	db, err := sqlite.OpenArchive(filepath.Join(t.TempDir(), "p.db"))
 	if err != nil {
@@ -32,7 +32,7 @@ func TestFTSPerf(t *testing.T) {
 		consulta projeto cliente proposta orçamento entrega encomenda transferência banco cartão senha aniversário festa praia futebol
 		obrigado bom dia boa noite tudo bem abraço beijo saudade trabalho férias avião hotel reserva carro gasolina oficina`)
 	rng := rand.New(rand.NewSource(7))
-	// vocabulário realista: as palavras acima + 20k tokens com distribuição de Zipf (texto real)
+	// realistic vocabulary: the words above + 20k tokens with a Zipf distribution (real text)
 	zipf := rand.NewZipf(rng, 1.1, 1, 19999)
 	vocab := append([]string{}, words...)
 	for i := 0; i < 20000; i++ {
@@ -73,7 +73,7 @@ func TestFTSPerf(t *testing.T) {
 		}
 	}
 	_ = tx.Commit()
-	t.Logf("carregar %d: %s", n, time.Since(start).Round(time.Second))
+	t.Logf("load %d: %s", n, time.Since(start).Round(time.Second))
 	queries := []string{`reuniao`, `"bom dia"`, `pagam*`, `fatura AND banco`, `lisboa NOT porto`, `w123`, `orcamento`, `ferias hotel`, `transf*`, `aniversario festa`}
 	var lat []time.Duration
 	for r := 0; r < 20; r++ {

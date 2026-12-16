@@ -20,7 +20,7 @@ import (
 	"wa-mcp/internal/store/sqlite"
 )
 
-// Chave fictícia de teste: nunca pode aparecer em logs, erros, last_error nem Stats.
+// Fake test key: must never appear in logs, errors, last_error or Stats.
 const testKey = "TEST-GEMINI-KEY-0123456789abcdef"
 
 type gemEnv struct {
@@ -32,12 +32,12 @@ type gemEnv struct {
 	whisperN  atomic.Int64
 	geminiN   atomic.Int64
 	whisperOK atomic.Bool
-	gemini    atomic.Pointer[http.HandlerFunc] // comportamento do servidor Gemini falso (setGemini)
+	gemini    atomic.Pointer[http.HandlerFunc] // behaviour of the fake Gemini server (setGemini)
 	lastReq   atomic.Pointer[http.Request]
 	lastBody  atomic.Pointer[[]byte]
 }
 
-// newGemEnv: arquivo com 1 mensagem de áudio (duração dur s; <0 = desconhecida), whisper e Gemini falsos.
+// newGemEnv: archive with 1 audio message (duration dur s; <0 = unknown), fake whisper and Gemini.
 func newGemEnv(t *testing.T, dur int) *gemEnv {
 	t.Helper()
 	dir := t.TempDir()
@@ -127,7 +127,7 @@ func (e *gemEnv) reqJSON(t *testing.T) map[string]any {
 	t.Helper()
 	p := e.lastBody.Load()
 	if p == nil {
-		t.Fatal("o Gemini não recebeu pedido")
+		t.Fatal("Gemini received no request")
 	}
 	var m map[string]any
 	if err := json.Unmarshal(*p, &m); err != nil {
@@ -148,10 +148,10 @@ func TestGeminiRequestPayloadAndHeaders(t *testing.T) {
 		t.Fatalf("%s %s", r.Method, r.URL.Path)
 	}
 	if r.Header.Get("x-goog-api-key") != testKey || r.Header.Get("Content-Type") != "application/json" {
-		t.Fatal("cabeçalhos errados")
+		t.Fatal("wrong headers")
 	}
 	if strings.Contains(r.URL.String(), testKey) || r.URL.RawQuery != "" || r.Header.Get("Authorization") != "" {
-		t.Fatal("a chave não pode ir na URL")
+		t.Fatal("the key must not go in the URL")
 	}
 	m := e.reqJSON(t)
 	if m["model"] != "gemini-transcribe-1" {
@@ -170,7 +170,7 @@ func TestGeminiRequestPayloadAndHeaders(t *testing.T) {
 		t.Fatalf("%v", tc)
 	}
 	if strings.Contains(string(*e.lastBody.Load()), "smart") {
-		t.Fatal("modo smart nunca deve ser usado")
+		t.Fatal("smart mode must never be used")
 	}
 }
 
@@ -180,13 +180,13 @@ func TestGeminiOmitsEmptyVocabularyAndLanguages(t *testing.T) {
 	e.run(t)
 	tc := tcfg(e.reqJSON(t))
 	if _, ok := tc["custom_vocabulary"]; ok {
-		t.Fatal("custom_vocabulary vazio devia ser omitido")
+		t.Fatal("empty custom_vocabulary should be omitted")
 	}
 	if _, ok := tc["language_codes"]; ok {
-		t.Fatal("language_codes vazio devia ser omitido (deteção automática)")
+		t.Fatal("empty language_codes should be omitted (automatic detection)")
 	}
 	if tc["mode"].(map[string]any)["type"] != "verbatim" {
-		t.Fatal("modo")
+		t.Fatal("mode")
 	}
 	if s := e.stored(t); s.engine != EngineGemini || s.language != "" || s.jobLang != "" {
 		t.Fatalf("%+v", s)
@@ -219,7 +219,7 @@ func TestGeminiDiarizationByDuration(t *testing.T) {
 	g.Diarization = false
 	b, _ := g.buildRequest([]byte("x"), "audio/ogg", sql.NullInt64{Int64: 30, Valid: true})
 	if !bytes.Contains(b, []byte(`"mode":{"type":"verbatim"}`)) {
-		t.Fatalf("sem diarização: %s", b)
+		t.Fatalf("without diarization: %s", b)
 	}
 }
 
@@ -233,7 +233,7 @@ func TestGeminiDiarizationEndToEnd(t *testing.T) {
 		e.run(t)
 		_, has := tcfg(e.reqJSON(t))["mode"].(map[string]any)["diarization_mode"]
 		if has != c.want {
-			t.Fatalf("dur %d: diarização %v", c.dur, has)
+			t.Fatalf("dur %d: diarization %v", c.dur, has)
 		}
 	}
 }
@@ -251,16 +251,16 @@ func TestParseGemini(t *testing.T) {
 	cases := []struct{ name, body, want string }{
 		{"output_text", `{"output_text":" tudo bem ","steps":[{"content":[{"text":"ignorado"}]}],"extra":{"x":1}}`, "tudo bem"},
 		{"steps", `{"id":"i1","steps":[{"type":"model_output","content":[{"type":"text","text":"olá mundo"}]}]}`, "olá mundo"},
-		{"um falante", `{"steps":[{"content":[{"type":"text","text":"olá, tudo bem?","annotations":[
+		{"one speaker", `{"steps":[{"content":[{"type":"text","text":"olá, tudo bem?","annotations":[
 			{"type":"word_info","text":"olá,","speaker":"spk_1"},{"type":"word_info","text":"tudo bem?","speaker":"spk_1"}]}]}]}`, "olá, tudo bem?"},
-		{"dois falantes", `{"steps":[{"content":[{"type":"text","text":"Oi. Tudo bem? Sim. E você? Ótimo.","annotations":[
+		{"two speakers", `{"steps":[{"content":[{"type":"text","text":"Oi. Tudo bem? Sim. E você? Ótimo.","annotations":[
 			{"type":"word_info","text":"Oi.","speaker":"spk_2","start_offset":"0s"},
 			{"type":"word_info","text":"Tudo bem?","speaker":"spk_2"},
 			{"type":"word_info","text":"Sim.","speaker":"spk_1"},
 			{"type":"word_info","text":"E você?","speaker":"spk_1"},
 			{"type":"word_info","text":"Ótimo.","speaker":"spk_2"},
 			{"type":"other","text":"ignorar"}]}]}]}`, "Falante 1: Oi. Tudo bem?\nFalante 2: Sim. E você?\nFalante 1: Ótimo."},
-		{"campos ausentes", `{"steps":[{},{"content":[{}]},{"content":[{"text":"fim"}]}]}`, "fim"},
+		{"missing fields", `{"steps":[{},{"content":[{}]},{"content":[{"text":"fim"}]}]}`, "fim"},
 	}
 	for _, c := range cases {
 		got, err := parseGemini([]byte(c.body))
@@ -268,9 +268,9 @@ func TestParseGemini(t *testing.T) {
 			t.Fatalf("%s: %q %v", c.name, got, err)
 		}
 	}
-	for _, bad := range []string{`não é json`, `{}`, `{"output_text":"  ","steps":[{"content":[{"text":" "}]}]}`} {
+	for _, bad := range []string{`not json`, `{}`, `{"output_text":"  ","steps":[{"content":[{"text":" "}]}]}`} {
 		if _, err := parseGemini([]byte(bad)); err == nil {
-			t.Fatalf("devia falhar: %s", bad)
+			t.Fatalf("should have failed: %s", bad)
 		}
 	}
 }
@@ -286,29 +286,29 @@ func TestGeminiStoresEngineModelAndIndexes(t *testing.T) {
 		t.Fatalf("job %+v", s)
 	}
 	if e.whisperN.Load() != 0 {
-		t.Fatal("whisper não devia ser chamado")
+		t.Fatal("whisper should not be called")
 	}
 	var n int
 	_ = e.db.QueryRow(`SELECT count(*) FROM messages_fts WHERE messages_fts MATCH 'acme'`).Scan(&n)
 	if n != 1 {
-		t.Fatal("fts sem transcrição do gemini")
+		t.Fatal("fts missing the gemini transcription")
 	}
 	_ = e.db.QueryRow(`SELECT count(*) FROM webhook_outbox WHERE event_type='audio_transcribed'`).Scan(&n)
 	if n != 1 {
-		t.Fatal("webhook audio_transcribed em falta")
+		t.Fatal("webhook audio_transcribed missing")
 	}
 	if st := e.w.Stats(); st["primary_done"] != int64(1) || st["fallback"] != int64(0) {
 		t.Fatalf("%v", st)
 	}
-	// o texto transcrito nunca vai para os logs
+	// the transcribed text never goes to the logs
 	if strings.Contains(e.logs.String(), "gemini Acme") {
-		t.Fatal("texto transcrito nos logs")
+		t.Fatal("transcribed text in the logs")
 	}
 }
 
 func TestNoKeyUsesWhisperOnly(t *testing.T) {
 	e := newGemEnv(t, 60)
-	e.w.Primary = nil // sem GEMINI_API_KEY o arranque não liga o provedor
+	e.w.Primary = nil // without GEMINI_API_KEY startup does not enable the provider
 	e.run(t)
 	if e.geminiN.Load() != 0 || e.whisperN.Load() != 1 {
 		t.Fatal(e.geminiN.Load(), e.whisperN.Load())
@@ -317,15 +317,15 @@ func TestNoKeyUsesWhisperOnly(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	if strings.Contains(e.logs.String(), "level=WARN") {
-		t.Fatalf("sem chave não deve haver avisos por áudio: %s", e.logs.String())
+		t.Fatalf("without a key there must be no per-audio warnings: %s", e.logs.String())
 	}
 	if _, ok := e.w.Stats()["fallback"]; ok {
-		t.Fatal("estatísticas do provedor sem provedor")
+		t.Fatal("provider stats without a provider")
 	}
-	// e um Gemini sem chave nunca faz pedidos
+	// and a Gemini without a key never makes requests
 	e.g.APIKey = ""
 	if _, err := e.g.Transcribe(context.Background(), filepath.Join(e.w.MediaDir, "cd", "cd", e.sha+".ogg"), sql.NullInt64{}); err == nil || e.geminiN.Load() != 0 {
-		t.Fatal("Gemini sem chave não pode chamar a API")
+		t.Fatal("Gemini without a key must not call the API")
 	}
 }
 
@@ -339,8 +339,8 @@ func TestGeminiFallbackToWhisper(t *testing.T) {
 			case <-time.After(3 * time.Second):
 			}
 		},
-		"json inválido": func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"steps":[`)) },
-		"texto vazio":   okGemini("   "),
+		"invalid json": func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte(`{"steps":[`)) },
+		"empty text":   okGemini("   "),
 	}
 	for name, h := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -355,8 +355,8 @@ func TestGeminiFallbackToWhisper(t *testing.T) {
 			if s.engine != "whisper.cpp" || s.model != "ggml-small-q5_1" || s.language != "pt" || s.text != "olá do whisper Zentrix" || s.jobState != "done" || s.jobModel != "ggml-small-q5_1" {
 				t.Fatalf("%+v", s)
 			}
-			if !strings.Contains(e.logs.String(), "level=WARN") || !strings.Contains(e.logs.String(), "a usar whisper") {
-				t.Fatalf("falta o aviso: %s", e.logs.String())
+			if !strings.Contains(e.logs.String(), "level=WARN") || !strings.Contains(e.logs.String(), "using whisper") {
+				t.Fatalf("missing warning: %s", e.logs.String())
 			}
 			if st := e.w.Stats(); st["fallback"] != int64(1) || st["last_primary_error"] == "" || st["last_error"] != "" {
 				t.Fatalf("%v", st)
@@ -370,7 +370,7 @@ func TestGeminiTooLargeGoesToWhisper(t *testing.T) {
 	e.g.MaxBytes = 4
 	e.run(t)
 	if e.geminiN.Load() != 0 || e.whisperN.Load() != 1 || e.stored(t).engine != "whisper.cpp" {
-		t.Fatal("ficheiro acima do limite inline devia ir direto ao whisper")
+		t.Fatal("file above the inline limit should go straight to whisper")
 	}
 }
 
@@ -384,7 +384,7 @@ func TestDedupeAcrossEngines(t *testing.T) {
 		}
 		e.run(t)
 		if e.geminiN.Load() != 0 || e.whisperN.Load() != 0 {
-			t.Fatalf("%s: retranscreveu", engine)
+			t.Fatalf("%s: re-transcribed", engine)
 		}
 		s := e.stored(t)
 		if s.jobState != "done" || s.jobModel != model || s.jobLang != "pt-BR" || s.engine != engine {
@@ -393,15 +393,15 @@ func TestDedupeAcrossEngines(t *testing.T) {
 		var n int
 		_ = e.db.QueryRow(`SELECT count(*) FROM media_text`).Scan(&n)
 		if n != 1 || e.w.Stats()["deduped"] != int64(1) {
-			t.Fatalf("%s: %d linhas", engine, n)
+			t.Fatalf("%s: %d rows", engine, n)
 		}
 	}
 }
 
-// A chave nunca aparece em logs, erros gravados, last_error nem Stats — mesmo quando o servidor a ecoa.
+// The key never appears in logs, stored errors, last_error or Stats — even when the server echoes it.
 func TestGeminiKeyNeverLeaks(t *testing.T) {
 	e := newGemEnv(t, 60)
-	e.whisperOK.Store(false) // o whisper também falha → last_error e transcription_jobs.error preenchidos
+	e.whisperOK.Store(false) // whisper also fails → last_error and transcription_jobs.error are filled in
 	steps := []http.HandlerFunc{
 		func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(500)
@@ -419,27 +419,27 @@ func TestGeminiKeyNeverLeaks(t *testing.T) {
 		e.setGemini(h)
 		_, _ = e.db.Exec(`UPDATE transcription_jobs SET next_attempt_ts=0`)
 		if ok, _ := e.w.RunOne(context.Background()); !ok {
-			t.Fatal("job não corrido")
+			t.Fatal("job not run")
 		}
 		var jobErr sql.NullString
 		_ = e.db.QueryRow(`SELECT error FROM transcription_jobs`).Scan(&jobErr)
 		for what, s := range map[string]string{"logs": e.logs.String(), "stats": fmt.Sprint(e.w.Stats()), "job.error": jobErr.String} {
 			if strings.Contains(s, testKey) || strings.Contains(s, "bad key") {
-				t.Fatalf("chave/corpo em %s: %s", what, s)
+				t.Fatalf("key/body in %s: %s", what, s)
 			}
 		}
 	}
-	// erro de rede (servidor desligado): o *url.Error traz o URL; só a categoria pode sair
+	// network error (server down): *url.Error carries the URL; only the category may leave
 	e.g.BaseURL = "http://127.0.0.1:1/v1beta"
 	_, _ = e.db.Exec(`UPDATE transcription_jobs SET next_attempt_ts=0, state='queued'`)
 	_, _ = e.w.RunOne(context.Background())
-	if st := fmt.Sprint(e.w.Stats()); strings.Contains(st, testKey) || !strings.Contains(st, "gemini: erro de rede") {
+	if st := fmt.Sprint(e.w.Stats()); strings.Contains(st, testKey) || !strings.Contains(st, "gemini: network error") {
 		t.Fatal(st)
 	}
 	if strings.Contains(e.logs.String(), testKey) {
-		t.Fatal("chave nos logs")
+		t.Fatal("key in the logs")
 	}
 	if e.whisperN.Load() != 4 {
-		t.Fatalf("whisper devia ser tentado em cada falha: %d", e.whisperN.Load())
+		t.Fatalf("whisper should be tried on every failure: %d", e.whisperN.Load())
 	}
 }

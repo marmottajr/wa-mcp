@@ -28,28 +28,28 @@ func TestDisplayNamePrecedence(t *testing.T) {
 	e.raw("other:push_name", wa.OtherInfo{Kind: "push_name", JID: pessoa, Name: "Push Exemplo"})
 	e.run()
 	if d := e.display(pessoa); d != "Push Exemplo" {
-		t.Fatalf("só push name: %q", d)
+		t.Fatalf("push name only: %q", d)
 	}
-	// nome comercial vence o push name
+	// business name beats the push name
 	e.raw("other:ContactsSnapshot", snap(wa.ContactEntry{JID: pessoa, BusinessName: "Loja Exemplo"}))
 	e.run()
 	if d := e.display(pessoa); d != "Loja Exemplo" {
-		t.Fatalf("comercial > push: %q", d)
+		t.Fatalf("business > push: %q", d)
 	}
-	// agenda vence tudo; os outros nomes ficam na lista
+	// address book beats everything; the other names stay in the list
 	e.raw("other:Contact", wa.OtherInfo{Kind: "contact", JID: pessoa, Name: "Contacto Exemplo"})
 	e.run()
 	if d := e.display(pessoa); d != "Contacto Exemplo" {
-		t.Fatalf("agenda > resto: %q", d)
+		t.Fatalf("address book > rest: %q", d)
 	}
 	if e.names(pessoa, "push_name") != "Push Exemplo" || e.names(pessoa, "verified_business") != "Loja Exemplo" || e.names(pessoa, "address_book") != "Contacto Exemplo" {
-		t.Fatal("a lista de nomes deve manter todas as fontes")
+		t.Fatal("the names list must keep all sources")
 	}
-	// um push name novo, depois, não destrona a agenda
+	// a new push name, afterwards, does not dethrone the address book
 	e.raw("other:push_name", wa.OtherInfo{Kind: "push_name", JID: pessoa, Name: "Outro Push"})
 	e.run()
 	if d := e.display(pessoa); d != "Contacto Exemplo" {
-		t.Fatalf("push name tardio destronou a agenda: %q", d)
+		t.Fatalf("late push name displaced the address book: %q", d)
 	}
 }
 
@@ -59,65 +59,65 @@ func TestAgendaRenameAndRemoval(t *testing.T) {
 	e.raw("other:Contact", wa.OtherInfo{Kind: "contact", JID: pessoa, Name: "Contacto A"})
 	e.run()
 	if e.display(pessoa) != "Contacto A" {
-		t.Fatal("agenda A")
+		t.Fatal("address book A")
 	}
-	e.raw("other:Contact", wa.OtherInfo{Kind: "contact", JID: pessoa, Name: "Contacto B"}) // renomeado
+	e.raw("other:Contact", wa.OtherInfo{Kind: "contact", JID: pessoa, Name: "Contacto B"}) // renamed
 	e.run()
 	if e.display(pessoa) != "Contacto B" || e.names(pessoa, "address_book") != "Contacto B" {
-		t.Fatalf("renomear: %q / %q", e.display(pessoa), e.names(pessoa, "address_book"))
+		t.Fatalf("rename: %q / %q", e.display(pessoa), e.names(pessoa, "address_book"))
 	}
-	e.raw("other:Contact", wa.OtherInfo{Kind: "contact", JID: pessoa, Removed: true}) // apagado da agenda
+	e.raw("other:Contact", wa.OtherInfo{Kind: "contact", JID: pessoa, Removed: true}) // deleted from the address book
 	e.run()
 	if e.names(pessoa, "address_book") != "" {
-		t.Fatal("remoção deve apagar o nome da agenda")
+		t.Fatal("removal must delete the address book name")
 	}
 	if e.display(pessoa) != "Push Exemplo" {
-		t.Fatalf("depois de remover volta ao push name: %q", e.display(pessoa))
+		t.Fatalf("after removal it falls back to the push name: %q", e.display(pessoa))
 	}
-	// remover quem nunca existiu não cria nada
+	// removing someone who never existed creates nothing
 	e.raw("other:Contact", wa.OtherInfo{Kind: "contact", JID: "1555933333333@s.whatsapp.net", Removed: true})
 	e.run()
 	if n := e.one(`SELECT count(*) FROM jids WHERE jid='1555933333333@s.whatsapp.net'`); n != "0" {
-		t.Fatal("remoção criou identidade")
+		t.Fatal("removal created an identity")
 	}
-	// snapshot com agenda vazia também remove
+	// a snapshot with an empty address book also removes
 	e.raw("other:Contact", wa.OtherInfo{Kind: "contact", JID: pessoa, Name: "Contacto C"})
 	e.run()
 	e.raw("other:ContactsSnapshot", snap(wa.ContactEntry{JID: pessoa, PushName: "Push Exemplo"}))
 	e.run()
 	if e.names(pessoa, "address_book") != "" || e.display(pessoa) != "Push Exemplo" {
-		t.Fatal("snapshot sem agenda deve remover o nome")
+		t.Fatal("snapshot without address book must remove the name")
 	}
 }
 
 func TestAgendaNameAppliesToLIDAndPN(t *testing.T) {
 	e := newEnv(t, Options{})
-	// mensagem de um LID ainda sem mapeamento
+	// message from a LID not yet mapped
 	e.raw("message", msg(pessoaLID, pessoaLID, "L1", "olá", t0, false))
 	e.run()
 	if e.one(`SELECT count(*) FROM jids WHERE jid=?`, pessoaLID) != "1" {
-		t.Fatal("LID devia existir")
+		t.Fatal("LID should exist")
 	}
-	// o contacto chega pela forma LID, com o PN como alternativo
+	// the contact arrives in LID form, with the PN as the alternate
 	e.raw("other:Contact", wa.OtherInfo{Kind: "contact", JID: pessoaLID, AltJID: pessoa, Name: "Contacto Exemplo"})
 	e.run()
 	if e.display(pessoa) != "Contacto Exemplo" || e.display(pessoaLID) != "Contacto Exemplo" {
-		t.Fatalf("nome deve valer para as duas formas: %q / %q", e.display(pessoa), e.display(pessoaLID))
+		t.Fatalf("name must apply to both forms: %q / %q", e.display(pessoa), e.display(pessoaLID))
 	}
 	if e.one(`SELECT count(DISTINCT identity_id) FROM jids WHERE jid IN (?,?)`, pessoa, pessoaLID) != "1" {
-		t.Fatal("LID e PN devem ser a mesma identidade")
+		t.Fatal("LID and PN must be the same identity")
 	}
-	// o remetente da mensagem passa a ter o nome da agenda no índice de pesquisa
+	// the message sender now has the address-book name in the search index
 	if n := e.one(`SELECT count(*) FROM messages_fts WHERE messages_fts MATCH 'sender_name:Exemplo'`); n != "1" {
-		t.Fatalf("FTS devia refletir o nome da agenda (sender_name): %s", n)
+		t.Fatalf("FTS should reflect the address book name (sender_name): %s", n)
 	}
-	// snapshot: a forma PN vem vazia e a LID com nome → o nome mantém-se (mesma identidade)
+	// snapshot: the PN form comes empty and the LID one with a name → the name is kept (same identity)
 	e.raw("other:ContactsSnapshot", snap(
 		wa.ContactEntry{JID: pessoa, AltJID: pessoaLID},
 		wa.ContactEntry{JID: pessoaLID, AltJID: pessoa, AgendaName: "Contacto Exemplo"}))
 	e.run()
 	if e.display(pessoa) != "Contacto Exemplo" {
-		t.Fatalf("forma vazia não pode apagar o nome da outra: %q", e.display(pessoa))
+		t.Fatalf("empty form must not erase the other one's name: %q", e.display(pessoa))
 	}
 }
 
@@ -125,18 +125,18 @@ func TestSnapshotMappingMergesAndDMChatName(t *testing.T) {
 	e := newEnv(t, Options{})
 	e.raw("message", msg(pessoaLID, pessoaLID, "L1", "olá", t0, false))
 	e.run()
-	// o mapeamento só vem no snapshot da biblioteca (com o nome da agenda no PN)
+	// the mapping only comes in the library snapshot (with the address-book name on the PN)
 	e.raw("other:ContactsSnapshot", snap(wa.ContactEntry{JID: pessoa, AltJID: pessoaLID, AgendaName: "Contacto Exemplo"}))
 	e.run()
 	if e.display(pessoaLID) != "Contacto Exemplo" {
-		t.Fatalf("LID mapeado via snapshot: %q", e.display(pessoaLID))
+		t.Fatalf("LID mapped via snapshot: %q", e.display(pessoaLID))
 	}
 	if n := e.one(`SELECT count(*) FROM lid_pn_map WHERE lid_jid=? AND pn_jid=?`, pessoaLID, pessoa); n != "1" {
-		t.Fatal("mapeamento em falta")
+		t.Fatal("mapping missing")
 	}
-	// o nome do chat DM (FTS chat_name) acompanha a agenda
+	// the DM chat name (FTS chat_name) follows the address book
 	if n := e.one(`SELECT count(*) FROM messages_fts WHERE messages_fts MATCH 'chat_name:Exemplo'`); n != "1" {
-		t.Fatalf("chat_name do DM no FTS: %s", n)
+		t.Fatalf("DM chat_name in FTS: %s", n)
 	}
 }
 
@@ -148,6 +148,6 @@ func TestAgendaUpdatesApplyInOrder(t *testing.T) {
 	e.run()
 	a := e.display(pessoa)
 	if a != "Contacto B" {
-		t.Fatalf("estado final: %q", a)
+		t.Fatalf("final state: %q", a)
 	}
 }

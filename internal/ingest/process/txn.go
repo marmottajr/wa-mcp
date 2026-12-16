@@ -11,8 +11,8 @@ type txn struct {
 	*sql.Tx
 	p     *Processor
 	ctx   context.Context
-	now   int64 // received_ts do bruto em processamento (determinismo)
-	rawID int64 // 0 = vindo de lote de histórico
+	now   int64 // received_ts of the raw item being processed (determinism)
+	rawID int64 // 0 = from a history batch
 	done  bool
 }
 
@@ -35,7 +35,7 @@ func (t *txn) commit() error {
 	return t.Tx.Commit()
 }
 
-// i64 devolve (valor, encontrado).
+// i64 returns (value, found).
 func (t *txn) i64(q string, args ...any) (int64, bool, error) {
 	var v sql.NullInt64
 	err := t.QueryRow(q, args...).Scan(&v)
@@ -119,8 +119,8 @@ func b2i(b bool) int {
 	return 0
 }
 
-// canon: JID canónico de uma pessoa (o LID passa a número quando o mapeamento é conhecido; o
-// meu LID é sempre o meu número). Grupos e outros ficam iguais.
+// canon: canonical JID of a person (the LID becomes the number when the mapping is known; my
+// LID is always my number). Groups and others stay unchanged.
 func (t *txn) canon(j string) string {
 	if j == "" {
 		return ""
@@ -137,7 +137,7 @@ func (t *txn) canon(j string) string {
 	return j
 }
 
-// ensureJID garante jids/identities. Devolve o identity_id (0 para grupos e afins).
+// ensureJID ensures jids/identities. Returns the identity_id (0 for groups and the like).
 func (t *txn) ensureJID(j string) (int64, error) {
 	if j == "" {
 		return 0, nil
@@ -154,7 +154,7 @@ func (t *txn) ensureJID(j string) (int64, error) {
 	if err != nil || ok {
 		return id, err
 	}
-	// a identidade do par LID↔PN, se já existir
+	// the identity of the LID↔PN pair, if it already exists
 	var other string
 	if kind == "lid" {
 		other, _, _ = t.str(`SELECT pn_jid FROM lid_pn_map WHERE lid_jid=? LIMIT 1`, j)
@@ -177,7 +177,7 @@ func (t *txn) ensureJID(j string) (int64, error) {
 	return nid, err
 }
 
-// ensureChat devolve o id do chat (JID já canónico).
+// ensureChat returns the chat id (JID already canonical).
 func (t *txn) ensureChat(j string) (int64, error) {
 	if _, err := t.ensureJID(j); err != nil {
 		return 0, err
@@ -192,7 +192,7 @@ func (t *txn) ensureChat(j string) (int64, error) {
 	return r.LastInsertId()
 }
 
-// excluded: status/stories nunca; newsletters por configuração.
+// excluded: status/stories never; newsletters per configuration.
 func (t *txn) excluded(chat string) bool {
 	if chat == "" || chat == "status@broadcast" {
 		return true

@@ -1,7 +1,7 @@
-// Package groups pede ao servidor os metadados dos grupos (nome, descrição, participantes,
-// criador) e grava a resposta como bruto "other:GroupMeta" — a ingestão aplica-a como qualquer
-// outro evento, por isso `reprocess` reproduz o resultado sem voltar à rede.
-// Ritmo baixo (um pedido a cada Interval) para não chamar a atenção do WhatsApp.
+// Package groups requests group metadata from the server (name, description, participants,
+// creator) and writes the response as raw "other:GroupMeta" — ingestion applies it like any
+// other event, so `reprocess` reproduces the result without going back to the network.
+// Low rate (one request every Interval) so as not to draw WhatsApp's attention.
 package groups
 
 import (
@@ -29,8 +29,8 @@ type Worker struct {
 	Raw       Saver
 	Connected func() bool
 	OnSaved   func()
-	Interval  time.Duration // entre pedidos (5 s)
-	Refresh   time.Duration // refrescar cada grupo (7 dias)
+	Interval  time.Duration // between requests (5 s)
+	Refresh   time.Duration // refresh each group (7 days)
 	Log       *slog.Logger
 }
 
@@ -44,7 +44,7 @@ func (w *Worker) Run(ctx context.Context) {
 	if w.Log == nil {
 		w.Log = slog.Default()
 	}
-	// dar tempo ao arranque/history sync
+	// give startup/history sync time
 	select {
 	case <-ctx.Done():
 		return
@@ -82,11 +82,11 @@ func (w *Worker) one(ctx context.Context) bool {
 	g, ferr := w.Fetch.GroupInfo(cctx, jid)
 	result := "ok"
 	if ferr != nil {
-		result = "erro" // ex.: já não sou membro (fica marcado; volta a tentar no próximo ciclo de refresh)
+		result = "erro" // e.g. no longer a member (stays marked; retried in the next refresh cycle)
 	} else if g != nil {
 		b, _ := json.Marshal(g)
 		if _, err := w.Raw.SaveEvent(ctx, wa.Event{Kind: wa.EvOther, Subtype: "GroupMeta", Payload: b, PayloadFormat: "json/v1", ChatJID: jid}); err != nil {
-			w.Log.Warn("grupos: gravar bruto", "err", err)
+			w.Log.Warn("groups: save raw event", "err", err)
 			return true
 		}
 		if w.OnSaved != nil {

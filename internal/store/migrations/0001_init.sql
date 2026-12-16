@@ -1,12 +1,12 @@
 -- ============================================================
--- archive.db — esquema v1 (SQLite >= 3.43, FTS5)
--- Conversões: tempos = INTEGER epoch em ms UTC; booleanos = INTEGER 0/1;
--- SHA-256 = TEXT hex minúsculo (64); JIDs = TEXT canónico sem sufixo de dispositivo.
--- PRAGMAs na ligação: journal_mode=WAL; synchronous=NORMAL; foreign_keys=ON;
+-- archive.db — schema v1 (SQLite >= 3.43, FTS5)
+-- Conventions: times = INTEGER epoch in ms UTC; booleans = INTEGER 0/1;
+-- SHA-256 = lowercase hex TEXT (64); JIDs = canonical TEXT without device suffix.
+-- PRAGMAs on connection: journal_mode=WAL; synchronous=NORMAL; foreign_keys=ON;
 --                     busy_timeout=5000; temp_store=MEMORY; mmap_size=0
 -- ============================================================
 
--- ---------- Conta (uma só linha) ----------
+-- ---------- Account (a single row) ----------
 CREATE TABLE account (
   id              INTEGER PRIMARY KEY CHECK (id = 1),
   pn_jid          TEXT NOT NULL,
@@ -20,8 +20,8 @@ CREATE TABLE account (
                   CHECK (status IN ('active','logged_out','banned'))
 );
 
--- ---------- Identidades e JIDs ----------
--- Pessoa lógica (une número e LID da mesma pessoa)
+-- ---------- Identities and JIDs ----------
+-- Logical person (joins the number and LID of the same person)
 CREATE TABLE identities (
   id              INTEGER PRIMARY KEY,
   display_name    TEXT,
@@ -62,7 +62,7 @@ CREATE TABLE contact_names (
   UNIQUE (identity_id, source, name)
 );
 
--- ---------- Média física (CAS) ----------
+-- ---------- Physical media (CAS) ----------
 CREATE TABLE media_files (
   sha256          TEXT PRIMARY KEY,
   size_bytes      INTEGER NOT NULL,
@@ -84,7 +84,7 @@ CREATE TABLE profile_pictures (
   UNIQUE (jid, wa_picture_id)
 );
 
--- ---------- Chats e grupos ----------
+-- ---------- Chats and groups ----------
 CREATE TABLE chats (
   id                   INTEGER PRIMARY KEY,
   jid                  TEXT NOT NULL UNIQUE REFERENCES jids(jid),
@@ -102,9 +102,9 @@ CREATE TABLE chats (
   muted_until_ts       INTEGER,
   unread_count         INTEGER,
   last_message_ts      INTEGER,
-  last_message_id      INTEGER,                 -- messages.id (sem FK para evitar ciclo)
-  mcp_denied           INTEGER NOT NULL DEFAULT 0,  -- 1 = invisível para o MCP (deny-list)
-  send_blocked         INTEGER NOT NULL DEFAULT 0,  -- 1 = nunca enviar para este chat
+  last_message_id      INTEGER,                 -- messages.id (no FK to avoid a cycle)
+  mcp_denied           INTEGER NOT NULL DEFAULT 0,  -- 1 = invisible to MCP (deny-list)
+  send_blocked         INTEGER NOT NULL DEFAULT 0,  -- 1 = never send to this chat
   updated_ts           INTEGER NOT NULL
 );
 CREATE INDEX ix_chats_last ON chats(last_message_ts DESC);
@@ -114,20 +114,20 @@ CREATE TABLE chat_participants (
   chat_id         INTEGER NOT NULL REFERENCES chats(id),
   jid             TEXT NOT NULL REFERENCES jids(jid),
   role            TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('member','admin','superadmin')),
-  joined_ts       INTEGER NOT NULL DEFAULT 0,   -- 0 = desconhecido
-  left_ts         INTEGER,                      -- NULL = ainda no grupo
+  joined_ts       INTEGER NOT NULL DEFAULT 0,   -- 0 = unknown
+  left_ts         INTEGER,                      -- NULL = still in the group
   added_by_jid    TEXT,
   PRIMARY KEY (chat_id, jid, joined_ts)
 );
 CREATE INDEX ix_part_jid ON chat_participants(jid);
 
--- ---------- Bruto (outbox da ingestão; fonte da verdade) ----------
+-- ---------- Raw (ingestion outbox; source of truth) ----------
 CREATE TABLE history_sync_batches (
   id              INTEGER PRIMARY KEY,
   sync_type       TEXT NOT NULL,                -- INITIAL_BOOTSTRAP|RECENT|FULL|PUSH_NAME|ON_DEMAND|...
   chunk_order     INTEGER,
   progress        INTEGER,
-  blob_path       TEXT,                         -- raw/history/AAAA/MM/<sha>.pb.zst
+  blob_path       TEXT,                         -- raw/history/YYYY/MM/<sha>.pb.zst
   blob_sha256     TEXT UNIQUE,
   conversations   INTEGER,
   messages        INTEGER,
@@ -144,7 +144,7 @@ CREATE TABLE raw_events (
   event_ts        INTEGER,
   received_ts     INTEGER NOT NULL,
   payload         BLOB NOT NULL,                -- protobuf + zstd
-  payload_format  TEXT NOT NULL,                -- ex.: 'events.Message/pb+zstd'
+  payload_format  TEXT NOT NULL,                -- e.g.: 'events.Message/pb+zstd'
   payload_sha256  TEXT NOT NULL UNIQUE,
   history_batch_id INTEGER REFERENCES history_sync_batches(id),
   parser_version  INTEGER,
@@ -154,25 +154,25 @@ CREATE TABLE raw_events (
 CREATE INDEX ix_raw_pending ON raw_events(id) WHERE processed_ts IS NULL;
 CREATE INDEX ix_raw_msg     ON raw_events(chat_jid, wa_message_id);
 
--- ---------- Mensagens ----------
+-- ---------- Messages ----------
 CREATE TABLE messages (
   id                 INTEGER PRIMARY KEY,
   chat_id            INTEGER NOT NULL REFERENCES chats(id),
   wa_message_id      TEXT NOT NULL,
   sender_jid         TEXT NOT NULL REFERENCES jids(jid),
-  sender_alt_jid     TEXT,                      -- PN se veio LID e vice-versa
+  sender_alt_jid     TEXT,                      -- PN if it came as LID and vice versa
   from_me            INTEGER NOT NULL,
-  sent_from_device   INTEGER,                   -- 0 = telemóvel; >0 = outro dispositivo
-  sent_via           TEXT,                      -- 'phone'|'other_device'|'wa-mcp' (envio pelo nosso serviço)
-  ts                 INTEGER NOT NULL,          -- timestamp do servidor (ms)
+  sent_from_device   INTEGER,                   -- 0 = phone; >0 = other device
+  sent_via           TEXT,                      -- 'phone'|'other_device'|'wa-mcp' (sent by our service)
+  ts                 INTEGER NOT NULL,          -- server timestamp (ms)
   type               TEXT NOT NULL,
-  text               TEXT,                      -- conteúdo ORIGINAL
-  current_text       TEXT,                      -- após a última edição
+  text               TEXT,                      -- ORIGINAL content
+  current_text       TEXT,                      -- after the last edit
   caption            TEXT,
   quoted_wa_id       TEXT,
   quoted_sender_jid  TEXT,
   quoted_message_id  INTEGER REFERENCES messages(id),
-  quoted_snapshot    BLOB,                      -- cópia da citação (se a original não existir no arquivo)
+  quoted_snapshot    BLOB,                      -- copy of the quote (if the original does not exist in the archive)
   is_forwarded       INTEGER NOT NULL DEFAULT 0,
   forwarding_score   INTEGER,
   is_view_once       INTEGER NOT NULL DEFAULT 0,
@@ -218,14 +218,14 @@ CREATE TABLE message_revisions (
 CREATE TABLE reactions (
   message_id      INTEGER NOT NULL REFERENCES messages(id),
   reactor_jid     TEXT NOT NULL,
-  emoji           TEXT,                         -- vazio/NULL = removida
+  emoji           TEXT,                         -- empty/NULL = removed
   ts              INTEGER NOT NULL,
   PRIMARY KEY (message_id, reactor_jid)
 );
 
 CREATE TABLE receipts (
   message_id      INTEGER NOT NULL REFERENCES messages(id),
-  jid             TEXT NOT NULL,                -- em grupo: cada participante
+  jid             TEXT NOT NULL,                -- in a group: each participant
   type            TEXT NOT NULL CHECK (type IN ('delivered','read','played')),
   ts              INTEGER NOT NULL,
   PRIMARY KEY (message_id, jid, type)
@@ -238,9 +238,9 @@ CREATE TABLE message_media (
   mimetype        TEXT,
   file_name       TEXT,
   file_length     INTEGER,
-  file_sha256     TEXT,                         -- informado pelo WhatsApp (plaintext)
+  file_sha256     TEXT,                         -- reported by WhatsApp (plaintext)
   file_enc_sha256 TEXT,
-  media_key       BLOB,                         -- SENSÍVEL: permite descarregar do CDN
+  media_key       BLOB,                         -- SENSITIVE: allows downloading from the CDN
   direct_path     TEXT,
   media_key_ts    INTEGER,
   width           INTEGER,
@@ -250,7 +250,7 @@ CREATE TABLE message_media (
   waveform        BLOB,
   is_animated     INTEGER,
   jpeg_thumbnail  BLOB,
-  media_sha256    TEXT REFERENCES media_files(sha256),   -- NULL até descarregar
+  media_sha256    TEXT REFERENCES media_files(sha256),   -- NULL until downloaded
   download_state  TEXT NOT NULL DEFAULT 'pending'
                   CHECK (download_state IN ('pending','done','expired','failed','not_available'))
 );
@@ -262,7 +262,7 @@ CREATE TABLE download_jobs (
   message_media_id    INTEGER NOT NULL UNIQUE REFERENCES message_media(id),
   state               TEXT NOT NULL
                       CHECK (state IN ('queued','running','done','retry_wait','retry_requested','expired','failed')),
-  priority            INTEGER NOT NULL,         -- 0 = pedido do MCP / ao vivo ... 9 = history antigo
+  priority            INTEGER NOT NULL,         -- 0 = MCP request / live ... 9 = old history
   attempts            INTEGER NOT NULL DEFAULT 0,
   next_attempt_ts     INTEGER NOT NULL,
   lease_until_ts      INTEGER,
@@ -304,12 +304,12 @@ CREATE TABLE polls (
 CREATE TABLE poll_votes (
   poll_message_id INTEGER NOT NULL REFERENCES polls(message_id),
   voter_jid       TEXT NOT NULL,
-  selected_json   TEXT NOT NULL,                -- '[]' = retirou o voto
+  selected_json   TEXT NOT NULL,                -- '[]' = vote withdrawn
   ts              INTEGER NOT NULL,
   PRIMARY KEY (poll_message_id, voter_jid)
 );
 
--- Mutação recebida antes da mensagem original (fora de ordem)
+-- Mutation received before the original message (out of order)
 CREATE TABLE pending_mutations (
   id              INTEGER PRIMARY KEY,
   target_chat_jid TEXT NOT NULL,
@@ -331,7 +331,7 @@ CREATE TABLE call_log (
   outcome         TEXT                          -- missed|rejected|answered|unknown
 );
 
--- Stories/estados (só preenchida se archive.status=true)
+-- Stories/statuses (only populated if archive.status=true)
 CREATE TABLE status_updates (
   id              INTEGER PRIMARY KEY,
   sender_jid      TEXT NOT NULL,
@@ -344,10 +344,10 @@ CREATE TABLE status_updates (
   UNIQUE (sender_jid, wa_message_id)
 );
 
--- ---------- Pesquisa full-text ----------
--- Sem 'content': o índice é mantido pela aplicação (rowid = messages.id).
+-- ---------- Full-text search ----------
+-- No 'content': the index is maintained by the application (rowid = messages.id).
 CREATE VIRTUAL TABLE messages_fts USING fts5(
-  body,                                          -- current_text + caption + file_name + (fase 2) transcrição
+  body,                                          -- current_text + caption + file_name + (phase 2) transcription
   sender_name,
   chat_name,
   content='', contentless_delete=1,
@@ -355,7 +355,7 @@ CREATE VIRTUAL TABLE messages_fts USING fts5(
   prefix='2 3 4'
 );
 
--- Fase 2 (reservado): transcrições e extração de texto
+-- Phase 2 (reserved): transcriptions and text extraction
 CREATE TABLE media_text (
   media_sha256    TEXT NOT NULL REFERENCES media_files(sha256),
   engine          TEXT NOT NULL,                -- whisper.cpp|tesseract|pdftotext
@@ -366,9 +366,9 @@ CREATE TABLE media_text (
   PRIMARY KEY (media_sha256, engine)
 );
 
--- ---------- Alimentação incremental para o MCP ----------
+-- ---------- Incremental feed for MCP ----------
 CREATE TABLE events_feed (
-  seq             INTEGER PRIMARY KEY AUTOINCREMENT,   -- monotónico, nunca reutilizado
+  seq             INTEGER PRIMARY KEY AUTOINCREMENT,   -- monotonic, never reused
   kind            TEXT NOT NULL
                   CHECK (kind IN ('message_new','message_edited','message_revoked','reaction','receipt','chat_update')),
   chat_id         INTEGER NOT NULL,
@@ -380,12 +380,12 @@ CREATE TABLE events_feed (
 CREATE INDEX ix_feed_chat ON events_feed(chat_id, seq);
 CREATE INDEX ix_feed_ts   ON events_feed(ts);
 
--- ---------- Envio: outbox, auditoria, limites, kill switch ----------
+-- ---------- Sending: outbox, audit, limits, kill switch ----------
 CREATE TABLE api_keys (
   id              INTEGER PRIMARY KEY,
-  key_id          TEXT NOT NULL UNIQUE,          -- parte pública, ex.: 'k_7f3a9c2e'
-  name            TEXT NOT NULL,                 -- ex.: 'agent-prod'
-  secret_hmac     BLOB NOT NULL,                 -- HMAC-SHA256(pepper, segredo); o segredo nunca é guardado
+  key_id          TEXT NOT NULL UNIQUE,          -- public part, e.g.: 'k_7f3a9c2e'
+  name            TEXT NOT NULL,                 -- e.g.: 'agent-prod'
+  secret_hmac     BLOB NOT NULL,                 -- HMAC-SHA256(pepper, secret); the secret is never stored
   scopes          TEXT NOT NULL,                 -- 'read media send admin_read'
   created_ts      INTEGER NOT NULL,
   expires_ts      INTEGER,
@@ -394,7 +394,7 @@ CREATE TABLE api_keys (
   last_used_ip    TEXT,
   revoked_ts      INTEGER,
   revoked_reason  TEXT,
-  replaced_by     TEXT                           -- key_id da chave que a substituiu (rotação)
+  replaced_by     TEXT                           -- key_id of the key that replaced it (rotation)
 );
 
 CREATE TABLE outbox (
@@ -403,7 +403,7 @@ CREATE TABLE outbox (
   key_id             TEXT NOT NULL,
   tool               TEXT NOT NULL,
   to_jid             TEXT NOT NULL,
-  request_sha256     TEXT NOT NULL,              -- hash do pedido normalizado (deteta mesmo ID com conteúdo diferente)
+  request_sha256     TEXT NOT NULL,              -- hash of the normalised request (detects the same ID with different content)
   state              TEXT NOT NULL CHECK (state IN ('pending','sending','sent','failed','blocked')),
   message_id         INTEGER REFERENCES messages(id),
   wa_message_id      TEXT,
@@ -423,7 +423,7 @@ CREATE TABLE send_audit (
   to_jid             TEXT NOT NULL,
   recipient_kind     TEXT NOT NULL CHECK (recipient_kind IN ('known','new','group')),
   content_kind       TEXT NOT NULL,                -- text|image|video|document|audio|ptt|sticker|reaction|edit|read
-  content_preview    TEXT,                         -- ≤ 80 caracteres
+  content_preview    TEXT,                         -- ≤ 80 characters
   content_sha256     TEXT,
   bytes              INTEGER,
   outcome            TEXT NOT NULL CHECK (outcome IN ('pending','sent','blocked','failed')),
@@ -436,7 +436,7 @@ CREATE TABLE send_audit (
 CREATE INDEX ix_audit_ts   ON send_audit(ts DESC);
 CREATE INDEX ix_audit_chat ON send_audit(to_jid, ts DESC);
 
--- Contadores para limites (janelas deslizantes calculam-se sobre send_audit onde outcome='sent')
+-- Counters for limits (sliding windows are computed over send_audit where outcome='sent')
 CREATE TABLE new_recipients (
   jid             TEXT PRIMARY KEY,
   first_sent_ts   INTEGER NOT NULL,
@@ -447,18 +447,18 @@ CREATE TABLE kill_switch (
   id              INTEGER PRIMARY KEY CHECK (id = 1),
   state           TEXT NOT NULL CHECK (state IN ('off','read_only','halt')),
   reason          TEXT,
-  set_by          TEXT,                            -- 'auto:<regra>'|'key:<key_id>'|'cli'
+  set_by          TEXT,                            -- 'auto:<rule>'|'key:<key_id>'|'cli'
   since_ts        INTEGER NOT NULL
 );
 INSERT INTO kill_switch (id, state, since_ts) VALUES (1, 'off', 0);
 
-CREATE TABLE tool_calls (                          -- auditoria leve de TODAS as chamadas MCP
+CREATE TABLE tool_calls (                          -- lightweight audit of ALL MCP calls
   id              INTEGER PRIMARY KEY,
   ts              INTEGER NOT NULL,
   key_id          TEXT,
   remote_ip       TEXT,
   tool            TEXT NOT NULL,
-  args_redacted   TEXT,                            -- JSON sem texto de mensagens/base64; strings truncadas a 120
+  args_redacted   TEXT,                            -- JSON without message text/base64; strings truncated to 120
   ok              INTEGER NOT NULL,
   error_code      TEXT,
   result_count    INTEGER,
@@ -466,7 +466,7 @@ CREATE TABLE tool_calls (                          -- auditoria leve de TODAS as
 );
 CREATE INDEX ix_tc_ts ON tool_calls(ts DESC);
 
-CREATE TABLE url_tokens_used (                     -- só para links de uso único
+CREATE TABLE url_tokens_used (                     -- only for single-use links
   nonce           TEXT PRIMARY KEY,
   used_ts         INTEGER NOT NULL,
   expires_ts      INTEGER NOT NULL
@@ -475,7 +475,7 @@ CREATE TABLE url_tokens_used (                     -- só para links de uso úni
 CREATE TABLE uploads (
   upload_id       TEXT PRIMARY KEY,
   key_id          TEXT NOT NULL,
-  file_name       TEXT NOT NULL,                   -- já saneado
+  file_name       TEXT NOT NULL,                   -- already sanitised
   mime            TEXT NOT NULL,
   expected_size   INTEGER NOT NULL,
   expected_sha256 TEXT,
@@ -485,7 +485,7 @@ CREATE TABLE uploads (
   expires_ts      INTEGER NOT NULL
 );
 
--- ---------- Estado e operação ----------
+-- ---------- State and operation ----------
 CREATE TABLE sync_state (
   key             TEXT PRIMARY KEY,                -- last_connected_ts, full_sync_done, schema_version, ...
   value           TEXT NOT NULL,

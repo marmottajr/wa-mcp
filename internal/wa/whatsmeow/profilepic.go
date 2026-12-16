@@ -14,10 +14,10 @@ import (
 
 var _ wa.ProfilePictureClient = (*Adapter)(nil)
 
-// profilePicTimeout: teto da consulta ao WhatsApp (o download da imagem tem o seu próprio teto).
+// profilePicTimeout: ceiling for the WhatsApp query (the image download has its own ceiling).
 const profilePicTimeout = 15 * time.Second
 
-// profilePicErr traduz os erros da whatsmeow para os erros canónicos de wa (o resto passa tal como está).
+// profilePicErr translates whatsmeow errors into wa's canonical errors (the rest passes through as is).
 func profilePicErr(err error) error {
 	switch {
 	case err == nil:
@@ -32,7 +32,7 @@ func profilePicErr(err error) error {
 	return err
 }
 
-// profilePicJID aceita só contactos (PN ou LID, sem dispositivo) e grupos.
+// profilePicJID accepts only contacts (PN or LID, without device) and groups.
 func profilePicJID(s string) (types.JID, error) {
 	j, err := types.ParseJID(s)
 	if err != nil {
@@ -44,11 +44,11 @@ func profilePicJID(s string) (types.JID, error) {
 	case types.GroupServer:
 		return j, nil
 	}
-	return types.JID{}, fmt.Errorf("servidor de JID não suportado")
+	return types.JID{}, fmt.Errorf("unsupported JID server")
 }
 
-// GetProfilePicture: consulta (só leitura) a URL da foto de perfil de um contacto ou grupo.
-// Sem foto → wa.ErrProfilePicNotSet; escondida pela privacidade → wa.ErrProfilePicUnauthorized.
+// GetProfilePicture: queries (read-only) the profile picture URL of a contact or group.
+// No photo → wa.ErrProfilePicNotSet; hidden by privacy → wa.ErrProfilePicUnauthorized.
 func (a *Adapter) GetProfilePicture(ctx context.Context, jid string, preview bool) (*wa.ProfilePictureInfo, error) {
 	j, err := profilePicJID(jid)
 	if err != nil {

@@ -1,6 +1,6 @@
-// Package killswitch: estados off|read_only|halt (§2.2, §4.6).
-// Regras: chaves API e gatilhos automáticos só podem ESCALAR; desligar só pela CLI local
-// (`wa-mcp killswitch off`). Ficheiro-sentinela <control>/KILL ativa read_only em < 5 s.
+// Package killswitch: states off|read_only|halt (§2.2, §4.6).
+// Rules: API keys and automatic triggers can only ESCALATE; turning it off only via the local CLI
+// (`wa-mcp killswitch off`). Sentinel file <control>/KILL activates read_only in < 5 s.
 package killswitch
 
 import (
@@ -32,16 +32,16 @@ func (k *KS) Get(ctx context.Context) (Status, error) {
 	s.Reason, s.SetBy = reason.String, by.String
 	if err == nil && s.State == "off" && k.SentinelPath != "" {
 		if _, e := os.Stat(k.SentinelPath); e == nil {
-			s = Status{State: "read_only", Reason: "ficheiro-sentinela KILL presente", SetBy: "sentinel", Since: time.Now().UnixMilli()}
+			s = Status{State: "read_only", Reason: "KILL sentinel file present", SetBy: "sentinel", Since: time.Now().UnixMilli()}
 		}
 	}
 	return s, err
 }
 
-// Engage escala o estado (nunca baixa). setBy: 'auto:<regra>' | 'key:<key_id>' | 'cli' | 'sentinel'.
+// Engage escalates the state (never lowers it). setBy: 'auto:<rule>' | 'key:<key_id>' | 'cli' | 'sentinel'.
 func (k *KS) Engage(ctx context.Context, state, reason, setBy string) (Status, error) {
 	if state != "read_only" && state != "halt" {
-		return Status{}, errors.New("estado inválido")
+		return Status{}, errors.New("invalid state")
 	}
 	cur, err := k.Get(ctx)
 	if err != nil {
@@ -55,7 +55,7 @@ func (k *KS) Engage(ctx context.Context, state, reason, setBy string) (Status, e
 	return Status{State: state, Reason: reason, SetBy: setBy, Since: now}, err
 }
 
-// Off: só a CLI local chama isto (não existe ferramenta MCP para desativar).
+// Off: only the local CLI calls this (there is no MCP tool to deactivate).
 func (k *KS) Off(ctx context.Context) error {
 	_, err := k.DB.ExecContext(ctx, `UPDATE kill_switch SET state='off', reason=NULL, set_by='cli', since_ts=? WHERE id=1`, time.Now().UnixMilli())
 	return err

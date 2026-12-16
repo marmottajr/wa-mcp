@@ -1,8 +1,8 @@
-// Package media descarrega a média das mensagens para o CAS no disco de dados (§1.9/§3.5):
-// media/ab/cd/<sha256>.<ext>, escrita tmp → fsync → rename, validada pelo sha256.
+// Package media downloads message media into the CAS on the data disk (§1.9/§3.5):
+// media/ab/cd/<sha256>.<ext>, written tmp → fsync → rename, validated by sha256.
 //
-// Pausa automática quando o disco atinge o limite (por defeito 95%): o texto continua a entrar,
-// só os downloads param, com alerta. Retoma sozinho quando há espaço.
+// Automatic pause when the disk reaches the limit (95% by default): text keeps coming in,
+// only downloads stop, with an alert. Resumes on its own when there is space.
 package media
 
 import (
@@ -39,14 +39,14 @@ type Worker struct {
 	Client        Client
 	Log           *slog.Logger
 	Connected     func() bool
-	PauseAt       float64 // fração usada do disco a partir da qual pausa (0.95)
-	ResumeAt      float64 // retoma abaixo disto (0.93)
+	PauseAt       float64 // fraction of the disk used from which it pauses (0.95)
+	ResumeAt      float64 // resumes below this (0.93)
 	Workers       int
-	OnDone        func() // acorda o worker de transcrição
+	OnDone        func() // wakes the transcription worker
 	Alert         func(level, msg string, attrs ...any)
-	RetryMaxAge   time.Duration // só pede media retry para mensagens mais recentes que isto (90 dias)
-	RetryInterval time.Duration // intervalo mínimo entre pedidos de media retry (20 s)
-	// DiskUsage é substituível nos testes.
+	RetryMaxAge   time.Duration // only requests media retry for messages more recent than this (90 days)
+	RetryInterval time.Duration // minimum interval between media retry requests (20 s)
+	// DiskUsage can be replaced in tests.
 	DiskUsage func(path string) (used float64, err error)
 
 	wake      chan struct{}
@@ -117,19 +117,19 @@ func diskUsage(path string) (float64, error) {
 	return 1 - float64(s.Bavail)/float64(s.Blocks), nil
 }
 
-// checkDisk devolve true se pode descarregar.
+// checkDisk returns true if downloading is allowed.
 func (w *Worker) checkDisk() bool {
 	u, err := w.DiskUsage(w.MediaDir)
 	if err != nil {
-		w.Log.Warn("média: não consegui medir o disco", "err", err)
+		w.Log.Warn("media: could not measure the disk", "err", err)
 		return !w.paused.Load()
 	}
 	if !w.paused.Load() && u >= w.PauseAt {
 		w.paused.Store(true)
-		w.Alert("ALTO", "disco de dados quase cheio: downloads de média em pausa (o texto continua a ser arquivado)", "used_pct", int(u*100))
+		w.Alert("ALTO", "data disk almost full: media downloads paused (text is still being archived)", "used_pct", int(u*100))
 	} else if w.paused.Load() && u < w.ResumeAt {
 		w.paused.Store(false)
-		w.Log.Info("média: espaço recuperado, downloads retomados", "used_pct", int(u*100))
+		w.Log.Info("media: space recovered, downloads resumed", "used_pct", int(u*100))
 		alert.Resolve("media_paused_disk_full")
 	}
 	return !w.paused.Load()
@@ -153,7 +153,7 @@ func (w *Worker) loop(ctx context.Context) {
 		if (w.Connected == nil || w.Connected()) && w.checkDisk() {
 			ok, err := w.RunOne(ctx)
 			if err != nil {
-				w.Log.Warn("média", "err", err)
+				w.Log.Warn("media", "err", err)
 			}
 			worked = ok
 		}
@@ -180,12 +180,12 @@ type job struct {
 	fromMe                              bool
 	retrySent                           bool
 	msgTS                               int64
-	explicit                            bool // priority 0 = pedido explícito (redownload_media)
+	explicit                            bool // priority 0 = explicit request (redownload_media)
 }
 
 var claimMu sync.Mutex
 
-// RunOne trata um job pronto. Devolve false se não havia nenhum.
+// RunOne handles a ready job. Returns false if there was none.
 func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 	w.init()
 	j, err := w.claim(ctx)
@@ -240,8 +240,8 @@ func backoff(attempts int) time.Duration {
 	return d
 }
 
-// retryAllowed: limita os pedidos de media retry. Se o limite não deixar, o job volta para a fila
-// mais tarde (não expira por causa do limite).
+// retryAllowed: rate-limits media retry requests. If the limit does not allow it, the job goes back to the queue
+// later (it does not expire because of the limit).
 func (w *Worker) retryAllowed() bool {
 	w.retryMu.Lock()
 	defer w.retryMu.Unlock()
@@ -260,7 +260,7 @@ func (w *Worker) process(ctx context.Context, j *job) {
 	switch {
 	case err == nil:
 		if err := w.store(ctx, j, data); err != nil {
-			w.fail(ctx, j, "store: "+err.Error(), true) // ex. SQLITE_BUSY: tentar de novo
+			w.fail(ctx, j, "store: "+err.Error(), true) // e.g. SQLITE_BUSY: try again
 			return
 		}
 		w.stats.Lock()
@@ -272,8 +272,8 @@ func (w *Worker) process(ctx context.Context, j *job) {
 		}
 	case errors.Is(err, wa.ErrMediaGone):
 		recent := j.explicit || time.Since(time.UnixMilli(j.msgTS)) <= w.RetryMaxAge
-		// CDN já não tem: pedir ao telemóvel que volte a carregar (uma vez, só para média recente e
-		// a ritmo baixo — milhares de pedidos ao telemóvel seriam anormais)
+		// The CDN no longer has it: ask the phone to re-upload (once, only for recent media and
+		// at a low rate — thousands of requests to the phone would be abnormal)
 		if !j.retrySent && recent && !w.retryAllowed() {
 			_, _ = w.DB.ExecContext(ctx, `UPDATE download_jobs SET state='retry_wait', next_attempt_ts=?, last_error='media_gone', lease_until_ts=NULL, updated_ts=? WHERE id=?`,
 				now+w.RetryInterval.Milliseconds(), now, j.id)
@@ -291,7 +291,7 @@ func (w *Worker) process(ctx context.Context, j *job) {
 		w.stats.Lock()
 		w.stats.retries++
 		w.stats.Unlock()
-		// se o telemóvel não responder em 24 h, expira
+		// if the phone does not respond within 24 h, it expires
 		_, _ = w.DB.ExecContext(ctx, `UPDATE download_jobs SET state='retry_requested', media_retry_sent_ts=?, next_attempt_ts=?, last_error='media_gone', lease_until_ts=NULL, updated_ts=? WHERE id=?`,
 			now, now+24*3600*1000, now, j.id)
 	case errors.Is(err, wa.ErrMediaNoReference):
@@ -318,12 +318,12 @@ func (w *Worker) fail(ctx context.Context, j *job, msg string, retry bool) {
 	_, _ = w.DB.ExecContext(ctx, `UPDATE message_media SET download_state='failed' WHERE id=? AND download_state='pending'`, j.mmID)
 }
 
-// store grava no CAS e atualiza a BD.
+// store writes to the CAS and updates the DB.
 func (w *Worker) store(ctx context.Context, j *job, data []byte) error {
 	sum := sha256.Sum256(data)
 	sha := hex.EncodeToString(sum[:])
 	if j.fileSHA != "" && j.fileSHA != sha {
-		return fmt.Errorf("sha256 diferente do anunciado")
+		return fmt.Errorf("sha256 differs from the announced one")
 	}
 	mt := Sniff(data, j.mimetype)
 	ext := Ext(mt, j.kind)
@@ -351,7 +351,7 @@ func (w *Worker) store(ctx context.Context, j *job, data []byte) error {
 	if _, err := tx.Exec(`UPDATE download_jobs SET state='done', last_error=NULL, lease_until_ts=NULL, updated_ts=? WHERE id=?`, now, j.id); err != nil {
 		return err
 	}
-	// outras mensagens com a mesma média (reencaminhadas): já ficam resolvidas
+	// other messages with the same media (forwarded): they get resolved too
 	if _, err := tx.Exec(`UPDATE download_jobs SET state='done', updated_ts=? WHERE state IN ('queued','retry_wait','retry_requested') AND message_media_id IN
 		(SELECT id FROM message_media WHERE file_sha256=? AND media_sha256 IS NULL)`, now, sha); err != nil {
 		return err
@@ -362,7 +362,7 @@ func (w *Worker) store(ctx context.Context, j *job, data []byte) error {
 	if _, err := tx.Exec(`UPDATE message_media SET media_sha256=?1, download_state='done' WHERE file_sha256=?1 AND media_sha256 IS NULL`, sha); err != nil {
 		return err
 	}
-	// transcrições à espera desta média
+	// transcriptions waiting for this media
 	if _, err := tx.Exec(`UPDATE transcription_jobs SET media_sha256=?, state='queued', next_attempt_ts=?, updated_ts=? WHERE state='waiting_media'
 		AND message_id IN (SELECT message_id FROM message_media WHERE media_sha256=?)`, sha, now, now, sha); err != nil {
 		return err
@@ -372,7 +372,7 @@ func (w *Worker) store(ctx context.Context, j *job, data []byte) error {
 
 func writeAtomic(abs string, data []byte) error {
 	if st, err := os.Stat(abs); err == nil && st.Size() == int64(len(data)) {
-		return nil // já existe (CAS: mesmo conteúdo)
+		return nil // already exists (CAS: same content)
 	}
 	if err := os.MkdirAll(filepath.Dir(abs), 0o750); err != nil {
 		return err
@@ -398,7 +398,7 @@ func writeAtomic(abs string, data []byte) error {
 	return os.Rename(tmp, abs)
 }
 
-// Sniff: o tipo real pelo conteúdo; o declarado só se o conteúdo for genérico.
+// Sniff: the real type from the content; the declared one only if the content is generic.
 func Sniff(data []byte, declared string) string {
 	d := http.DetectContentType(data)
 	if i := strings.Index(d, ";"); i > 0 {
@@ -453,7 +453,7 @@ func truncate(s string, n int) string {
 	return s
 }
 
-// HandleRetry: resposta do telemóvel a um media retry (evento MediaRetry gravado no bruto).
+// HandleRetry: the phone's response to a media retry (MediaRetry event stored in raw).
 func (w *Worker) HandleRetry(ctx context.Context, mr *wa.MediaRetry) {
 	w.init()
 	if mr == nil || mr.MessageID == "" {
@@ -482,17 +482,17 @@ func (w *Worker) HandleRetry(ctx context.Context, mr *wa.MediaRetry) {
 	w.Wake()
 }
 
-// Requeue põe na fila os jobs em retry_requested cujo prazo passou (sem resposta do telemóvel → expira).
+// Requeue queues the retry_requested jobs whose deadline has passed (no response from the phone → expires).
 func (w *Worker) ExpireStaleRetries(ctx context.Context) {
 	now := time.Now().UnixMilli()
 	_, _ = w.DB.ExecContext(ctx, `UPDATE message_media SET download_state='expired' WHERE id IN (SELECT message_media_id FROM download_jobs WHERE state='retry_requested' AND next_attempt_ts <= ?)`, now)
 	_, _ = w.DB.ExecContext(ctx, `UPDATE download_jobs SET state='expired', updated_ts=? WHERE state='retry_requested' AND next_attempt_ts <= ?`, now, now)
 }
 
-// Requeue: pedido explícito (ferramenta redownload_media). Volta a pôr a média na fila com
-// prioridade máxima (0); se o CDN já não a tiver, pode pedir media retry ao telemóvel mesmo que seja
-// antiga (o limite de ritmo de pedidos mantém-se). Devolve "already_ready" ou "queued".
-// RequeueStoreFailures: jobs que falharam só por erro ao gravar (ex. BD ocupada) voltam à fila.
+// Requeue: explicit request (redownload_media tool). Puts the media back in the queue with
+// maximum priority (0); if the CDN no longer has it, it may request a media retry from the phone even if it is
+// old (the request rate limit still applies). Returns "already_ready" or "queued".
+// RequeueStoreFailures: jobs that failed only due to a write error (e.g. DB busy) go back to the queue.
 func RequeueStoreFailures(ctx context.Context, db *sql.DB) (int64, error) {
 	now := time.Now().UnixMilli()
 	r, err := db.ExecContext(ctx, `UPDATE download_jobs SET state='queued', attempts=0, next_attempt_ts=?, updated_ts=? WHERE state='failed' AND last_error LIKE 'store:%'`, now, now)

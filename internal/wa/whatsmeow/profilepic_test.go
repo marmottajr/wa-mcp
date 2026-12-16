@@ -27,7 +27,7 @@ func TestProfilePicErrMapping(t *testing.T) {
 	}
 	other := errors.New("x")
 	if got := profilePicErr(other); got != other {
-		t.Fatalf("erro genérico alterado: %v", got)
+		t.Fatalf("generic error altered: %v", got)
 	}
 	if profilePicErr(nil) != nil {
 		t.Fatal("nil")
@@ -42,18 +42,18 @@ func TestProfilePicJID(t *testing.T) {
 	}
 	j, err := profilePicJID("5511999990000:12@s.whatsapp.net")
 	if err != nil || j.Device != 0 {
-		t.Fatalf("dispositivo não removido: %v %v", j, err)
+		t.Fatalf("device not stripped: %v %v", j, err)
 	}
-	for _, bad := range []string{"status@broadcast", "123@newsletter", "lixo"} {
+	for _, bad := range []string{"status@broadcast", "123@newsletter", "junk"} {
 		if _, err := profilePicJID(bad); err == nil {
-			t.Fatalf("%s aceite", bad)
+			t.Fatalf("%s accepted", bad)
 		}
 	}
-	// JID inválido nunca chega ao cliente (que aqui nem existe)
+	// an invalid JID never reaches the client (which does not even exist here)
 	if _, err := (&Adapter{}).GetProfilePicture(context.Background(), "status@broadcast", false); err == nil {
-		t.Fatal("broadcast aceite")
+		t.Fatal("broadcast accepted")
 	}
 	if _, err := (&Adapter{}).GetProfilePicture(context.Background(), "5511999990000@s.whatsapp.net", false); !errors.Is(err, wa.ErrProfilePicNotConnected) {
-		t.Fatalf("sem cliente: %v", err)
+		t.Fatalf("no client: %v", err)
 	}
 }

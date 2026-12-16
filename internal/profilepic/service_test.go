@@ -24,7 +24,7 @@ type picCall struct {
 	preview bool
 }
 
-// fakeClient: respostas por JID; block (opcional) segura as chamadas para testar o singleflight.
+// fakeClient: responses per JID; block (optional) holds the calls to test the singleflight.
 type fakeClient struct {
 	mu        sync.Mutex
 	calls     []picCall
@@ -109,12 +109,12 @@ func TestServiceOKAndCache(t *testing.T) {
 	if e != nil || !r.HasPicture || r.Cached || r.MIME != "image/jpeg" || r.PictureID != "1700000000" || len(r.SHA256) != 64 || !bytes.Equal(r.Data, ff.data) {
 		t.Fatalf("%+v %v", r, e)
 	}
-	// hit: sem nova chamada
+	// hit: no new call
 	r, e = s.Get(ctx, jidPN, false)
 	if e != nil || !r.Cached || fc.callCount.Load() != 1 || ff.calls.Load() != 1 {
 		t.Fatalf("cache hit: %+v %v calls=%d", r, e, fc.callCount.Load())
 	}
-	// chave separada por preview (e o parâmetro chega ao cliente)
+	// separate key per preview (and the parameter reaches the client)
 	r, e = s.Get(ctx, jidPN, true)
 	if e != nil || r.Cached || fc.callCount.Load() != 2 || fc.calls[1] != (picCall{jidPN, true}) || fc.calls[0] != (picCall{jidPN, false}) {
 		t.Fatalf("preview: %+v %v %v", r, e, fc.calls)
@@ -122,13 +122,13 @@ func TestServiceOKAndCache(t *testing.T) {
 	// TTL
 	ck.Add(DefaultTTL - time.Second)
 	if r, _ = s.Get(ctx, jidPN, false); !r.Cached {
-		t.Fatal("expirou cedo")
+		t.Fatal("expired early")
 	}
 	ck.Add(2 * time.Second)
 	if r, _ = s.Get(ctx, jidPN, false); r.Cached || fc.callCount.Load() != 3 {
-		t.Fatalf("não expirou: calls=%d", fc.callCount.Load())
+		t.Fatalf("did not expire: calls=%d", fc.callCount.Load())
 	}
-	// grupo e LID passam tal como estão
+	// group and LID pass through as they are
 	if _, e = s.Get(ctx, jidGroup, false); e != nil {
 		t.Fatal(e)
 	}
@@ -157,10 +157,10 @@ func TestServiceNoPicture(t *testing.T) {
 		if e != nil || r.HasPicture || r.Reason != reason || r.Data != nil || r.Cached {
 			t.Fatalf("%s: %+v %v", jid, r, e)
 		}
-		// cacheado (TTL negativo)
+		// cached (negative TTL)
 		r, e = s.Get(ctx, jid, false)
 		if e != nil || r.Reason != reason || !r.Cached {
-			t.Fatalf("%s não cacheado: %+v", jid, r)
+			t.Fatalf("%s not cached: %+v", jid, r)
 		}
 	}
 	if fc.callCount.Load() != 3 || ff.calls.Load() != 0 {
@@ -168,63 +168,63 @@ func TestServiceNoPicture(t *testing.T) {
 	}
 	ck.Add(DefaultNegTTL + time.Second)
 	if r, _ := s.Get(ctx, jidPN, false); r.Cached {
-		t.Fatal("negativo não expirou")
+		t.Fatal("negative entry did not expire")
 	}
-	// URL vazia também conta como sem foto
+	// an empty URL also counts as no picture
 	fc2 := &fakeClient{urlFor: func(string, bool) string { return "" }}
 	s2 := newSvc(fc2, ff, ck)
 	if r, e := s2.Get(ctx, jidPN, false); e != nil || r.Reason != ReasonNotSet {
-		t.Fatalf("url vazia: %+v %v", r, e)
+		t.Fatalf("empty url: %+v %v", r, e)
 	}
 }
 
 func TestServiceErrors(t *testing.T) {
 	ck := newClock()
 	ctx := context.Background()
-	// offline: não chama nem conta no limite
+	// offline: does not call nor count towards the limit
 	fc := &fakeClient{offline: true}
 	s := newSvc(fc, &fakeFetch{}, ck)
 	if _, e := s.Get(ctx, jidPN, false); code(e) != "not_connected" || fc.callCount.Load() != 0 {
 		t.Fatalf("offline: %v", e)
 	}
-	// desligou-se durante a chamada
+	// disconnected during the call
 	fc = &fakeClient{errs: map[string]error{jidPN: wa.ErrProfilePicNotConnected}}
 	s = newSvc(fc, &fakeFetch{}, ck)
 	if _, e := s.Get(ctx, jidPN, false); code(e) != "not_connected" {
 		t.Fatalf("%v", e)
 	}
-	// erro genérico do WhatsApp: internal, não cacheado
-	fc = &fakeClient{errs: map[string]error{jidPN: errors.New("iq 500 com detalhes 5511999990000")}}
+	// generic WhatsApp error: internal, not cached
+	fc = &fakeClient{errs: map[string]error{jidPN: errors.New("iq 500 with details 5511999990000")}}
 	s = newSvc(fc, &fakeFetch{}, ck)
 	if _, e := s.Get(ctx, jidPN, false); code(e) != "internal" {
 		t.Fatalf("%v", e)
 	}
 	if _, e := s.Get(ctx, jidPN, false); code(e) != "internal" || fc.callCount.Load() != 2 {
-		t.Fatalf("erro transitório cacheado: calls=%d", fc.callCount.Load())
+		t.Fatalf("transient error cached: calls=%d", fc.callCount.Load())
 	}
-	// download recusado (SSRF/MIME): media_unavailable, não cacheado
+	// download refused (SSRF/MIME): media_unavailable, not cached
 	fc = &fakeClient{}
 	s = newSvc(fc, &fakeFetch{err: ErrBadImage}, ck)
 	if _, e := s.Get(ctx, jidPN, false); code(e) != "media_unavailable" {
 		t.Fatalf("%v", e)
 	}
-	// > 5 MiB: media_too_large, cacheado
+	// > 5 MiB: media_too_large, cached
 	ff := &fakeFetch{err: ErrTooLarge}
 	s = newSvc(&fakeClient{}, ff, ck)
 	if _, e := s.Get(ctx, jidPN, false); code(e) != "media_too_large" || e.Rule != "download_max" {
 		t.Fatalf("%+v", e)
 	}
 	if _, e := s.Get(ctx, jidPN, false); code(e) != "media_too_large" || ff.calls.Load() != 1 {
-		t.Fatalf("too_large não cacheado")
+		t.Fatalf("too_large not cached")
 	}
-	// acima do limite inline: media_too_large com tamanhos
+	// above the inline limit: media_too_large with sizes
 	ff = &fakeFetch{data: make([]byte, 2048), mime: "image/jpeg"}
 	s = newSvc(&fakeClient{}, ff, ck)
 	s.InlineMax = 1024
 	if _, e := s.Get(ctx, jidPN, false); code(e) != "media_too_large" || e.Rule != "inline_max" || e.SizeBytes != 2048 || e.MaxBytes != 1024 {
 		t.Fatalf("%+v", e)
 	}
-	// a miniatura (outra chave) passa
+	// the thumbnail (another key) passes
 	ff.data = make([]byte, 512)
 	if r, e := s.Get(ctx, jidPN, true); e != nil || !r.HasPicture {
 		t.Fatalf("preview: %v", e)
@@ -243,7 +243,7 @@ func TestServiceRateLimit(t *testing.T) {
 	if _, e := s.Get(ctx, jidLID, false); e != nil {
 		t.Fatal(e)
 	}
-	// cache hits não contam
+	// cache hits do not count
 	for i := 0; i < 5; i++ {
 		if r, e := s.Get(ctx, jidPN, false); e != nil || !r.Cached {
 			t.Fatalf("hit %d: %v", i, e)
@@ -252,11 +252,11 @@ func TestServiceRateLimit(t *testing.T) {
 	ck.Add(10 * time.Minute)
 	_, e := s.Get(ctx, jidGroup, false)
 	if code(e) != "rate_limited" || e.RetryAfter != 3000 || e.Rule != "profile_picture_per_hour" || fc.callCount.Load() != 2 {
-		t.Fatalf("limite: %+v calls=%d", e, fc.callCount.Load())
+		t.Fatalf("limit: %+v calls=%d", e, fc.callCount.Load())
 	}
 	ck.Add(50*time.Minute + time.Second)
 	if _, e := s.Get(ctx, jidGroup, false); e != nil {
-		t.Fatalf("janela não deslizou: %v", e)
+		t.Fatalf("window did not slide: %v", e)
 	}
 }
 
@@ -265,19 +265,19 @@ func TestServiceSingleflight(t *testing.T) {
 	fc := &fakeClient{block: make(chan struct{}), started: make(chan struct{}, 10)}
 	ff := &fakeFetch{data: testJPEG(t), mime: "image/jpeg"}
 	s := newSvc(fc, ff, ck)
-	s.PerHour = 1 // os seguidores não contam no limite
+	s.PerHour = 1 // followers do not count towards the limit
 	const n = 8
 	var wg sync.WaitGroup
 	res := make([]Result, n)
 	errs := make([]*Err, n)
 	wg.Add(1)
 	go func() { defer wg.Done(); res[0], errs[0] = s.Get(context.Background(), jidPN, false) }()
-	<-fc.started // o líder já está no WhatsApp
+	<-fc.started // the leader is already at WhatsApp
 	for i := 1; i < n; i++ {
 		wg.Add(1)
 		go func(i int) { defer wg.Done(); res[i], errs[i] = s.Get(context.Background(), jidPN, false) }(i)
 	}
-	// espera que os seguidores fiquem pendurados no pedido em curso
+	// wait for the followers to be hanging on the request in progress
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		s.mu.Lock()
@@ -292,7 +292,7 @@ func TestServiceSingleflight(t *testing.T) {
 	close(fc.block)
 	wg.Wait()
 	if fc.callCount.Load() != 1 || ff.calls.Load() != 1 {
-		t.Fatalf("chamadas duplicadas: wa=%d fetch=%d", fc.callCount.Load(), ff.calls.Load())
+		t.Fatalf("duplicate calls: wa=%d fetch=%d", fc.callCount.Load(), ff.calls.Load())
 	}
 	for i := 0; i < n; i++ {
 		if errs[i] != nil || !res[i].HasPicture || res[i].SHA256 != res[0].SHA256 {
@@ -300,9 +300,9 @@ func TestServiceSingleflight(t *testing.T) {
 		}
 	}
 	if res[0].Cached {
-		t.Fatal("o líder não vem do cache")
+		t.Fatal("the leader is not from the cache")
 	}
-	// um seguidor que desiste não bloqueia
+	// a follower that gives up does not block
 	fc2 := &fakeClient{block: make(chan struct{}), started: make(chan struct{}, 2)}
 	s2 := newSvc(fc2, ff, ck)
 	go func() { _, _ = s2.Get(context.Background(), jidPN, false) }()
@@ -310,7 +310,7 @@ func TestServiceSingleflight(t *testing.T) {
 	cctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if _, e := s2.Get(cctx, jidPN, false); code(e) != "internal" {
-		t.Fatalf("cancelado: %v", e)
+		t.Fatalf("cancelled: %v", e)
 	}
 	close(fc2.block)
 }
@@ -329,16 +329,16 @@ func TestServiceEviction(t *testing.T) {
 		}
 	}
 	if s.Len() != 3 {
-		t.Fatalf("entradas: %d", s.Len())
+		t.Fatalf("entries: %d", s.Len())
 	}
-	// a mais antiga saiu; as outras continuam
+	// the oldest one left; the others remain
 	if r, _ := s.Get(ctx, jids[0], false); r.Cached {
-		t.Fatal("a mais antiga não foi removida")
+		t.Fatal("the oldest was not evicted")
 	}
 	if r, _ := s.Get(ctx, jids[3], false); !r.Cached {
-		t.Fatal("a mais recente foi removida")
+		t.Fatal("the newest was evicted")
 	}
-	// limite de bytes
+	// bytes limit
 	s2 := newSvc(&fakeClient{}, &fakeFetch{data: make([]byte, 400), mime: "image/jpeg"}, ck)
 	s2.MaxCacheBytes = 1000
 	for _, j := range jids {
@@ -347,7 +347,7 @@ func TestServiceEviction(t *testing.T) {
 		}
 	}
 	if s2.Len() != 2 {
-		t.Fatalf("bytes: %d entradas", s2.Len())
+		t.Fatalf("bytes: %d entries", s2.Len())
 	}
 }
 
@@ -361,11 +361,11 @@ func TestTargetHash(t *testing.T) {
 	}
 }
 
-// Os logs nunca levam o JID, a URL nem o texto do erro.
+// Logs never carry the JID, the URL or the error text.
 func TestServiceLogsRedacted(t *testing.T) {
 	var buf bytes.Buffer
 	ck := newClock()
-	fc := &fakeClient{errs: map[string]error{jidPN: errors.New("falhou para 5511999990000 em https://pps.whatsapp.net/v/x")}}
+	fc := &fakeClient{errs: map[string]error{jidPN: errors.New("failed for 5511999990000 at https://pps.whatsapp.net/v/x")}}
 	s := &Service{Client: fc, Fetcher: &fakeFetch{}, Now: ck.Now, Log: slog.New(slog.NewTextHandler(&buf, nil))}
 	_, _ = s.Get(context.Background(), jidPN, false)
 	s.Client = &fakeClient{}
@@ -373,11 +373,11 @@ func TestServiceLogsRedacted(t *testing.T) {
 	_, _ = s.Get(context.Background(), jidLID, false)
 	out := buf.String()
 	if out == "" {
-		t.Fatal("sem logs")
+		t.Fatal("no logs")
 	}
 	for _, bad := range []string{"5511999990000", "111111111111111", "whatsapp.net", "https://"} {
 		if bytes.Contains(buf.Bytes(), []byte(bad)) {
-			t.Fatalf("log contém %q: %s", bad, out)
+			t.Fatalf("log contains %q: %s", bad, out)
 		}
 	}
 }
