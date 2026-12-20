@@ -160,7 +160,7 @@ func TestGroupsDefaultsEnvAndValidation(t *testing.T) {
 
 func clearGeminiEnv(t *testing.T) {
 	for _, k := range []string{"GEMINI_API_KEY", "WA_MCP_GEMINI_TRANSCRIBE_MODEL", "WA_MCP_GEMINI_LANGUAGE_CODES", "WA_MCP_GEMINI_CUSTOM_VOCABULARY",
-		"WA_MCP_GEMINI_DIARIZATION", "WA_MCP_GEMINI_TIMEOUT", "WA_MCP_GEMINI_BASE_URL"} {
+		"WA_MCP_GEMINI_DIARIZATION", "WA_MCP_GEMINI_TIMEOUT", "WA_MCP_GEMINI_BASE_URL", "WA_MCP_TRANSCRIBE_PRIMARY"} {
 		t.Setenv(k, "")
 	}
 }
@@ -229,5 +229,70 @@ func TestGeminiTOMLCannotSetKey(t *testing.T) {
 	}
 	if c.Transcribe.Gemini.APIKey != "" || c.Transcribe.Gemini.Model != "m2" || strings.Join(c.Transcribe.Gemini.CustomVocabulary, "|") != "Acme" {
 		t.Fatalf("%+v", c.Transcribe.Gemini)
+	}
+}
+
+// Provedor principal: whisper por omissão, MESMO com GEMINI_API_KEY; gemini só com primary=gemini + chave.
+func TestTranscribePrimarySelection(t *testing.T) {
+	cases := []struct {
+		name, toml, env, key string
+		wantPrimary          string
+		wantGemini, invalid  bool
+	}{
+		{"omissão sem chave", "", "", "", "whisper", false, false},
+		{"omissão com chave", "", "", "test-key", "whisper", false, false},
+		{"toml whisper com chave", "[transcribe]\nprimary = \"whisper\"\n", "", "test-key", "whisper", false, false},
+		{"toml gemini com chave", "[transcribe]\nprimary = \"gemini\"\n", "", "test-key", "gemini", true, false},
+		{"toml gemini sem chave", "[transcribe]\nprimary = \"gemini\"\n", "", "", "gemini", false, false},
+		{"env gemini com chave", "", "gemini", "test-key", "gemini", true, false},
+		{"env GEMINI maiúsculas", "", " GEMINI ", "test-key", "gemini", true, false},
+		{"env whisper sobrepõe toml gemini", "[transcribe]\nprimary = \"gemini\"\n", "whisper", "test-key", "whisper", false, false},
+		{"env gemini sobrepõe toml whisper", "[transcribe]\nprimary = \"whisper\"\n", "gemini", "test-key", "gemini", true, false},
+		{"whisper.cpp aceite", "", "whisper.cpp", "test-key", "whisper", false, false},
+		{"env inválido = whisper", "", "openai", "test-key", "whisper", false, true},
+		{"toml inválido = whisper", "[transcribe]\nprimary = \"gemni\"\n", "", "test-key", "whisper", false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			clearGeminiEnv(t)
+			t.Setenv("GEMINI_API_KEY", tc.key)
+			t.Setenv("WA_MCP_TRANSCRIBE_PRIMARY", tc.env)
+			p := ""
+			if tc.toml != "" {
+				p = write(t, tc.toml)
+			}
+			c, err := Load(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.Transcribe.Primary != tc.wantPrimary || c.UseGemini() != tc.wantGemini || c.Transcribe.PrimaryInvalid != tc.invalid {
+				t.Fatalf("primary=%q useGemini=%v invalid=%v", c.Transcribe.Primary, c.UseGemini(), c.Transcribe.PrimaryInvalid)
+			}
+		})
+	}
+}
+
+func TestTranscribeModelDefault(t *testing.T) {
+	clearGeminiEnv(t)
+	c, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Transcribe.Model != "ggml-large-v3-q5_0" {
+		t.Fatalf("model = %q", c.Transcribe.Model)
+	}
+}
+
+// Com primary=whisper, um base_url inválido do Gemini (não usado) não impede o arranque.
+func TestGeminiBaseURLOnlyValidatedWhenUsed(t *testing.T) {
+	clearGeminiEnv(t)
+	t.Setenv("GEMINI_API_KEY", "test-key")
+	t.Setenv("WA_MCP_GEMINI_BASE_URL", "ftp://x")
+	if _, err := Load(""); err != nil {
+		t.Fatalf("whisper: %v", err)
+	}
+	t.Setenv("WA_MCP_TRANSCRIBE_PRIMARY", "gemini")
+	if _, err := Load(""); err == nil || !strings.Contains(err.Error(), "base_url") {
+		t.Fatalf("gemini: %v", err)
 	}
 }

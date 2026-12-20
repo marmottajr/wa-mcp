@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"wa-mcp/internal/store/sqlite"
 )
@@ -148,13 +149,27 @@ func TestBackfillOnlyIsServedAndWebhooked(t *testing.T) {
 }
 
 func TestJobTimeout(t *testing.T) {
-	if jobTimeout(sql.NullInt64{}) != 0 {
-		t.Fatal("sem duração devia usar o limite do cliente")
+	cases := []struct {
+		dur  sql.NullInt64
+		want time.Duration
+	}{
+		{sql.NullInt64{}, 20 * time.Minute},                           // sem duração
+		{sql.NullInt64{Int64: 0, Valid: true}, 20 * time.Minute},      // duração inválida = desconhecida
+		{sql.NullInt64{Int64: 5, Valid: true}, 5 * time.Minute},       // nota curta: mínimo
+		{sql.NullInt64{Int64: 300, Valid: true}, 12 * time.Minute},    // 5 min: 2 min + 2×300 s
+		{sql.NullInt64{Int64: 1200, Valid: true}, 42 * time.Minute},   // 20 min
+		{sql.NullInt64{Int64: 1800, Valid: true}, 60 * time.Minute},   // 30 min (MaxSeconds): teto
+		{sql.NullInt64{Int64: 100000, Valid: true}, 60 * time.Minute}, // teto
 	}
-	if d := jobTimeout(sql.NullInt64{Int64: 5, Valid: true}); d.Minutes() != 3 {
-		t.Fatalf("áudio curto: %v", d)
+	for _, c := range cases {
+		if got := jobTimeout(c.dur); got != c.want {
+			t.Errorf("jobTimeout(%v) = %v, esperado %v", c.dur, got, c.want)
+		}
 	}
-	if d := jobTimeout(sql.NullInt64{Int64: 100000, Valid: true}); d.Minutes() != 15 {
-		t.Fatalf("teto: %v", d)
+	// o cliente HTTP por omissão não pode cortar antes do teto
+	w := &Worker{}
+	w.init()
+	if w.HTTP.Timeout < whisperMaxTimeout {
+		t.Fatalf("http timeout %v < teto %v", w.HTTP.Timeout, whisperMaxTimeout)
 	}
 }

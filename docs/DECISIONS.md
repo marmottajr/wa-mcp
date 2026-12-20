@@ -535,3 +535,20 @@ Motivo: um agente não conseguiu adicionar uma pessoa a um grupo onde o dono é 
     * **Logs:** só `target_hash` (8 hex do sha256 do JID), `target_kind` (pn/lid/group), `preview` e a classe do erro;
       nunca a URL, os bytes, o JID nem o texto do erro. A chamada fica em `tool_calls` como as outras (argumentos
       redigidos; não há base64 na entrada).
+
+87. **Transcrição: whisper.cpp large-v3 local como provedor principal por omissão (aprovado pelo dono).**
+    * **Modelo:** a imagem `whisper` passa de `ggml-small-q5_1` para o GGML oficial `ggml-large-v3-q5_0.bin`
+      (~1,08 GB; sha256 `d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1`, verificado no build),
+      `-l pt --convert`. Escolhido em vez do `large-v3-turbo-q5_0` após teste comparativo no M4 (Docker, CPU, 4 threads):
+      qualidade melhor no áudio difícil, tempo parecido (~23 s vs ~19 s por janela de 30 s), ~1,5 GiB de RAM em uso.
+      `mem_limit` do serviço 2g → 4g (VM Docker com ~7,7 GiB). `[transcribe] model` (só rótulo) = `ggml-large-v3-q5_0`.
+    * **Provedor principal explícito:** `[transcribe] primary = "whisper" | "gemini"` (env `WA_MCP_TRANSCRIBE_PRIMARY`
+      sobrepõe; compose passa `whisper` por omissão). O Gemini só é usado com `primary = gemini` **e** `GEMINI_API_KEY`;
+      com `whisper` nenhum áudio vai ao Gemini mesmo com a chave no ambiente (log de arranque diz que a chave está a ser
+      ignorada, sem a mostrar). Valor inválido: whisper + `WARN` (não bloqueia o arranque nem liga o Gemini por engano;
+      o valor não é logado, pode ser uma chave colada na variável errada). `transcribe.gemini.base_url` só é validado
+      quando o Gemini está em uso.
+    * **Limites do pedido ao whisper** (CPU, mais lento que o small): `max(5 min, 2 min + 2 s × duração)`, teto 60 min
+      (cobre o limite de 30 min de áudio); 20 min sem duração conhecida; `http.Client.Timeout` = 60 min (≥ teto).
+      Um whisper travado retém a fila no máximo esse tempo; depois o job volta à fila com backoff e, ao fim de
+      `max_attempts`, fica `failed`.

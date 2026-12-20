@@ -107,11 +107,16 @@ type Config struct {
 		Enabled     bool   `toml:"enabled"`
 		Engine      string `toml:"engine"`   // whisper.cpp
 		URL         string `toml:"url"`      // http://whisper:8080/inference
-		Model       string `toml:"model"`    // ggml-small-q5_1
+		Model       string `toml:"model"`    // ggml-large-v3-q5_0 (só rótulo gravado em media_text/transcription_jobs)
 		Language    string `toml:"language"` // pt
 		MaxAttempts int    `toml:"max_attempts"`
 		Concurrency int    `toml:"concurrency"` // workers em paralelo; omissão 1 (folga de CPU)
-		// Gemini Transcribe: provedor principal opcional com fallback para o whisper.cpp. Ligado só com GEMINI_API_KEY.
+		// Primary: provedor principal, "whisper" (omissão) ou "gemini". Env WA_MCP_TRANSCRIBE_PRIMARY sobrepõe.
+		// Valor inválido: fica "whisper" e PrimaryInvalid = true (aviso no log de arranque, sem o valor).
+		Primary        string `toml:"primary"`
+		PrimaryInvalid bool   `toml:"-"`
+		// Gemini Transcribe: provedor principal opcional com fallback para o whisper.cpp. Usado só com
+		// primary = "gemini" E GEMINI_API_KEY definida (ver UseGemini).
 		Gemini struct {
 			APIKey           string   `toml:"-"`                 // só env GEMINI_API_KEY; vazia = desligado
 			Model            string   `toml:"model"`             // WA_MCP_GEMINI_TRANSCRIBE_MODEL; gemini-transcribe-1
@@ -173,9 +178,10 @@ func Defaults() *Config {
 	c.Webhook.TimeoutSec = 10
 	c.Transcribe.Engine = "whisper.cpp"
 	c.Transcribe.URL = "http://whisper:8080/inference"
-	c.Transcribe.Model = "ggml-small-q5_1"
+	c.Transcribe.Model = "ggml-large-v3-q5_0"
 	c.Transcribe.Language = "pt"
 	c.Transcribe.MaxAttempts = 5
+	c.Transcribe.Primary = PrimaryWhisper
 	c.Transcribe.Concurrency = 1
 	c.Transcribe.Gemini.Model = "gemini-transcribe-1"
 	c.Transcribe.Gemini.LanguageCodes = []string{"pt-BR"}
@@ -261,6 +267,10 @@ func applyEnv(c *Config) {
 			c.Transcribe.Concurrency = n
 		}
 	}
+	if v := strings.TrimSpace(os.Getenv("WA_MCP_TRANSCRIBE_PRIMARY")); v != "" {
+		c.Transcribe.Primary = v
+	}
+	normalizePrimary(c)
 	// Gemini: variáveis vazias = omissão (o compose passa-as sempre, vazias quando não definidas no .env)
 	g := &c.Transcribe.Gemini
 	g.APIKey = strings.TrimSpace(os.Getenv("GEMINI_API_KEY"))
@@ -289,6 +299,35 @@ func applyEnv(c *Config) {
 		g.BaseURL = v
 	}
 	normalizeGemini(c)
+}
+
+// Provedores principais de transcrição aceites em [transcribe] primary / WA_MCP_TRANSCRIBE_PRIMARY.
+const (
+	PrimaryWhisper = "whisper"
+	PrimaryGemini  = "gemini"
+)
+
+// normalizePrimary: minúsculas sem espaços; vazio = whisper. Um valor desconhecido NÃO impede o arranque nem
+// liga o Gemini: fica whisper (local, nada sai do Mac) e PrimaryInvalid = true para o aviso de arranque. O valor
+// em si nunca é logado (pode ser uma chave colada na variável errada).
+func normalizePrimary(c *Config) {
+	t := &c.Transcribe
+	t.PrimaryInvalid = false
+	switch v := strings.ToLower(strings.TrimSpace(t.Primary)); v {
+	case "", PrimaryWhisper, "whisper.cpp":
+		t.Primary = PrimaryWhisper
+	case PrimaryGemini:
+		t.Primary = PrimaryGemini
+	default:
+		t.PrimaryInvalid = true
+		t.Primary = PrimaryWhisper
+	}
+}
+
+// UseGemini: o Gemini só é o provedor principal com primary = "gemini" E GEMINI_API_KEY definida. Com
+// primary = "whisper" (omissão) nenhum áudio vai ao Gemini, mesmo com a chave no ambiente.
+func (c *Config) UseGemini() bool {
+	return c.Transcribe.Primary == PrimaryGemini && c.Transcribe.Gemini.APIKey != ""
 }
 
 // normalizeGemini: termos sem espaços nas pontas, sem vazios, no máximo 1000; língua "auto" (ou lista vazia) =
@@ -346,7 +385,7 @@ func (c *Config) validate() error {
 	if n := c.Groups.PhotoPerDay; n < 1 || n > 500 {
 		return fmt.Errorf("groups.photo_per_day=%d: tem de estar entre 1 e 500", n)
 	}
-	if g := c.Transcribe.Gemini; g.APIKey != "" && !strings.HasPrefix(g.BaseURL, "https://") && !strings.HasPrefix(g.BaseURL, "http://") {
+	if g := c.Transcribe.Gemini; c.UseGemini() && !strings.HasPrefix(g.BaseURL, "https://") && !strings.HasPrefix(g.BaseURL, "http://") {
 		return fmt.Errorf("transcribe.gemini.base_url inválido (tem de começar por https://)")
 	}
 	for _, t := range c.Send.AllowedChatTypes {

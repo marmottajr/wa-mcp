@@ -78,13 +78,16 @@ timeout_s       = 10
 enabled      = true                  # env WA_MCP_TRANSCRIBE_ENABLED sobrepõe; o compose usa true por omissão
 engine       = "whisper.cpp"
 url          = "http://whisper:8080/inference"
-model        = "ggml-small-q5_1"
+model        = "ggml-large-v3-q5_0"   # só rótulo gravado em media_text/transcription_jobs (o modelo vem na imagem whisper)
 language     = "pt"
 max_attempts = 5
 concurrency  = 1                     # um job de cada vez (folga de CPU); env WA_MCP_TRANSCRIBE_CONCURRENCY
+primary      = "whisper"             # provedor principal: "whisper" (omissão; local, nada sai do Mac) ou "gemini".
+                                     # env WA_MCP_TRANSCRIBE_PRIMARY sobrepõe. Valor inválido = whisper + aviso no log.
 
-# Gemini Transcribe: provedor principal OPCIONAL, ligado só se GEMINI_API_KEY estiver no .env de runtime
-# (a chave nunca vem deste ficheiro). Se falhar, o mesmo job usa o whisper acima. Env WA_MCP_GEMINI_* sobrepõe.
+# Gemini Transcribe: provedor principal OPCIONAL, usado só com primary = "gemini" (acima) E GEMINI_API_KEY no
+# .env de runtime (a chave nunca vem deste ficheiro). Com primary = "whisper" a chave é ignorada. Se o Gemini
+# falhar, o mesmo job usa o whisper acima. Env WA_MCP_GEMINI_* sobrepõe.
 [transcribe.gemini]
 model             = "gemini-transcribe-1"
 language_codes    = ["pt-BR"]       # [] = deteção automática

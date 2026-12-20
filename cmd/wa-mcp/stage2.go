@@ -58,16 +58,7 @@ func startStage2(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Ada
 		if whk != nil {
 			tr.OnOutbox = whk.Wake
 		}
-		// Gemini Transcribe só com GEMINI_API_KEY; sem ela, whisper como sempre. Um único log de arranque
-		// (nunca a chave nem os termos do vocabulário, só contagens).
-		if g := cfg.Transcribe.Gemini; g.APIKey != "" {
-			tr.Primary = &transcribe.Gemini{APIKey: g.APIKey, Model: g.Model, BaseURL: g.BaseURL, LanguageCodes: g.LanguageCodes,
-				Vocabulary: g.CustomVocabulary, Diarization: g.Diarization, Timeout: time.Duration(g.TimeoutSec) * time.Second}
-			log.Info("transcrição: provedor gemini (fallback whisper.cpp)", "model", g.Model, "languages", strings.Join(g.LanguageCodes, ","),
-				"vocabulary_terms", len(g.CustomVocabulary), "vocabulary_dropped", g.VocabularyCut, "diarization", g.Diarization)
-		} else {
-			log.Info("transcrição: provedor whisper.cpp", "model", cfg.Transcribe.Model)
-		}
+		tr.Primary = transcribePrimary(cfg, log)
 	}
 
 	pause := 0.95
@@ -361,4 +352,31 @@ func cmdWebhook(ctx context.Context, cfg *config.Config, args []string) {
 	if status < 200 || status >= 300 {
 		os.Exit(2)
 	}
+}
+
+// transcribePrimary escolhe o provedor principal da transcrição e escreve UM log de arranque a dizer qual está
+// ativo. nil = whisper.cpp local (omissão). O Gemini só com [transcribe] primary = "gemini" (ou
+// WA_MCP_TRANSCRIBE_PRIMARY=gemini) E GEMINI_API_KEY definida; com primary = "whisper" nenhum áudio vai ao
+// Gemini, mesmo com a chave no ambiente. Nunca loga a chave nem os termos do vocabulário (só contagens).
+func transcribePrimary(cfg *config.Config, log *slog.Logger) transcribe.Provider {
+	t := cfg.Transcribe
+	g := t.Gemini
+	if t.PrimaryInvalid {
+		log.Warn("transcrição: valor inválido em [transcribe] primary / WA_MCP_TRANSCRIBE_PRIMARY (aceites: whisper, gemini); a usar whisper")
+	}
+	if cfg.UseGemini() {
+		log.Info("transcrição: provedor gemini (fallback whisper.cpp)", "primary", t.Primary, "model", g.Model, "languages", strings.Join(g.LanguageCodes, ","),
+			"vocabulary_terms", len(g.CustomVocabulary), "vocabulary_dropped", g.VocabularyCut, "diarization", g.Diarization, "whisper_model", t.Model)
+		return &transcribe.Gemini{APIKey: g.APIKey, Model: g.Model, BaseURL: g.BaseURL, LanguageCodes: g.LanguageCodes,
+			Vocabulary: g.CustomVocabulary, Diarization: g.Diarization, Timeout: time.Duration(g.TimeoutSec) * time.Second}
+	}
+	switch {
+	case t.Primary == config.PrimaryGemini: // pedido gemini mas sem chave
+		log.Warn("transcrição: provedor whisper.cpp (primary=gemini mas GEMINI_API_KEY vazia; Gemini desligado)", "primary", t.Primary, "model", t.Model)
+	case g.APIKey != "":
+		log.Info("transcrição: provedor whisper.cpp (GEMINI_API_KEY definida mas ignorada: primary=whisper; nenhum áudio vai ao Gemini)", "primary", t.Primary, "model", t.Model)
+	default:
+		log.Info("transcrição: provedor whisper.cpp", "primary", t.Primary, "model", t.Model)
+	}
+	return nil
 }

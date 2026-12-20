@@ -1,6 +1,7 @@
 // Package transcribe (Etapa 2b): transcreve áudios recebidos com o whisper.cpp local
-// (serviço "whisper" do compose, rede interna sem Internet) ou, se houver GEMINI_API_KEY, com o
-// Gemini Transcribe (provedor principal, gemini.go) e fallback automático para o whisper no mesmo job.
+// (serviço "whisper" do compose, rede interna sem Internet; provedor principal por omissão) ou, só com
+// [transcribe] primary = "gemini" e GEMINI_API_KEY, com o Gemini Transcribe (Primary, gemini.go) e
+// fallback automático para o whisper no mesmo job.
 // O texto vai para media_text (engine 'gemini' ou 'whisper.cpp'; por sha256: o mesmo áudio reencaminhado
 // só se transcreve uma vez, seja qual for o engine) e entra na pesquisa FTS.
 //
@@ -58,7 +59,8 @@ func (w *Worker) init() {
 	w.once.Do(func() {
 		w.wake = make(chan struct{}, 1)
 		if w.HTTP == nil {
-			w.HTTP = &http.Client{Timeout: 15 * time.Minute}
+			// teto absoluto do pedido ao whisper; tem de ser ≥ o máximo de jobTimeout (senão cortava antes)
+			w.HTTP = &http.Client{Timeout: whisperMaxTimeout}
 		}
 		if w.MaxAttempts == 0 {
 			w.MaxAttempts = 5
@@ -177,7 +179,9 @@ func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 		w.liveStreak = 0
 	}
 	w.mu.Unlock()
-	if _, err := w.DB.ExecContext(ctx, `UPDATE transcription_jobs SET state='running', attempts=attempts+1, lease_until_ts=?, updated_ts=? WHERE id=?`, now+20*60*1000, now, j.id); err != nil {
+	// lease informativo: limite do whisper + folga para o provedor principal opcional (Gemini, 5 min por omissão)
+	lease := now + (jobTimeout(j.dur) + 10*time.Minute).Milliseconds()
+	if _, err := w.DB.ExecContext(ctx, `UPDATE transcription_jobs SET state='running', attempts=attempts+1, lease_until_ts=?, updated_ts=? WHERE id=?`, lease, now, j.id); err != nil {
 		return false, err
 	}
 	// já transcrito (mesmo áudio noutra mensagem), por qualquer engine? O job fica com o modelo/língua dessa
@@ -313,21 +317,32 @@ func (w *Worker) finish(ctx context.Context, j job, res Result, insert bool) err
 	return nil
 }
 
+// Limites do pedido ao whisper. O large-v3 corre em CPU dentro da VM Docker (4 threads por omissão):
+// tipicamente bem abaixo do tempo real, mas com o Mac ocupado pode chegar perto de 1× a duração. Por isso:
+// mínimo 5 min (arranque a frio + conversão ffmpeg mesmo em notas curtas), 2 min fixos + 2 s por segundo de
+// áudio (2× tempo real), teto de 60 min (um áudio de 30 min — MaxSeconds no arranque — cabe; nada fica preso
+// para sempre). Sem duração conhecida: 20 min. Um whisper travado retém a fila (concorrência 1) no máximo
+// esse tempo; depois o job volta à fila com backoff e, após max_attempts, fica failed.
+const (
+	whisperMinTimeout     = 5 * time.Minute
+	whisperBaseTimeout    = 2 * time.Minute
+	whisperPerAudioSecond = 2 * time.Second
+	whisperMaxTimeout     = 60 * time.Minute
+	whisperUnknownTimeout = 20 * time.Minute
+)
+
 // jobTimeout: limite por pedido ao whisper, proporcional à duração (um whisper bloqueado não pode reter a fila
-// única durante 15 min por causa de um áudio de 5 s). Sem duração conhecida: o limite do cliente HTTP.
+// única durante 60 min por causa de um áudio de 5 s).
 func jobTimeout(dur sql.NullInt64) time.Duration {
-	if !dur.Valid {
-		return 0
+	if !dur.Valid || dur.Int64 <= 0 {
+		return whisperUnknownTimeout
 	}
-	return min(15*time.Minute, max(3*time.Minute, time.Duration(dur.Int64)*3*time.Second+time.Minute))
+	return min(whisperMaxTimeout, max(whisperMinTimeout, whisperBaseTimeout+time.Duration(dur.Int64)*whisperPerAudioSecond))
 }
 
 func (w *Worker) transcribe(ctx context.Context, path string, dur sql.NullInt64) (string, error) {
-	if d := jobTimeout(dur); d > 0 {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, d)
-		defer cancel()
-	}
+	ctx, cancel := context.WithTimeout(ctx, jobTimeout(dur))
+	defer cancel()
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err

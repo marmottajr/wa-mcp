@@ -53,9 +53,9 @@ O esquema entrou já na migração `0002_scope_additions.sql` (Etapa 0); a confi
 
 * Todo o áudio recebido (`audio` e `ptt`) gera um `transcription_jobs` (fila assíncrona com lease, retry e
   backoff); arranca quando a média está em disco (`waiting_media` → `queued`).
-* Motor: **whisper.cpp** (`ggml-small-q5_1`, língua `pt`) no contentor `whisper` (rede interna, sem Internet),
+* Motor principal (omissão): **whisper.cpp** (`ggml-large-v3-q5_0`, língua `pt`; antes `ggml-small-q5_1`) no contentor `whisper` (rede interna, sem Internet),
   HTTP `/inference`. Resultado em `media_text` (engine `whisper.cpp`, por sha256 → dedupe) e indexado no FTS.
-* Opcional: **Gemini Transcribe** (`gemini-transcribe-1`) como provedor principal quando há `GEMINI_API_KEY`, com
+* Opcional: **Gemini Transcribe** (`gemini-transcribe-1`) como provedor principal só com `[transcribe] primary = "gemini"` (`WA_MCP_TRANSCRIBE_PRIMARY`) **e** `GEMINI_API_KEY`, com
   fallback automático para o whisper no mesmo job; grava engine `gemini` (dedupe por sha256 entre engines). RUNBOOK §11.1.
 * Ferramenta MCP **`get_transcription(message_id | ref)`** (escopo `read`) → `{state, model, language,
   duration_s, untrusted_content:{transcription}}`; respeita a lista de exclusão.
