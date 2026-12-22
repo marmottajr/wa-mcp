@@ -23,7 +23,7 @@ do_db() {
   echo "$out" | grep -q '"ok":true' || { report db 0 "wa-mcp snapshot falhou" 0 "" 0; fail "wa-mcp snapshot falhou"; }
   log "snapshot: $(echo "$out" | python3 -c 'import json,sys;d=json.load(sys.stdin);print({k:d[k] for k in ("file","db_bytes","zst_bytes","messages","integrity_ok","seconds")})')"
   local j id added
-  j="$(rrdata backup --json --tag db --host wa-mcp --exclude '*.db' --exclude '*.db-*' --exclude '.tmp-*' --exclude '*.part' /data/snapshots /cfg/config.toml 2>>"$LOG")" \
+  j="$(rrdata backup --json --tag db --host "${INSTANCE}" --exclude '*.db' --exclude '*.db-*' --exclude '.tmp-*' --exclude '*.part' /data/snapshots /cfg/config.toml 2>>"$LOG")" \
     || { report db 0 "restic backup (db) falhou" 0 "" 0; fail "restic backup (db) falhou"; }
   id="$(echo "$j" | json_field snapshot_id)"; id="${id:0:8}"; added="$(echo "$j" | json_field data_added)"
   log "restic db: snapshot ${id:-?}, +${added:-0} bytes"
@@ -32,7 +32,7 @@ do_db() {
 }
 do_files() {
   local s0=$(date +%s) j id added
-  j="$(rrdata backup --json --tag files --host wa-mcp /data/media /data/raw 2>>"$LOG")" \
+  j="$(rrdata backup --json --tag files --host "${INSTANCE}" /data/media /data/raw 2>>"$LOG")" \
     || { report files 0 "restic backup (files) falhou" 0 "" 0; fail "restic backup (files) falhou"; }
   id="$(echo "$j" | json_field snapshot_id)"; id="${id:0:8}"; added="$(echo "$j" | json_field data_added)"
   log "restic files: snapshot ${id:-?}, +${added:-0} bytes"

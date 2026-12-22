@@ -11,10 +11,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 AGENTS="$HOME/Library/LaunchAgents"
 UIDN="$(id -u)"
-PFX="${WA_MCP_LAUNCHD_PREFIX:-local.wa-mcp}"   # prefixo dos rótulos launchd (ex.: org.exemplo.wa-mcp)
+# Os agentes correm sem o ambiente desta shell: numa instância adicional, as variáveis têm de estar no .env.
+. "$ROOT/deploy/scripts/lib-env.sh"
+wa_load_env "$ROOT"
+wa_instance
+PFX="${WA_MCP_LAUNCHD_PREFIX:-local.${INSTANCE}}"   # prefixo dos rótulos launchd (ex.: org.exemplo.wa-mcp)
 cmd="${1:-status}"; shift || true
 render() { # name label script args schedule [skey] [extra]
-  sed -e "s#@LABEL@#$2#g" -e "s#@ROOT@#$ROOT#g" -e "s#@HOME@#$HOME#g" -e "s#@NAME@#$1#g" -e "s#@SCRIPT@#$3#g" \
+  sed -e "s#@LABEL@#$2#g" -e "s#@ROOT@#$ROOT#g" -e "s#@HOME@#$HOME#g" -e "s#@NAME@#$1#g" -e "s#@INSTANCE@#$INSTANCE#g" -e "s#@SCRIPT@#$3#g" \
       -e "s#@ARGS@#$4#" -e "s#@SCHEDULE@#$5#" -e "s#@SKEY@#${6:-StartCalendarInterval}#" \
       -e "s#@EXTRA@#${7:-}#" "$ROOT/deploy/launchd/agent.plist.in" > "$AGENTS/$2.plist"
   chmod 644 "$AGENTS/$2.plist"; plutil -lint "$AGENTS/$2.plist" >/dev/null

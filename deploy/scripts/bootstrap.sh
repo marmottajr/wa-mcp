@@ -4,7 +4,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 umask 077
-DATA_DIR="${DATA_DIR:-$HOME/wa-mcp-data}"
+# DATA_DIR: ambiente > .env existente > omissão (numa 2.ª instância não pode cair na pasta de dados da primeira)
+. deploy/scripts/lib-env.sh
+WA_MCP_ENV_FILE= wa_load_env "$PWD"   # sempre o ./.env, que é o que este script escreve
+wa_instance
+DATA_DIR="${DATA_DIR:-$HOME/${INSTANCE}-data}"
 mkdir -p secrets && chmod 700 secrets
 gen() { [ -s "secrets/$1" ] || { openssl rand -base64 48 | tr -d '\n' > "secrets/$1"; chmod 600 "secrets/$1"; echo "gerado secrets/$1"; }; }
 gen api_key_pepper

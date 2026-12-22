@@ -5,7 +5,7 @@
 #
 #   restore.sh --apply [--db-snapshot ID] [--files-snapshot ID]
 #
-# Por defeito alvo = produção (volume wa-mcp_wa_db + $DATA_DIR) e exige o serviço PARADO (docker compose stop wa-mcp).
+# Por defeito alvo = produção (volume <projeto compose>_wa_db, por omissão wa-mcp_wa_db, + $DATA_DIR) e exige o serviço PARADO (docker compose stop wa-mcp).
 # Para ensaiar noutro sítio:  RESTORE_VOLUME=meu-volume-teste RESTORE_DATA_DIR=/Volumes/Dock/wa-mcp-backup/teste-xyz restore.sh --apply
 set -uo pipefail
 . "$(dirname "$0")/lib-backup.sh"
@@ -14,12 +14,13 @@ while [ $# -gt 0 ]; do case "$1" in
   --apply) APPLY=1 ;; --db-snapshot) DBS="$2"; shift ;; --files-snapshot) FS="$2"; shift ;;
   *) echo "uso: restore.sh --apply [--db-snapshot ID] [--files-snapshot ID]" >&2; exit 2 ;; esac; shift; done
 [ $APPLY = 1 ] || { echo "Nada feito: acrescente --apply (ver o cabeçalho do script)." >&2; exit 2; }
-VOLN="${RESTORE_VOLUME:-wa-mcp_wa_db}"
+LIVE_VOL="${PROJECT}_wa_db"
+VOLN="${RESTORE_VOLUME:-$LIVE_VOL}"
 TARGET_DATA="${RESTORE_DATA_DIR:-$DATA_DIR}"
 STAMP="$(date +%Y%m%d-%H%M%S)"; TMPREL="restore-$STAMP"
 cleanup_tmp() { case "$TMPREL" in restore-[0-9]*-[0-9]*) rr --mount "type=bind,src=$BACKUP_DIR,dst=/b" --entrypoint sh "$RESTIC_IMAGE" -c "rm -rf /b/$TMPREL" >/dev/null 2>&1 ;; esac; }
 die() { log "RESTAURO FALHOU: $*"; cleanup_tmp; exit 1; }
-if [ "$VOLN" = "wa-mcp_wa_db" ] && docker compose ps --status running --services 2>/dev/null | grep -qx wa-mcp; then
+if [ "$VOLN" = "$LIVE_VOL" ] && docker compose ps --status running --services 2>/dev/null | grep -qx wa-mcp; then
   die "o serviço wa-mcp está a correr: pare-o primeiro (docker compose stop wa-mcp cloudflared)"
 fi
 preflight || exit 1

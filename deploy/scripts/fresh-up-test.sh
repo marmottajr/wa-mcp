@@ -8,6 +8,8 @@ export PATH="/usr/local/bin:/opt/homebrew/bin:$PATH"
 SRC="$(cd "$(dirname "$0")/../.." && pwd)"
 T="$(mktemp -d /tmp/wa-fresh.XXXXXX)"
 P=wa-fresh
+# o ambiente tem precedência sobre o .env: não herdar a identidade de uma instância real
+unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES TAG WA_MCP_IMAGE WA_MCP_INSTANCE_NAME WA_MCP_ADMIN_PORT WA_MCP_ENV_FILE
 cleanup() { (cd "$T/repo" 2>/dev/null && docker compose -p $P down -v --remove-orphans >/dev/null 2>&1) || true
             docker rmi wa-mcp:fresh >/dev/null 2>&1 || true; rm -rf "$T"; }
 trap cleanup EXIT

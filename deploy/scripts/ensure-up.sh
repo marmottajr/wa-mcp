@@ -6,7 +6,10 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
-LOG="${HOME}/Library/Logs/wa-mcp-up.log"
+. "$ROOT/deploy/scripts/lib-env.sh"
+wa_load_env "$ROOT"
+wa_instance
+LOG="${WA_MCP_UP_LOG:-$HOME/Library/Logs/${INSTANCE}-up.log}"
 log() { echo "$(date '+%F %T') $*" >> "$LOG"; }
 
 docker_ok() { docker info >/dev/null 2>&1; }
@@ -42,10 +45,6 @@ if ! docker_ok; then
   exit 0
 fi
 
-set -a
-# shellcheck disable=SC1091
-. ./.env
-set +a
 if [ ! -r "${DATA_DIR:-}/control/.wa-mcp-volume" ]; then
   log "Dock não montado ou sentinela ausente (${DATA_DIR:-?}); nova tentativa no próximo intervalo"
   exit 0

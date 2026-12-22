@@ -4,10 +4,15 @@
 # duas execuções seguidas, avisa uma vez. Corre de 5 em 5 min por launchd (install-launchd.sh).
 set -uo pipefail
 export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:$PATH"
+. "$(dirname "$0")/lib-env.sh"
+wa_load_env "$(cd "$(dirname "$0")/../.." && pwd)" || exit 78
 . "$(dirname "$0")/lib-admin.sh"
-STATE="$HOME/.wa-mcp-alerts-seen"; FAILS="$HOME/.wa-mcp-alerts-fails"; LOG="$HOME/Library/Logs/wa-mcp-alerts.log"
+wa_instance || exit 78
+STATE="${WA_MCP_ALERTS_STATE:-$HOME/.${INSTANCE}-alerts-seen}"
+FAILS="${WA_MCP_ALERTS_FAILS:-$HOME/.${INSTANCE}-alerts-fails}"
+LOG="${WA_MCP_ALERTS_LOG:-$HOME/Library/Logs/${INSTANCE}-alerts.log}"
 mkdir -p "$(dirname "$LOG")"
-notify() { osascript -e "display notification \"$2\" with title \"wa-mcp: $1\"" >/dev/null 2>&1 || true; }
+notify() { osascript -e "display notification \"$2\" with title \"${INSTANCE}: $1\"" >/dev/null 2>&1 || true; }
 j="$(admin_get /status)" || {
   n=$(( $(cat "$FAILS" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAILS"
   [ "$n" = 2 ] && { notify "serviço sem resposta" "a porta de administração não responde ou recusou a chave (Docker/Mac?)"; echo "$(date '+%F %T') sem resposta" >> "$LOG"; }

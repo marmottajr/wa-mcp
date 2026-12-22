@@ -5,7 +5,9 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
-set -a; . "${WA_MCP_ENV_FILE:-./.env}"; set +a
+. "$ROOT/deploy/scripts/lib-env.sh"
+wa_load_env "$ROOT" || exit 78
+wa_instance || exit 78   # INSTANCE (locks, logs, host do restic) e PROJECT (prefixo dos volumes)
 : "${DATA_DIR:?DATA_DIR em falta no .env}"
 : "${BACKUP_DIR:?BACKUP_DIR em falta no .env}"
 # Guarda: o repositório de backup é LOCAL (sem nuvem), num disco externo (/Volumes/...) montado. Outro caminho
@@ -16,14 +18,14 @@ case "$BACKUP_DIR" in
   *) echo "ERRO: BACKUP_DIR tem de ser um caminho local absoluto (sem destinos remotos/nuvem)" >&2; exit 78 ;;
 esac
 RESTIC_IMAGE="${RESTIC_IMAGE:-restic/restic:0.20.0}"
-APP_IMAGE="wa-mcp:${TAG:-dev}"
+APP_IMAGE="${WA_MCP_IMAGE:-wa-mcp}:${TAG:-dev}"
 REPO_SUB="${REPO_SUB:-restic-repo}"   # $BACKUP_DIR/restic-repo (REPO_SUB só se altera em ensaios)
 PWFILE="${PWFILE:-$ROOT/secrets/restic_password}"
-LOG="${WA_MCP_BACKUP_LOG:-$HOME/Library/Logs/wa-mcp-backup.log}"
+LOG="${WA_MCP_BACKUP_LOG:-$HOME/Library/Logs/${INSTANCE}-backup.log}"
 mkdir -p "$(dirname "$LOG")"
 
 log() { printf '%s %s\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')" "$*" | tee -a "$LOG" >&2; }
-notify() { osascript -e "display notification \"$1\" with title \"wa-mcp backup\"" >/dev/null 2>&1 || true; }
+notify() { osascript -e "display notification \"$1\" with title \"${INSTANCE} backup\"" >/dev/null 2>&1 || true; }
 
 # restic em contentor: sem rede; repo e dados montados com --mount (falha se o caminho não existir,
 # nunca cria pastas no disco interno). Uso: rr <args restic>
@@ -74,8 +76,11 @@ for l in sys.stdin:
     except Exception: continue
     if d.get("message_type")=="summary": print(d.get(f,"")); break' "$1"; }
 
+lock_path() { echo "${WA_MCP_LOCK_DIR:-/tmp}/${INSTANCE}-$1.lock"; }
 take_lock() { # nome
-  LOCKDIR="/tmp/wa-mcp-$1.lock"
+  LOCKDIR="$(lock_path "$1")"
+  # sem a pasta-mãe, o mkdir do lock falharia e pareceria "outra execução em curso"
+  mkdir -p "$(dirname "$LOCKDIR")" || { log "ERRO: não consegui criar $(dirname "$LOCKDIR")"; return 1; }
   if ! mkdir "$LOCKDIR" 2>/dev/null; then
     if [ -n "$(find "$LOCKDIR" -maxdepth 0 -mmin +360 2>/dev/null)" ]; then rm -rf "$LOCKDIR"; mkdir "$LOCKDIR" || return 1
     else log "outra execução em curso ($1): a sair"; return 2; fi

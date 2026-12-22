@@ -1,0 +1,15 @@
+# Optional override for ADDITIONAL instances: reuse the whisper container of another instance on this host instead of
+# running a second one. Enable it in the additional instance's .env (see docs/MULTI-INSTANCE.md):
+#   COMPOSE_FILE=compose.yaml:compose.shared-whisper.yaml
+# Requires Docker Compose >= 2.24.4 (!override). The external network must already exist, i.e. the instance that owns
+# whisper has to be up first; its "whisper" service name resolves on that network.
+services:
+  wa-mcp:
+    networks: !override [edge, shared_transcribe]
+  whisper:
+    profiles: ["local-whisper"]   # skipped by a plain `docker compose up -d`
+
+networks:
+  shared_transcribe:
+    external: true
+    name: ${WA_MCP_WHISPER_NETWORK:-wa-mcp_transcribe}

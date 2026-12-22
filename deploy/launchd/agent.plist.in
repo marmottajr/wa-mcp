@@ -11,8 +11,8 @@
   </dict>
   <key>@SKEY@</key>@SCHEDULE@
   @EXTRA@
-  <key>StandardOutPath</key><string>@HOME@/Library/Logs/wa-mcp-@NAME@.launchd.log</string>
-  <key>StandardErrorPath</key><string>@HOME@/Library/Logs/wa-mcp-@NAME@.launchd.log</string>
+  <key>StandardOutPath</key><string>@HOME@/Library/Logs/@INSTANCE@-@NAME@.launchd.log</string>
+  <key>StandardErrorPath</key><string>@HOME@/Library/Logs/@INSTANCE@-@NAME@.launchd.log</string>
   <key>ProcessType</key><string>Background</string>
   <key>LowPriorityIO</key><true/>
   <key>Nice</key><integer>10</integer>

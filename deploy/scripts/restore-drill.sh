@@ -11,7 +11,7 @@ set -uo pipefail
 t0=$(date +%s)
 STAMP="$(date +%Y%m%d-%H%M%S)"
 DRILL_REL="drill-$STAMP"
-VOL="wa-mcp-drill-db-$STAMP"
+VOL="${INSTANCE}-drill-db-$STAMP"
 fail() { log "RESTORE DRILL FALHOU: $*"; notify "teste de restauro FALHOU: $*"; cleanup; report drill 0 "$*" 0 "" $(( ($(date +%s)-t0)*1000 )); exit 1; }
 cleanup() {
   docker volume rm -f "$VOL" >/dev/null 2>&1
