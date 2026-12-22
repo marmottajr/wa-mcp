@@ -111,6 +111,24 @@ O agente deve ler `get_connection_status` no arranque de cada sessão e de hora 
 * **Erros:** `media_too_large` = a foto em alta resolução passa de `mcp.inline_max_bytes` (512 KiB) → o agente deve repetir com `preview=true`; `media_unavailable` = o download foi recusado pelas guardas (host fora de `*.whatsapp.net`/`*.fbcdn.net`/`*.whatsapp.com`, IP privado, redirecionamento, conteúdo que não é JPEG/PNG/WebP) ou falhou; `has_picture=false` com `reason` `not_set`/`unauthorized` não é erro.
 * **Logs:** `get_profile_picture: …` com `target_hash` (8 hex), `target_kind` e `class` (`timeout`, `url_rejected`, `dial_rejected`, `bad_image`, `http_status`, `other`). Muitos `url_rejected`/`dial_rejected` = o WhatsApp mudou de CDN (rever a allowlist em `internal/profilepic/fetch.go`, DECISIONS n.º 86) ou algo anómalo: avisar o DevForge.
 
+## 4.3 Own profile photo (local CLI only)
+
+Sets the profile photo of the account this instance is paired with. There is no MCP tool for it: an agent holding an API key cannot change it.
+
+```bash
+cp photo.jpg "$DATA_DIR/uploads/"      # the container user (uid 10001) must be able to read it
+docker compose exec -T wa-mcp /wa-mcp profile-photo set /data/uploads/photo.jpg
+docker compose exec -T wa-mcp /wa-mcp profile-photo get
+rm "$DATA_DIR/uploads/photo.jpg"       # not deleted automatically
+```
+
+* **Output:** one JSON line, `{"ok":true,"picture_id":"…"}` (`get` adds `url`) or `{"ok":false,"error":"…"}`. The exit code is nonzero on any error.
+* **File:** JPEG or PNG, directly in or below `/data/uploads` (no symbolic links), up to 20 MiB, sides 64–8000 px. It goes through the same conversion as group photos: central square crop, at most 640×640, JPEG up to 150 KB, no metadata. EXIF rotation is not applied, so export phone photos already upright.
+* **How it works:** the command does not open a WhatsApp session. It writes `$DATA_DIR/control/PROFILE_PHOTO`; the running service checks every 2 s, deletes the request **before** acting (it runs at most once, never retried) and answers in `PROFILE_PHOTO.result`, which the command prints and deletes. The command waits up to 60 s. A request not picked up within 30 s expires and is never executed later.
+* **Kill switch (§4):** any mode blocks `set`; only `halt` blocks `get` (it is a read).
+* **Errors:** `kill_switch_active`; `not_connected` (not paired or offline for 30 s); `invalid_file` (missing, unreadable, outside uploads, too large); `image_*` (refused by the conversion); `invalid_image` (refused by WhatsApp); `not_set` / `unauthorized` (`get`: no photo / hidden); `timeout` (**the photo may have changed**: check with `get` before repeating); `whatsapp_error`; `busy` (another request is pending); `no_response` (service not running, or running in stub mode).
+* **Privacy:** the `url` from `get` is a temporary WhatsApp CDN link to the photo; do not paste it into tickets or logs. The service logs only the operation and the result code, never the path, URL or picture id.
+
 ## 5. Reparear o WhatsApp (QR ou código)
 
 ```bash

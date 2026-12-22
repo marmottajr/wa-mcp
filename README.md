@@ -89,7 +89,7 @@ O token vai para `secrets/cf_tunnel_token` (600) e entra no contentor como Docke
 
 CLI (dentro do contentor: `docker compose exec wa-mcp /wa-mcp …`):
 `status` · `key create|rotate|revoke|list|scopes` · `killswitch on|off|status` · `pairing-window <dur>` ·
-`pair-code <+E164>` · `migrate` · `selftest-url` · `selftest-upload` · `version` ·
+`pair-code <+E164>` · `profile-photo set <file>|get` · `migrate` · `selftest-url` · `selftest-upload` · `version` ·
 `audit` · `alerts [resolve <código>]` · `snapshot` · `restore` · `verify-restore` · `backup-report` (estes dois últimos usados pelos scripts) · `webhook test`.
 
 ## Runbook (resumo — completo em [docs/RUNBOOK.md](docs/RUNBOOK.md))

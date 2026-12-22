@@ -124,6 +124,24 @@ func processGroupPhoto(b64, mime string, maxBytes int64) (*groupPhoto, *Err) {
 	if int64(len(raw)) > maxBytes {
 		return nil, imgErr("image_too_large", map[string]any{"max_bytes": maxBytes})
 	}
+	return processPhotoBytes(raw, mime)
+}
+
+// ProcessProfilePhoto runs a local image file (JPEG or PNG, detected from its bytes) through the same steps as a
+// group photo. Used for the account's own profile photo (internal/ownphoto); no MCP tool calls it.
+func ProcessProfilePhoto(raw []byte, maxBytes int64) ([]byte, GroupImageInfo, *Err) {
+	if int64(len(raw)) > maxBytes {
+		return nil, GroupImageInfo{}, imgErr("image_too_large", map[string]any{"max_bytes": maxBytes})
+	}
+	p, e := processPhotoBytes(raw, sniffImage(raw))
+	if e != nil {
+		return nil, GroupImageInfo{}, e
+	}
+	return p.JPEG, p.Info, nil
+}
+
+// processPhotoBytes: passos 2 a 4, já com os bytes decodificados e dentro do limite de tamanho.
+func processPhotoBytes(raw []byte, mime string) (*groupPhoto, *Err) {
 	// 2. o conteúdo real tem de ser o mime declarado
 	got := sniffImage(raw)
 	switch {
@@ -140,6 +158,7 @@ func processGroupPhoto(b64, mime string, maxBytes int64) (*groupPhoto, *Err) {
 	}
 	// 3. dimensões pelo cabeçalho, antes de alocar a imagem
 	var cfg image.Config
+	var err error
 	if got == "image/jpeg" {
 		cfg, err = jpeg.DecodeConfig(bytes.NewReader(raw))
 	} else {

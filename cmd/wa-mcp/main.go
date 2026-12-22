@@ -1,6 +1,6 @@
 // wa-mcp — serviço WhatsApp ↔ MCP. Subcomandos: run | migrate | status | healthcheck |
 // key {create,rotate,revoke,list} | killswitch {on,off,status} | pairing-window <dur> |
-// allowlist {add,set,remove,list} | pair-code <+E164> | reprocess [--out] | dump [--db] | selftest-url | selftest-upload | webhook test | version
+// allowlist {add,set,remove,list} | pair-code <+E164> | profile-photo {set <file>,get} | reprocess [--out] | dump [--db] | selftest-url | selftest-upload | webhook test | version
 package main
 
 import (
@@ -35,6 +35,7 @@ import (
 	"wa-mcp/internal/killswitch"
 	"wa-mcp/internal/logredact"
 	"wa-mcp/internal/mcpserver"
+	"wa-mcp/internal/ownphoto"
 	"wa-mcp/internal/profilepic"
 	"wa-mcp/internal/session"
 	"wa-mcp/internal/signedurl"
@@ -58,7 +59,7 @@ func main() {
 		cfgPath = "/etc/wa-mcp/config.toml"
 	}
 	if len(os.Args) < 2 {
-		die("uso: wa-mcp <run|migrate|status|connlog|transcribe-queue|transcribe-backlog|contacts-stats|healthcheck|key|allowlist|killswitch|pairing-window|pair-code|reprocess|dump|selftest-url|selftest-upload|webhook|version>")
+		die("uso: wa-mcp <run|migrate|status|connlog|transcribe-queue|transcribe-backlog|contacts-stats|healthcheck|key|allowlist|killswitch|pairing-window|pair-code|profile-photo|reprocess|dump|selftest-url|selftest-upload|webhook|version>")
 	}
 	cmd, args := os.Args[1], os.Args[2:]
 	if cmd == "version" {
@@ -132,6 +133,10 @@ func main() {
 		}
 		writeControl(cfg, "PAIR_PHONE", args[0])
 		fmt.Println("pedido registado; o código aparece em", filepath.Join(cfg.Paths.PairDir, "code.txt"))
+	case "profile-photo":
+		if err := runProfilePhoto(ctx, cfg, os.Stdout, args); err != nil {
+			die("%v", err)
+		}
 	case "reprocess":
 		cmdReprocess(ctx, cfg, args)
 	case "dump":
@@ -252,6 +257,8 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 		// get_profile_picture (escopo read): só leitura no WhatsApp; download com guardas SSRF; cache 5 min; limite por hora
 		deps.ProfilePic = &profilepic.Service{Client: ad, Fetcher: profilepic.NewFetcher(), InlineMax: cfg.MCP.InlineMaxBytes,
 			PerHour: envInt("WA_MCP_PROFILE_PIC_PER_HOUR", profilepic.DefaultPerHour, 1, 3600), Log: log}
+		// own profile photo: requests from the local CLI only (control directory), never from an MCP tool
+		go (&ownphoto.Service{Client: ad, KS: ks, ControlDir: controlDir(cfg), UploadsDir: cfg.Paths.UploadsDir, Log: log}).Run(ctx)
 	}
 	if deps.Allow.On() {
 		sum := deps.Allow.Summary(ctx)

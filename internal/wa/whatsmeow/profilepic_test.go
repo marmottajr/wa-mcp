@@ -19,6 +19,7 @@ func TestProfilePicErrMapping(t *testing.T) {
 		{whatsmeow.ErrProfilePictureUnauthorized, wa.ErrProfilePicUnauthorized},
 		{whatsmeow.ErrNotConnected, wa.ErrProfilePicNotConnected},
 		{whatsmeow.ErrNotLoggedIn, wa.ErrProfilePicNotConnected},
+		{whatsmeow.ErrInvalidImageFormat, wa.ErrProfilePicInvalidImage},
 	}
 	for _, c := range cases {
 		if got := profilePicErr(c.in); !errors.Is(got, c.want) {
@@ -55,5 +56,17 @@ func TestProfilePicJID(t *testing.T) {
 	}
 	if _, err := (&Adapter{}).GetProfilePicture(context.Background(), "5511999990000@s.whatsapp.net", false); !errors.Is(err, wa.ErrProfilePicNotConnected) {
 		t.Fatalf("sem cliente: %v", err)
+	}
+}
+
+// An empty image must never reach whatsmeow (nil would remove the photo).
+func TestSetOwnProfilePhotoGuards(t *testing.T) {
+	for _, b := range [][]byte{nil, {}} {
+		if _, err := (&Adapter{}).SetOwnProfilePhoto(context.Background(), b); !errors.Is(err, wa.ErrProfilePicInvalidImage) {
+			t.Fatalf("empty image: %v", err)
+		}
+	}
+	if _, err := (&Adapter{}).SetOwnProfilePhoto(context.Background(), []byte{1}); !errors.Is(err, wa.ErrProfilePicNotConnected) {
+		t.Fatalf("no client: %v", err)
 	}
 }
