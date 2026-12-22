@@ -45,8 +45,8 @@ func startStage2(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Ada
 		} else if !strings.HasPrefix(cfg.Webhook.URL, "https://") && !strings.HasPrefix(cfg.Webhook.URL, "http://") {
 			log.Error("webhook desligado: URL inválido")
 		} else {
-			whk = &webhook.Worker{DB: db, URL: cfg.Webhook.URL, Secret: sec, MaxAttempts: cfg.Webhook.MaxAttempts,
-				Timeout: time.Duration(cfg.Webhook.TimeoutSec) * time.Second, Log: log, Allow: deps.Allow}
+			whk = newWebhookWorker(cfg, sec, log)
+			whk.DB, whk.Allow = db, deps.Allow
 		}
 	}
 	deps.WebhookEnabled = whk != nil
@@ -325,6 +325,17 @@ func cmdInspectHistory(ctx context.Context, cfg *config.Config, args []string) {
 	}
 }
 
+// newWebhookWorker applies the [webhook] delivery options. Shared by the service and `wa-mcp webhook test`, so that the
+// test always sends the same headers as real deliveries. The service also sets DB and Allow.
+func newWebhookWorker(cfg *config.Config, secret []byte, log *slog.Logger) *webhook.Worker {
+	timeout := time.Duration(cfg.Webhook.TimeoutSec) * time.Second
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	return &webhook.Worker{URL: cfg.Webhook.URL, Secret: secret, MaxAttempts: cfg.Webhook.MaxAttempts, Timeout: timeout,
+		Log: log, StripeSignature: cfg.Webhook.StripeSignature}
+}
+
 func cmdWebhook(ctx context.Context, cfg *config.Config, args []string) {
 	if len(args) != 1 || args[0] != "test" {
 		die("uso: wa-mcp webhook test")
@@ -339,12 +350,7 @@ func cmdWebhook(ctx context.Context, cfg *config.Config, args []string) {
 	if err != nil {
 		die("%v", err)
 	}
-	timeout := time.Duration(cfg.Webhook.TimeoutSec) * time.Second
-	if timeout <= 0 {
-		timeout = 10 * time.Second
-	}
-	w := &webhook.Worker{URL: cfg.Webhook.URL, Secret: sec, Timeout: timeout, Log: slog.Default()}
-	status, err := w.SendTest(ctx)
+	status, err := newWebhookWorker(cfg, sec, slog.Default()).SendTest(ctx)
 	if err != nil {
 		die("entrega: %v", err)
 	}

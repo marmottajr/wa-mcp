@@ -171,6 +171,9 @@ CLI de auditoria (sem conteúdo por defeito): `docker compose exec -T wa-mcp /wa
 
 Webhook de saída (Etapa 2c) e transcrição (Etapa 2b): ver [`docs/SCOPE-ADDITIONS.md`](docs/SCOPE-ADDITIONS.md).
 
+Optional: `WA_MCP_WEBHOOK_STRIPE_SIGNATURE=true` adds a Stripe-style `X-Webhook-Signature: t=…,v1=…` header to every
+webhook (off by default; the existing headers do not change).
+
 ## Desenvolvimento
 
 ```bash

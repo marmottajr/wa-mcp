@@ -4,6 +4,7 @@
 //	X-WA-MCP-Signature: sha256=<hex HMAC-SHA256(segredo, "<timestamp>.<corpo>")>
 //	X-Hub-Signature-256: sha256=<hex HMAC-SHA256(segredo, corpo cru)>  (padrão GitHub, sem timestamp)
 //	X-WA-MCP-Delivery:  <delivery_id> (estável entre tentativas → idempotência no recetor)
+//	X-Webhook-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>  (only with StripeSignature)
 //
 // Retry com backoff exponencial até MaxAttempts; depois 'failed' (fica na tabela para auditoria).
 // Sem URL configurado o worker não arranca e nada é enfileirado (Etapa 2c desligada).
@@ -41,6 +42,9 @@ type Worker struct {
 	HTTP        *http.Client
 	Now         func() time.Time
 	Allow       *allowlist.Engine // chat allowlist, checked again right before every delivery
+
+	// StripeSignature adds the X-Webhook-Signature header ([webhook] stripe_signature). Off: headers are unchanged.
+	StripeSignature bool
 
 	wake  chan struct{}
 	once  sync.Once
@@ -86,11 +90,21 @@ func (w *Worker) Stats() map[string]any {
 
 // Sign devolve o valor do cabeçalho X-WA-MCP-Signature (HMAC sobre "<timestamp>.<corpo>").
 func Sign(secret []byte, ts string, body []byte) string {
+	return "sha256=" + timestampedMAC(secret, ts, body)
+}
+
+// SignStripe returns the X-Webhook-Signature value, in the format of Stripe's signature header: t=<ts>,v1=<hex>.
+func SignStripe(secret []byte, ts string, body []byte) string {
+	return "t=" + ts + ",v1=" + timestampedMAC(secret, ts, body)
+}
+
+// timestampedMAC is the lowercase hex HMAC-SHA256 of "<ts>.<body>".
+func timestampedMAC(secret []byte, ts string, body []byte) string {
 	m := hmac.New(sha256.New, secret)
 	m.Write([]byte(ts))
 	m.Write([]byte("."))
 	m.Write(body)
-	return "sha256=" + hex.EncodeToString(m.Sum(nil))
+	return hex.EncodeToString(m.Sum(nil))
 }
 
 // SignHub devolve o valor de X-Hub-Signature-256 (HMAC sobre o corpo cru, padrão GitHub).
@@ -262,6 +276,9 @@ func (w *Worker) deliver(ctx context.Context, body []byte) (int, error) {
 	req.Header.Set("X-WA-MCP-Signature", Sign(w.Secret, ts, body))
 	req.Header.Set("X-Hub-Signature-256", SignHub(w.Secret, body))
 	req.Header.Set("X-WA-MCP-Delivery", deliveryID(body))
+	if w.StripeSignature {
+		req.Header.Set("X-Webhook-Signature", SignStripe(w.Secret, ts, body))
+	}
 	resp, err := w.HTTP.Do(req)
 	if err != nil {
 		return 0, err

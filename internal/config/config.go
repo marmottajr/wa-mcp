@@ -107,6 +107,8 @@ type Config struct {
 		IncludeFromMe bool     `toml:"include_from_me"`
 		MaxAttempts   int      `toml:"max_attempts"`
 		TimeoutSec    int      `toml:"timeout_s"`
+		// StripeSignature adds the X-Webhook-Signature header. override: WA_MCP_WEBHOOK_STRIPE_SIGNATURE
+		StripeSignature bool `toml:"stripe_signature"`
 	} `toml:"webhook"`
 	Transcribe struct {
 		Enabled     bool   `toml:"enabled"`
@@ -226,6 +228,9 @@ func Load(path string) (*Config, error) {
 	if err := applyAllowlistEnv(c); err != nil {
 		return c, err
 	}
+	if err := applyWebhookSignatureEnv(c); err != nil {
+		return c, err
+	}
 	return c, c.validate()
 }
 
@@ -326,6 +331,19 @@ func applyAllowlistEnv(c *Config) error {
 			return fmt.Errorf("WA_MCP_ALLOWLIST_APPROVAL_TTL_HOURS: must be an integer (hours)")
 		}
 		c.Allowlist.ApprovalTTLHours = n
+	}
+	return nil
+}
+
+// applyWebhookSignatureEnv: empty = unset (compose always passes the variable). An unparsable value refuses to start:
+// silently leaving the header out would make a receiver that requires it reject every delivery.
+func applyWebhookSignatureEnv(c *Config) error {
+	if v := strings.TrimSpace(os.Getenv("WA_MCP_WEBHOOK_STRIPE_SIGNATURE")); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("WA_MCP_WEBHOOK_STRIPE_SIGNATURE: must be true or false")
+		}
+		c.Webhook.StripeSignature = b
 	}
 	return nil
 }

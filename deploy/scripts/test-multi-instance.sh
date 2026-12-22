@@ -91,6 +91,11 @@ print(eval(sys.argv[2]))' "$T/cfg.json" "$1"; }
   eq "default: network names"          "wa-mcp_edge wa-mcp_transcribe" "$(q '" ".join(sorted(x["name"] for x in n.values()))')"
   eq "default: volume"                 wa-mcp_wa_db "$(q 'c["volumes"]["wa_db"]["name"]')"
   eq "default: transcribe URL"         http://whisper:8080/inference "$(q 'w["environment"]["WA_MCP_TRANSCRIBE_URL"]')"
+  eq "default: Stripe-style signature unset" "" "$(q 'w["environment"]["WA_MCP_WEBHOOK_STRIPE_SIGNATURE"]')"
+  export WA_MCP_WEBHOOK_STRIPE_SIGNATURE=true
+  cfg first
+  unset WA_MCP_WEBHOOK_STRIPE_SIGNATURE
+  eq "Stripe-style signature passed through" true "$(q 'w["environment"]["WA_MCP_WEBHOOK_STRIPE_SIGNATURE"]')"
   cfg second
   eq "second: compose project"         wa-mcp-second "$(q 'c["name"]')"
   eq "second: image"                   wa-mcp:second "$(q 'w["image"]')"

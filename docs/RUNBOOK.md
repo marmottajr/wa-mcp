@@ -137,6 +137,8 @@ Ligado por `WA_MCP_WEBHOOK_URL` no `.env` (sem a variável, o worker não arranc
 * comparar sempre em tempo constante; o segredo é o conteúdo de `secrets/webhook_secret` (o mesmo que o recetor guarda).
 O `webhook test` usa o mesmo caminho e cabeçalhos.
 
+**Optional `X-Webhook-Signature` header** (Stripe-style `t=<unix>,v1=<hex>`), for receivers that expect that format: set `WA_MCP_WEBHOOK_STRIPE_SIGNATURE=true` in `.env`, recreate the service (`docker compose up -d wa-mcp`) and check with `webhook test`. Off by default; the other headers stay the same. Format and verification: [SCOPE-ADDITIONS.md](SCOPE-ADDITIONS.md) §1.
+
 ## 7. Disco cheio
 
 * **Dock (média, bruto, backups):** ≥ 90 % alerta; ≥ 95 % os downloads de média **param sozinhos** (os jobs ficam em fila; o texto continua a ser arquivado; retoma abaixo de 93 %). Limiar: `WA_MCP_MEDIA_PAUSE_PCT` (50–99, por defeito 95).

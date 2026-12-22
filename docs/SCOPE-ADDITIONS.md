@@ -19,7 +19,20 @@ O esquema entrou já na migração `0002_scope_additions.sql` (Etapa 0); a confi
   `X-Hub-Signature-256: sha256=<hex HMAC-SHA256(segredo, corpo cru)>` (padrão GitHub, sem timestamp, o que o recetor do agente verifica);
   `X-WA-MCP-Delivery: <delivery_id>` (estável entre tentativas). Segredo em ficheiro 600
   (`secrets/webhook_secret` → `/run/secrets/webhook_secret`), nunca no repo nem em relatórios.
-* **Config por env:** `WA_MCP_WEBHOOK_URL`, `WA_MCP_WEBHOOK_SECRET_FILE`, `WA_MCP_WEBHOOK_TYPES` (csv).
+* **Optional Stripe-style signature header** (off by default): with `[webhook] stripe_signature = true` or
+  `WA_MCP_WEBHOOK_STRIPE_SIGNATURE=true`, every POST also carries
+  `X-Webhook-Signature: t=<unix seconds>,v1=<lowercase hex HMAC-SHA256(secret, "<t>.<raw body>")>`.
+  * The other headers do not change. While the option is off, the header is not sent at all.
+  * `t` and `v1` are computed again for every attempt, so a retry carries a fresh `t`. Use `X-WA-MCP-Delivery` to
+    detect duplicates.
+  * The key is the content of `secrets/webhook_secret` without leading or trailing whitespace, the same as for the other
+    signatures. Use it as plain text: do not base64-decode it.
+  * To verify: compute the HMAC over the raw bytes received (before parsing the JSON), compare in constant time, and
+    reject a `t` more than about 5 minutes away from the current time.
+  * An environment value other than true/false stops the service from starting. Empty means "use `config.toml`".
+  * `wa-mcp webhook test` uses the same option.
+* **Config por env:** `WA_MCP_WEBHOOK_URL`, `WA_MCP_WEBHOOK_SECRET_FILE`, `WA_MCP_WEBHOOK_TYPES` (csv),
+  `WA_MCP_WEBHOOK_STRIPE_SIGNATURE`.
 * **Payload** (`contract.WebhookEvent`, versão 1) — metadados confiáveis no topo, conteúdo livre em `untrusted_content`:
 ```json
 {
