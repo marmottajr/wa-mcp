@@ -27,6 +27,7 @@ import (
 	"sync"
 
 	"time"
+	"wa-mcp/internal/allowlist"
 	"wa-mcp/internal/contract"
 )
 
@@ -39,6 +40,7 @@ type Worker struct {
 	Log         *slog.Logger
 	HTTP        *http.Client
 	Now         func() time.Time
+	Allow       *allowlist.Engine // chat allowlist, checked again right before every delivery
 
 	wake  chan struct{}
 	once  sync.Once
@@ -145,14 +147,20 @@ func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 	now := w.Now()
 	var id int64
 	var attempts int
-	var body string
-	err := w.DB.QueryRowContext(ctx, `SELECT id, attempts, payload_json FROM webhook_outbox WHERE state='pending' AND next_attempt_ts <= ? ORDER BY next_attempt_ts, id LIMIT 1`,
-		now.UnixMilli()).Scan(&id, &attempts, &body)
+	var body, chatJID string
+	err := w.DB.QueryRowContext(ctx, `SELECT id, attempts, payload_json, chat_jid FROM webhook_outbox WHERE state='pending' AND next_attempt_ts <= ? ORDER BY next_attempt_ts, id LIMIT 1`,
+		now.UnixMilli()).Scan(&id, &attempts, &body, &chatJID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, err
+	}
+	if w.Allow.On() {
+		var send bool
+		if body, send, err = w.authorize(ctx, id, chatJID, body, now); err != nil || !send {
+			return err == nil, err
+		}
 	}
 	if _, err := w.DB.ExecContext(ctx, `UPDATE webhook_outbox SET state='delivering', attempts=attempts+1 WHERE id=?`, id); err != nil {
 		return false, err
@@ -188,6 +196,34 @@ func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 	_, err = w.DB.ExecContext(ctx, `UPDATE webhook_outbox SET state='pending', last_status=?, last_error=?, next_attempt_ts=? WHERE id=?`,
 		nullInt(status), msg, end+backoff(attempts).Milliseconds(), id)
 	return true, err
+}
+
+// authorize applies the current allowlist level to a queued event. Not listed any more → 'dropped' (final). When the
+// list cannot be read the event is not sent, but stays queued. The body follows the current level.
+func (w *Worker) authorize(ctx context.Context, id int64, chatJID, body string, now time.Time) (string, bool, error) {
+	drop := func(reason string) (string, bool, error) {
+		_, err := w.DB.ExecContext(ctx, `UPDATE webhook_outbox SET state='dropped', last_error=? WHERE id=?`, reason, id)
+		return "", false, err
+	}
+	d := w.Allow.Check(ctx, nil, chatJID)
+	if d.Err != nil {
+		w.Log.Error("allowlist unreadable: webhook held (fail-closed)", "err", d.Err)
+		_, err := w.DB.ExecContext(ctx, `UPDATE webhook_outbox SET last_error='allowlist_unavailable', next_attempt_ts=? WHERE id=?`, now.Add(time.Minute).UnixMilli(), id)
+		return "", false, err
+	}
+	if d.Level == allowlist.None {
+		return drop("chat_not_authorized")
+	}
+	next, err := contract.WithAllowlistLevel(body, string(d.Level))
+	if err != nil {
+		return drop("invalid_payload")
+	}
+	if next != body {
+		if _, err := w.DB.ExecContext(ctx, `UPDATE webhook_outbox SET payload_json=? WHERE id=?`, next, id); err != nil {
+			return "", false, err
+		}
+	}
+	return next, true, nil
 }
 
 func nullInt(v int) any {

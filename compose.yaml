@@ -76,6 +76,8 @@ services:
       WA_MCP_WEBHOOK_TYPES: ${WA_MCP_WEBHOOK_TYPES:-text,audio,ptt,image,video,document,sticker,location,contact}
       WA_MCP_SEND_EXEMPT_CHATS: ${WA_MCP_SEND_EXEMPT_CHATS:-}   # allowlist isenta de limites (JIDs, csv); vazia até o agente dar o JID
       WA_MCP_SEND_ENABLED: ${WA_MCP_SEND_ENABLED:-}             # sobrepõe [send].enabled (true|false)
+      WA_MCP_ALLOWLIST_ENABLED: ${WA_MCP_ALLOWLIST_ENABLED:-}   # chat allowlist (docs/ALLOWLIST.md); empty = config.toml (default false)
+      WA_MCP_ALLOWLIST_APPROVAL_TTL_HOURS: ${WA_MCP_ALLOWLIST_APPROVAL_TTL_HOURS:-}   # 1-168; empty = config.toml (default 24)
     ports: ["127.0.0.1:${WA_MCP_ADMIN_PORT:-8081}:8081"]   # admin só no localhost E com Bearer (exceto /healthz); /mcp NÃO é publicado
     networks: [edge, transcribe]
     mem_limit: 1g

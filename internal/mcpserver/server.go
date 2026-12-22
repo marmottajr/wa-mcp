@@ -16,9 +16,11 @@ import (
 	mcpauth "github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"wa-mcp/internal/allowlist"
 	"wa-mcp/internal/contract"
 	"wa-mcp/internal/killswitch"
 	"wa-mcp/internal/profilepic"
+	"wa-mcp/internal/send"
 	"wa-mcp/internal/state"
 )
 
@@ -38,7 +40,8 @@ type Deps struct {
 	Media          *MediaDeps
 	Transcribe     func() // acorda o worker de transcrição (nil = transcrição desligada)
 	Backfill       func(ctx context.Context, chatJID string, count int) (anchorRef string, code string)
-	Send           *SendDeps // Etapa 4 (nil = ferramentas de envio não registadas)
+	Send           *SendDeps         // Etapa 4 (nil = ferramentas de envio não registadas)
+	Allow          *allowlist.Engine // chat allowlist; nil/disabled = tools and schemas exactly as without it
 	// get_profile_picture (escopo read; nil = ferramenta não registada, ex. modo stub)
 	ProfilePic *profilepic.Service
 	// Etapa 5 (operação)
@@ -55,6 +58,7 @@ var ToolNames []string
 type errDetail struct {
 	retry   int
 	details any
+	pending *send.Approval // set with code approval_required
 }
 type ctxErrKey struct{}
 
@@ -115,32 +119,55 @@ func redact(in any) string {
 	return string(out)
 }
 
-// addTool envolve o handler com escopo + auditoria + descrição fixa com aviso.
+// addTool envolve o handler com escopo + auditoria + descrição fixa com aviso. scope pode ter alternativas ("send|groups").
+// Com a allowlist de chats ligada, uma ferramenta por classificar em toolClasses recusa sempre (allowlist_policy.go).
 func addTool[In, Out any](s *mcp.Server, d *Deps, name, desc, scope string, h func(context.Context, In) (Out, string)) {
 	ToolNames = append(ToolNames, name)
 	t := &mcp.Tool{Name: name, Description: desc + " " + contract.UntrustedNotice}
-	mcp.AddTool(s, t, func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
+	class := toolClasses[name]
+	run := func(ctx context.Context, req *mcp.CallToolRequest, in In) (*mcp.CallToolResult, Out, error) {
 		start := time.Now()
 		var zero Out
 		keyID, ip, scopes := keyFrom(req)
 		code := ""
 		ed := &errDetail{}
 		var out Out
-		if !has(scopes, scope) {
+		if !hasAny(scopes, scope) {
 			code = "forbidden"
+		} else if d.Allow.On() && class == classUnknown {
+			code = "chat_not_authorized"
 		} else {
 			hctx := context.WithValue(context.WithValue(ctx, ctxKeyID{}, keyID), ctxErrKey{}, ed)
+			hctx = context.WithValue(hctx, ctxScopes{}, scopes)
 			out, code = h(context.WithValue(hctx, ctxIP{}, ip), in)
 		}
 		if d.DB != nil {
 			_, _ = d.DB.ExecContext(context.Background(), `INSERT INTO tool_calls(ts,key_id,remote_ip,tool,args_redacted,ok,error_code,latency_ms) VALUES(?,?,?,?,?,?,?,?)`,
-				start.UnixMilli(), keyID, ip, name, redact(in), boolInt(code == ""), nullStr(code), time.Since(start).Milliseconds())
+				start.UnixMilli(), keyID, ip, name, redact(in), boolInt(code == "" || ed.pending != nil), nullStr(code), time.Since(start).Milliseconds())
+		}
+		if box, ok := ctx.Value(ctxPending{}).(*pendingBox); ok && ed.pending != nil {
+			box.out = d.approvalOut(ed.pending)
+			return nil, zero, nil
 		}
 		if code != "" {
 			return toolErrorD(code, ed), zero, nil
 		}
 		return nil, out, nil
-	})
+	}
+	if d.Allow.On() && class == classWrite {
+		addApprovalTool(s, d, t, run)
+		return
+	}
+	mcp.AddTool(s, t, run)
+}
+
+func hasAny(scopes []string, alternatives string) bool {
+	for _, a := range strings.Split(alternatives, "|") {
+		if has(scopes, a) {
+			return true
+		}
+	}
+	return false
 }
 
 func boolInt(b bool) int {
@@ -160,7 +187,7 @@ func nullStr(s string) any {
 func New(d *Deps) *mcp.Server {
 	ToolNames = nil
 	s := mcp.NewServer(&mcp.Implementation{Name: "wa-mcp", Version: AppVersion}, &mcp.ServerOptions{
-		Instructions: contract.ServerInstructions,
+		Instructions: instructions(d),
 	})
 	registerStatus(s, d)
 	if d.DB != nil {
@@ -177,6 +204,9 @@ func New(d *Deps) *mcp.Server {
 		if d.Send != nil {
 			registerSend(s, d)
 		}
+		if d.Allow.On() {
+			registerAllowlist(s, d)
+		}
 	}
 	return s
 }
@@ -188,6 +218,7 @@ func TokenInfo(keyID string, scopes []string, ip string, exp time.Time) *mcpauth
 
 type ctxKeyID struct{}
 type ctxIP struct{}
+type ctxScopes struct{}
 
 func ipFrom(ctx context.Context) string { v, _ := ctx.Value(ctxIP{}).(string); return v }
 

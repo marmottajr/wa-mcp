@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"wa-mcp/internal/allowlist"
 	"wa-mcp/internal/contract"
 	"wa-mcp/internal/wa"
 )
@@ -28,9 +29,25 @@ func (t *txn) enqueueWebhook(event string, msgID int64, chatJID string, info wa.
 	if denied, _, _ := t.i64(`SELECT mcp_denied FROM chats WHERE jid=?`, chatJID); denied == 1 {
 		return nil
 	}
+	// chat allowlist, inside this transaction (sees LID↔PN mappings learned from this very message)
+	level := allowlist.None
+	if o.Allow.On() {
+		d := o.Allow.Check(t.ctx, t.Tx, chatJID)
+		if d.Err != nil {
+			t.p.Log.Error("allowlist unreadable: webhook not queued (fail-closed)", "err", d.Err)
+		}
+		if level = d.Level; level == allowlist.None {
+			return nil
+		}
+	}
 	body, err := t.webhookPayload(event, msgID, transcriptionPending, "")
 	if err != nil {
 		return err
+	}
+	if o.Allow.On() {
+		if body, err = contract.WithAllowlistLevel(body, string(level)); err != nil {
+			return err
+		}
 	}
 	_, err = t.Exec(`INSERT OR IGNORE INTO webhook_outbox (event_type, message_id, chat_jid, wa_message_id, payload_json, next_attempt_ts, created_ts)
 		VALUES (?,?,?,?,?,?,?)`, event, msgID, chatJID, info.WAMessageID, body, t.now, t.now)

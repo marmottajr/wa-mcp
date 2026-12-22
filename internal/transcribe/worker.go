@@ -26,6 +26,8 @@ import (
 	"sync"
 	"time"
 
+	"wa-mcp/internal/allowlist"
+	"wa-mcp/internal/contract"
 	"wa-mcp/internal/ingest/process"
 )
 
@@ -44,6 +46,7 @@ type Worker struct {
 	Concurrency int // 0 ou 1 = um de cada vez (omissão)
 	// Primary: provedor principal opcional (Gemini). nil = só whisper. Se falhar, whisper no mesmo job.
 	Primary Provider
+	Allow   *allowlist.Engine // chat allowlist (webhook only; every audio is still transcribed)
 
 	wake    chan struct{}
 	once    sync.Once
@@ -257,6 +260,19 @@ func (w *Worker) run(ctx context.Context, j job, path string) (Result, error) {
 	return Result{Text: text, Engine: EngineWhisper, Model: w.Model, Language: w.Language}, nil
 }
 
+// webhookAllowed: chat allowlist for audio_transcribed (the chat may have been removed since message_new).
+func (w *Worker) webhookAllowed(ctx context.Context, tx *sql.Tx, chatJID string, level *allowlist.Level) bool {
+	if !w.Allow.On() {
+		return true
+	}
+	d := w.Allow.Check(ctx, tx, chatJID)
+	if d.Err != nil {
+		w.Log.Error("allowlist unreadable: webhook not queued (fail-closed)", "err", d.Err)
+	}
+	*level = d.Level
+	return d.Level != allowlist.None
+}
+
 func nullIfEmpty(s string) any {
 	if s == "" {
 		return nil
@@ -293,10 +309,16 @@ func (w *Worker) finish(ctx context.Context, j job, res Result, insert bool) err
 	if w.Webhook {
 		// só se a mensagem gerou message_new (passou os filtros) — mesma decisão, sem olhar ao texto
 		var chatJID, waID string
-		if err := tx.QueryRow(`SELECT chat_jid, wa_message_id FROM webhook_outbox WHERE event_type='message_new' AND message_id=?`, j.msgID).Scan(&chatJID, &waID); err == nil {
+		var level allowlist.Level
+		if err := tx.QueryRow(`SELECT chat_jid, wa_message_id FROM webhook_outbox WHERE event_type='message_new' AND message_id=?`, j.msgID).Scan(&chatJID, &waID); err == nil && w.webhookAllowed(ctx, tx, chatJID, &level) {
 			body, err := process.WebhookPayload(tx, "audio_transcribed", j.msgID, false, text)
 			if err != nil {
 				return err
+			}
+			if w.Allow.On() {
+				if body, err = contract.WithAllowlistLevel(body, string(level)); err != nil {
+					return err
+				}
 			}
 			if _, err := tx.Exec(`INSERT OR IGNORE INTO webhook_outbox (event_type, message_id, chat_jid, wa_message_id, payload_json, next_attempt_ts, created_ts)
 				VALUES ('audio_transcribed',?,?,?,?,?,?)`, j.msgID, chatJID, waID, body, now, now); err != nil {

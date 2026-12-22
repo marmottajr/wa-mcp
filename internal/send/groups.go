@@ -26,6 +26,7 @@ import (
 	"time"
 	"unicode"
 
+	"wa-mcp/internal/allowlist"
 	"wa-mcp/internal/contract"
 	"wa-mcp/internal/wa"
 )
@@ -104,6 +105,8 @@ type GroupRequest struct {
 	Topic                            string   // group_set_topic (vazio = apagar a descrição)
 	ImageBase64                      string   // group_set_photo: imagem em base64 (nunca registada nem guardada)
 	ImageMime                        string   // group_set_photo: image/jpeg | image/png
+
+	approvalID string // set only by Service.Confirm
 }
 
 // ParticipantUntrusted — nome do participante segundo o arquivo (preenchido pela camada MCP).
@@ -547,6 +550,7 @@ type gaudit struct {
 	n, nNew          int
 	targets          string
 	bytes            int // group_set_photo: tamanho do JPEG final (os bytes nunca são guardados)
+	auth             string
 }
 
 func (g *GroupService) insertAudit(ctx context.Context, r *GroupRequest, a gaudit, outcome, reason string, latency int64) int64 {
@@ -560,9 +564,9 @@ func (g *GroupService) insertAudit(ctx context.Context, r *GroupRequest, a gaudi
 	if a.nNew > 0 {
 		nNew = a.nNew
 	}
-	res, err := g.Svc.DB.ExecContext(ctx, `INSERT INTO send_audit(ts,key_id,remote_ip,tool,to_jid,recipient_kind,content_kind,content_preview,content_sha256,bytes,outcome,block_reason,client_request_id,latency_ms,participants,participants_new,targets)
-		VALUES(?,?,?,?,?,'group',?,?,?,?,?,?,?,?,?,?,?)`, g.Svc.now().UnixMilli(), r.KeyID, nz(r.IP), r.Tool, truncate(a.to, 64), r.Kind, nz(a.preview), nz(a.sha),
-		a.bytes, outcome, nz(reason), nz(r.ClientRequestID), latency, n, nNew, nz(truncate(a.targets, 4000)))
+	res, err := g.Svc.DB.ExecContext(ctx, `INSERT INTO send_audit(ts,key_id,remote_ip,tool,to_jid,recipient_kind,content_kind,content_preview,content_sha256,bytes,outcome,block_reason,client_request_id,latency_ms,participants,participants_new,targets,auth_mode,approval_id)
+		VALUES(?,?,?,?,?,'group',?,?,?,?,?,?,?,?,?,?,?,?,?)`, g.Svc.now().UnixMilli(), r.KeyID, nz(r.IP), r.Tool, truncate(a.to, 64), r.Kind, nz(a.preview), nz(a.sha),
+		a.bytes, outcome, nz(reason), nz(r.ClientRequestID), latency, n, nNew, nz(truncate(a.targets, 4000)), nz(a.auth), nz(r.approvalID))
 	if err != nil {
 		g.Svc.log().Error("send_audit (grupo)", "err", err)
 		return 0
@@ -654,6 +658,7 @@ func (g *GroupService) Execute(ctx context.Context, r GroupRequest) (GroupResult
 		a.to = "group:new"
 	}
 	block := func(e *Err) (GroupResult, *Err) {
+		e.Unsent = true
 		if !r.DryRun {
 			reason := e.Code
 			if e.Rule != "" {
@@ -768,6 +773,28 @@ func (g *GroupService) Execute(ctx context.Context, r GroupRequest) (GroupResult
 		// a imagem entra pelo sha256 da ENTRADA (nunca os bytes): mesmo id com outra imagem → duplicate_request
 		reqHash = Hash(reqHash, "image", photo.InputSHA)
 	}
+	// 3b. chat allowlist: the group and, when adding (or creating), every participant; the strictest level wins
+	level, targets, groupName, people := allowlist.Auto, []string{}, "", []string{}
+	if s.Allow.On() {
+		if !isCreate {
+			d := s.check(ctx, a.to)
+			level, targets, groupName = d.Level, append(targets, a.to), describe(a.to, d.Label)
+		} else if len(ps) == 0 {
+			level = allowlist.Read // no target to authorize it: never automatic
+		}
+		for _, p := range ps {
+			label := ""
+			if adding {
+				d := s.check(ctx, p.JID)
+				level, targets, label = allowlist.Strictest(level, d.Level), append(targets, p.JID), d.Label
+			}
+			people = append(people, describe(p.JID, label))
+		}
+		if e := levelErr(level, false); e != nil {
+			return block(e)
+		}
+		a.auth = authMode(r.approvalID)
+	}
 	// 4. idempotência (consultar o link é leitura: não usa client_request_id)
 	if r.ClientRequestID != "" && r.Kind != GroupKindInviteGet {
 		if res, e, found := g.previous(ctx, &r, reqHash); found {
@@ -776,6 +803,14 @@ func (g *GroupService) Execute(ctx context.Context, r GroupRequest) (GroupResult
 			}
 			return res, nil
 		}
+	}
+	// 4b. level `read`: freeze the action and wait for the owner. Limits apply when it is confirmed.
+	if level == allowlist.Read && r.approvalID == "" && !r.DryRun {
+		r.Participants = nil
+		for _, p := range ps { // frozen as the resolved people the owner approves
+			r.Participants = append(r.Participants, p.JID)
+		}
+		return GroupResult{}, g.stage(ctx, r, reqHash, targets, groupSummary(&r, groupName, people, photo))
 	}
 	// 5. limites próprios (operações de grupo não gastam a quota de mensagens, nem são isentas)
 	if e := g.checkLimits(ctx, r.Kind, a.n, a.nNew); e != nil {
@@ -914,6 +949,10 @@ func (g *GroupService) Execute(ctx context.Context, r GroupRequest) (GroupResult
 				return GroupResult{}, &Err{Code: "kill_switch_active", Extra: map[string]any{"state": ks.State}}
 			}
 		}
+	}
+	if !s.stillAllowed(ctx, r.approvalID, targets) {
+		s.finish(ctx, auditID, outboxID, "blocked", codeNotAuthorized, nil, start)
+		return GroupResult{}, E(codeNotAuthorized)
 	}
 	// 11. chamada ao WhatsApp
 	sctx, cancel := context.WithTimeout(ctx, 60*time.Second)

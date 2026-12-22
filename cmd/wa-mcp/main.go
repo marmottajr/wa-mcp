@@ -1,6 +1,6 @@
 // wa-mcp — serviço WhatsApp ↔ MCP. Subcomandos: run | migrate | status | healthcheck |
 // key {create,rotate,revoke,list} | killswitch {on,off,status} | pairing-window <dur> |
-// pair-code <+E164> | reprocess [--out] | dump [--db] | selftest-url | selftest-upload | webhook test | version
+// allowlist {add,set,remove,list} | pair-code <+E164> | reprocess [--out] | dump [--db] | selftest-url | selftest-upload | webhook test | version
 package main
 
 import (
@@ -58,7 +58,7 @@ func main() {
 		cfgPath = "/etc/wa-mcp/config.toml"
 	}
 	if len(os.Args) < 2 {
-		die("uso: wa-mcp <run|migrate|status|connlog|transcribe-queue|transcribe-backlog|contacts-stats|healthcheck|key|killswitch|pairing-window|pair-code|reprocess|dump|selftest-url|selftest-upload|webhook|version>")
+		die("uso: wa-mcp <run|migrate|status|connlog|transcribe-queue|transcribe-backlog|contacts-stats|healthcheck|key|allowlist|killswitch|pairing-window|pair-code|reprocess|dump|selftest-url|selftest-upload|webhook|version>")
 	}
 	cmd, args := os.Args[1], os.Args[2:]
 	if cmd == "version" {
@@ -96,6 +96,8 @@ func main() {
 		cmdKill(ctx, cfg, args)
 	case "chat":
 		cmdChat(ctx, cfg, args)
+	case "allowlist":
+		cmdAllowlist(ctx, cfg, args)
 	case "audit":
 		cmdAudit(ctx, cfg, args)
 	case "connlog":
@@ -223,6 +225,7 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 	var sup *session.Supervisor
 	if *stub {
 		st.SetState("stub")
+		deps.Allow = newAllowlist(cfg, db, nil)
 		deps.WAVersion = "n/a (stub)"
 	} else {
 		sdb, err := sqlite.OpenSession(filepath.Join(cfg.Paths.DBDir, "session.db"))
@@ -236,6 +239,7 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 		}
 		defer ad.Close()
 		deps.WAVersion = ad.Version()
+		deps.Allow = newAllowlist(cfg, db, ad.OwnJIDs)
 		rs, err := raw.New(db, cfg.Paths.RawDir, cfg.Archive.Newsletters)
 		if err != nil {
 			die("%v", err)
@@ -249,6 +253,10 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 		deps.ProfilePic = &profilepic.Service{Client: ad, Fetcher: profilepic.NewFetcher(), InlineMax: cfg.MCP.InlineMaxBytes,
 			PerHour: envInt("WA_MCP_PROFILE_PIC_PER_HOUR", profilepic.DefaultPerHour, 1, 3600), Log: log}
 	}
+	if deps.Allow.On() {
+		sum := deps.Allow.Summary(ctx)
+		log.Info("chat allowlist enabled (fail-closed)", "entries", sum.Count, "read", sum.Read, "auto", sum.Auto, "approval_ttl_h", cfg.Allowlist.ApprovalTTLHours)
+	}
 	mcpserver.AppVersion = version
 	startHealth(ctx, cfg, hub, st, ks, deps, log)
 	pub := &httpd.Public{DB: db, Keys: keyStore(cfg, db), Fails: auth.NewFailLimiter(cfg.Auth.MaxFailedPerIP10Min), Signer: signer(cfg),
@@ -261,7 +269,7 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 		log.Error("administração DESATIVADA: chave de administração indisponível (só /healthz responde)", "err", kerr)
 		adminKey = nil
 	}
-	adm := &http.Server{Addr: cfg.Server.AdminListen, Handler: (&httpd.Admin{PairDir: cfg.Paths.PairDir, Key: adminKey, Status: func(r *http.Request) any { return mcpserver.BuildStatus(r.Context(), deps) }}).Handler(), ReadHeaderTimeout: 5 * time.Second}
+	adm := &http.Server{Addr: cfg.Server.AdminListen, Handler: (&httpd.Admin{PairDir: cfg.Paths.PairDir, Key: adminKey, Status: func(r *http.Request) any { return mcpserver.AdminStatus(r.Context(), deps) }}).Handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			die("listen: %v", err)
@@ -592,23 +600,30 @@ func cmdAudit(ctx context.Context, cfg *config.Config, args []string) {
 	fs.Parse(args)
 	db := openArchive(ctx, cfg)
 	defer db.Close()
-	rows, err := db.QueryContext(ctx, `SELECT id, ts, key_id, tool, to_jid, recipient_kind, content_kind, outcome, COALESCE(block_reason,''), COALESCE(limit_exempt,''), COALESCE(latency_ms,0), COALESCE(content_preview,'')
+	rows, err := db.QueryContext(ctx, `SELECT id, ts, key_id, tool, to_jid, recipient_kind, content_kind, outcome, COALESCE(block_reason,''), COALESCE(limit_exempt,''), COALESCE(latency_ms,0), COALESCE(content_preview,''), COALESCE(auth_mode,'-'), COALESCE(approval_id,'-')
 		FROM send_audit ORDER BY id DESC LIMIT ?`, *n)
 	if err != nil {
 		die("%v", err)
 	}
 	defer rows.Close()
 	tw := tabwriter.NewWriter(os.Stdout, 2, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tTS\tKEY\tTOOL\tTO\tKIND\tCONTENT\tOUTCOME\tREASON\tEXEMPT\tMS\tPREVIEW")
+	head := "ID\tTS\tKEY\tTOOL\tTO\tKIND\tCONTENT\tOUTCOME\tREASON\tEXEMPT\tMS\tPREVIEW"
+	if cfg.Allowlist.Enabled {
+		head += "\tAUTH\tAPPROVAL"
+	}
+	fmt.Fprintln(tw, head)
 	for rows.Next() {
 		var id, ts, lat int64
-		var key, tool, to, rk, ck, out, reason, ex, pv string
-		_ = rows.Scan(&id, &ts, &key, &tool, &to, &rk, &ck, &out, &reason, &ex, &lat, &pv)
+		var key, tool, to, rk, ck, out, reason, ex, pv, auth, approval string
+		_ = rows.Scan(&id, &ts, &key, &tool, &to, &rk, &ck, &out, &reason, &ex, &lat, &pv, &auth, &approval)
 		if !*prev {
 			pv = fmt.Sprintf("<%d car.>", len([]rune(pv)))
 		}
 		if len(to) > 8 { // nunca o número completo no terminal/logs
 			to = "…" + to[len(to)-8:]
+		}
+		if cfg.Allowlist.Enabled {
+			pv += "\t" + auth + "\t" + approval
 		}
 		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d\t%s\n", id, time.UnixMilli(ts).Format("2006-01-02 15:04:05"), key, tool, to, rk, ck, out, reason, ex, lat, pv)
 	}

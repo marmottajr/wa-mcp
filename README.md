@@ -140,6 +140,8 @@ Comandos a partir de `~/wa-mcp` no Mac Mini; `CLI` = `docker compose exec -T wa-
   (`send_audit`); **kill switch** (`read_only|halt`) — o agente só o pode **ativar**, desativar é local.
   Isenção de limites **só** para o self-chat e para a allowlist `WA_MCP_SEND_EXEMPT_CHATS` (ex.: grupo
   "resumos"); os envios isentos continuam auditados (`send_audit.limit_exempt`).
+* **Allowlist de chats (opcional, desligada por omissão):** com `[allowlist] enabled = true`, só os chats autorizados
+  geram webhook e aceitam escrita, e o nível `read` exige aprovação em dois passos — [docs/ALLOWLIST.md](docs/ALLOWLIST.md).
 * **Sessão do WhatsApp** (`session.db`) = acesso à conta: só no volume, 0600, fora de qualquer backup.
 * **Arquivo:** guarda tudo, incluindo temporárias, visualização única e apagadas (marcadas); **status/stories
   nunca** (a configuração recusa ligá-los). Backup só no disco local (Etapa 5), sem nuvem.

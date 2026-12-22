@@ -81,6 +81,7 @@ func startSend(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Adapt
 			return err
 		},
 		OnHalt: sup.Kick,
+		Allow:  deps.Allow, ApprovalDir: cfg.Paths.UploadsDir,
 	}
 	if n, err := svc.Recover(ctx); err == nil && n > 0 {
 		log.Warn("envios interrompidos marcados como falhados (não são reenviados)", "n", n)
@@ -94,6 +95,21 @@ func startSend(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Adapt
 		Groups: &send.GroupService{Svc: svc, Client: ad, Cfg: send.GroupConfig{Enabled: cfg.Groups.Enabled, Limits: groupLimits(cfg),
 			MaxImageBytes: cfg.MCP.InlineMaxUploadBytes}}}
 	go uploadsJanitor(ctx, db, log)
+	if deps.Allow.On() {
+		svc.SweepApprovals(ctx, true)
+		go func() {
+			t := time.NewTicker(10 * time.Minute)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-t.C:
+					svc.SweepApprovals(ctx, false)
+				}
+			}
+		}()
+	}
 	log.Info("etapa 4 ativa", "send_enabled", enabled, "groups_enabled", cfg.Groups.Enabled, "exempt_self", cfg.Send.ExemptSelfChat, "exempt_chats", len(cfg.Send.ExemptChats))
 }
 

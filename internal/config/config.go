@@ -94,6 +94,11 @@ type Config struct {
 		PhotoPerHour           int  `toml:"photo_per_hour"` // group_set_photo + group_remove_photo
 		PhotoPerDay            int  `toml:"photo_per_day"`
 	} `toml:"groups"`
+	// Per-installation chat allowlist (docs/ALLOWLIST.md). Off by default; entries live in archive.db (CLI only).
+	Allowlist struct {
+		Enabled          bool `toml:"enabled"`            // override: WA_MCP_ALLOWLIST_ENABLED
+		ApprovalTTLHours int  `toml:"approval_ttl_hours"` // override: WA_MCP_ALLOWLIST_APPROVAL_TTL_HOURS; 1..168
+	} `toml:"allowlist"`
 	Webhook struct {
 		Enabled       bool     `toml:"enabled"`
 		URL           string   `toml:"url"`         // override: WA_MCP_WEBHOOK_URL
@@ -173,6 +178,7 @@ func Defaults() *Config {
 	c.Groups.InviteLinkPerHour = 10
 	c.Groups.CreatePerDay = 3
 	c.Groups.PhotoPerHour, c.Groups.PhotoPerDay = 5, 20
+	c.Allowlist.ApprovalTTLHours = 24
 	c.Webhook.Types = []string{"text", "audio", "ptt", "image", "video", "document", "sticker", "location", "contact"}
 	c.Webhook.MaxAttempts = 12
 	c.Webhook.TimeoutSec = 10
@@ -217,6 +223,9 @@ func Load(path string) (*Config, error) {
 		}
 	}
 	applyEnv(c)
+	if err := applyAllowlistEnv(c); err != nil {
+		return c, err
+	}
 	return c, c.validate()
 }
 
@@ -299,6 +308,26 @@ func applyEnv(c *Config) {
 		g.BaseURL = v
 	}
 	normalizeGemini(c)
+}
+
+// applyAllowlistEnv: empty = unset (compose always passes the variables). Unlike the other overrides, an unparsable
+// value refuses to start: silently falling back to "disabled" would remove a protection the owner asked for.
+func applyAllowlistEnv(c *Config) error {
+	if v := strings.TrimSpace(os.Getenv("WA_MCP_ALLOWLIST_ENABLED")); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return fmt.Errorf("WA_MCP_ALLOWLIST_ENABLED: must be true or false")
+		}
+		c.Allowlist.Enabled = b
+	}
+	if v := strings.TrimSpace(os.Getenv("WA_MCP_ALLOWLIST_APPROVAL_TTL_HOURS")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return fmt.Errorf("WA_MCP_ALLOWLIST_APPROVAL_TTL_HOURS: must be an integer (hours)")
+		}
+		c.Allowlist.ApprovalTTLHours = n
+	}
+	return nil
 }
 
 // Provedores principais de transcrição aceites em [transcribe] primary / WA_MCP_TRANSCRIBE_PRIMARY.
@@ -384,6 +413,9 @@ func (c *Config) validate() error {
 	}
 	if n := c.Groups.PhotoPerDay; n < 1 || n > 500 {
 		return fmt.Errorf("groups.photo_per_day=%d: tem de estar entre 1 e 500", n)
+	}
+	if n := c.Allowlist.ApprovalTTLHours; n < 1 || n > 168 {
+		return fmt.Errorf("allowlist.approval_ttl_hours=%d: must be between 1 and 168", n)
 	}
 	if g := c.Transcribe.Gemini; c.UseGemini() && !strings.HasPrefix(g.BaseURL, "https://") && !strings.HasPrefix(g.BaseURL, "http://") {
 		return fmt.Errorf("transcribe.gemini.base_url inválido (tem de começar por https://)")

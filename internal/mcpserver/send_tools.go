@@ -221,6 +221,9 @@ func errOut(ctx context.Context, e *send.Err) string {
 		det = m
 	}
 	setErr(ctx, e.RetryAfter, det)
+	if ed, ok := ctx.Value(ctxErrKey{}).(*errDetail); ok {
+		ed.pending = e.Approval
+	}
 	return e.Code
 }
 
@@ -503,6 +506,7 @@ func registerSend(s *mcp.Server, d *Deps) {
 			}
 			r := baseReq(ctx, "edit_message", in.SendCommon)
 			r.To, r.Kind, r.TargetRef = t.ChatJID, "edit", refOf(t.ID)
+			r.NotAfter = time.UnixMilli(t.TS).Add(win)
 			r.Preview, r.Hash, r.Bytes = send.Preview(in.Text), send.NormText(in.Text), int64(len(in.Text))
 			r.ReqHash = send.Hash("edit_message", refOf(t.ID), in.Text)
 			text, tgt := in.Text, &wa.OutTarget{MessageID: t.WAID, SenderJID: t.Sender, FromMe: true}

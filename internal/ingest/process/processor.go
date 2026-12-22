@@ -22,6 +22,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
+	"wa-mcp/internal/allowlist"
 	"wa-mcp/internal/logredact"
 	"wa-mcp/internal/wa"
 )
@@ -40,6 +41,7 @@ type Options struct {
 	WebhookIncludeFromMe bool
 	TranscribeEnabled    bool
 	Newsletters          bool
+	Allow                *allowlist.Engine // chat allowlist: only filters webhooks, never the archive
 }
 
 type Processor struct {

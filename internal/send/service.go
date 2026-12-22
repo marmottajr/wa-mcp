@@ -3,11 +3,12 @@
 //
 // Pipeline (por ordem; falha → erro tipado + linha 'blocked' em send_audit):
 //
-//	kill switch → send.enabled → validação/tipo de destino → idempotência → destinatário novo (quota)
+//	kill switch → send.enabled → validação/tipo de destino → [allowlist] → idempotência → destinatário novo (quota)
 //	→ limites (janelas deslizantes sobre send_audit) → anti-repetição → auditoria 'pending' + outbox
 //	→ fila serializada (intervalo mínimo + jitter) → envio → auditoria final ('sent'|'failed').
 //
 // Isentos de limites (mas auditados e sujeitos ao kill switch): self-chat e WA_MCP_SEND_EXEMPT_CHATS.
+// A isenção de limites NÃO dispensa a allowlist de chats (approval.go, docs/ALLOWLIST.md).
 package send
 
 import (
@@ -25,6 +26,7 @@ import (
 	"time"
 	"wa-mcp/internal/alert"
 
+	"wa-mcp/internal/allowlist"
 	"wa-mcp/internal/contract"
 	"wa-mcp/internal/killswitch"
 	"wa-mcp/internal/wa"
@@ -75,6 +77,9 @@ type Service struct {
 	Now        func() time.Time
 	Sleep      func(ctx context.Context, d time.Duration) error
 
+	Allow       *allowlist.Engine // chat allowlist; nil or disabled = no authorization step
+	ApprovalDir string            // frozen media of pending approvals (required for media when Allow is on)
+
 	mu          sync.Mutex
 	last        time.Time
 	consecFails int
@@ -86,6 +91,8 @@ type Err struct {
 	RetryAfter int
 	Rule       string
 	Extra      map[string]any // metadados extra para details (ex.: índice do participante inválido); nunca conteúdo
+	Unsent     bool           // stopped by a guard: certainly nothing reached WhatsApp
+	Approval   *Approval      // only with CodeApprovalRequired
 }
 
 func (e *Err) Error() string { return e.Code }
@@ -103,10 +110,13 @@ type Request struct {
 	RepeatCheck                      bool   // aplica anti-repetição (texto)
 	ReqHash                          string // sha256 do pedido normalizado (idempotência)
 	Bytes                            int64
-	AllowNew                         bool   // só envios "novos" (texto/média) podem ir para destinatários novos
-	TargetRef                        string // reação/edição/leitura: ref da mensagem alvo
-	Build                            func(chatJID, id string) (wa.OutMessage, error)
-	Read                             []ReadBatch // mark_as_read: um lote por remetente
+	AllowNew                         bool                                            // só envios "novos" (texto/média) podem ir para destinatários novos
+	TargetRef                        string                                          // reação/edição/leitura: ref da mensagem alvo
+	Build                            func(chatJID, id string) (wa.OutMessage, error) `json:"-"`
+	Read                             []ReadBatch                                     // mark_as_read: um lote por remetente
+	NotAfter                         time.Time                                       // edits: end of the edit window (caps the life of a pending approval)
+
+	approvalID string // set only by Confirm: this exact request was approved by the owner
 }
 
 type ReadBatch struct {
@@ -406,6 +416,7 @@ func (s *Service) quota(ctx context.Context) Quota {
 type audit struct {
 	r             *Request
 	to, rk, exmpt string
+	auth          string // auto|approved; "" = allowlist off or not authorized
 }
 
 func nz(s string) any {
@@ -423,9 +434,9 @@ func (s *Service) insertAudit(ctx context.Context, a audit, outcome, reason stri
 		a.rk = "known"
 	}
 	r := a.r
-	res, err := s.DB.ExecContext(ctx, `INSERT INTO send_audit(ts,key_id,remote_ip,tool,to_jid,recipient_kind,content_kind,content_preview,content_sha256,bytes,outcome,block_reason,client_request_id,latency_ms,limit_exempt)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.now().UnixMilli(), r.KeyID, nz(r.IP), r.Tool, truncate(a.to, 64), a.rk, r.Kind, nz(r.Preview), nz(r.Hash),
-		r.Bytes, outcome, nz(reason), nz(r.ClientRequestID), latency, nz(a.exmpt))
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO send_audit(ts,key_id,remote_ip,tool,to_jid,recipient_kind,content_kind,content_preview,content_sha256,bytes,outcome,block_reason,client_request_id,latency_ms,limit_exempt,auth_mode,approval_id)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, s.now().UnixMilli(), r.KeyID, nz(r.IP), r.Tool, truncate(a.to, 64), a.rk, r.Kind, nz(r.Preview), nz(r.Hash),
+		r.Bytes, outcome, nz(reason), nz(r.ClientRequestID), latency, nz(a.exmpt), nz(a.auth), nz(r.approvalID))
 	if err != nil {
 		s.log().Error("send_audit", "err", err)
 		return 0
@@ -487,6 +498,7 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 		a.rk = "group"
 	}
 	block := func(e *Err) (Result, *Err) {
+		e.Unsent = true
 		if !r.DryRun {
 			reason := e.Code
 			if e.Rule != "" {
@@ -531,6 +543,16 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 	default:
 		a.rk = "new"
 	}
+	// 5b. chat allowlist (before idempotency: a chat that left the list gets nothing back). Dry runs are checked too.
+	needsApproval, label := false, ""
+	if s.Allow.On() {
+		d := s.check(ctx, t.JID)
+		if e := levelErr(d.Level, r.Kind == "read"); e != nil {
+			return block(e)
+		}
+		needsApproval, label = d.Level == allowlist.Read && r.approvalID == "", d.Label
+		a.auth = authMode(r.approvalID)
+	}
 	// 6. idempotência
 	if r.ClientRequestID != "" {
 		if res, e, found := s.previous(ctx, &r, t); found {
@@ -549,6 +571,10 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 		if day >= s.Cfg.Limits.NewPerDay || week >= s.Cfg.Limits.NewPerWeek {
 			return block(E("new_recipient_blocked"))
 		}
+	}
+	// 8b. level `read`: freeze the action and wait for the owner. Limits apply when it is confirmed.
+	if needsApproval && !r.DryRun {
+		return Result{}, s.stageSend(ctx, r, t.JID, label)
 	}
 	// 9–10. limites e anti-repetição (isentos saltam, mas ficam auditados)
 	if a.exmpt == "" {
@@ -581,6 +607,15 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 		if !ok {
 			return block(E("not_found"))
 		}
+		if s.Allow.On() && jid != t.JID { // the server may answer with another form of the number: check what will be used
+			d := s.check(ctx, jid)
+			if e := levelErr(d.Level, false); e != nil {
+				return block(e)
+			}
+			if d.Level == allowlist.Read && r.approvalID == "" {
+				return Result{}, s.stageSend(ctx, r, jid, d.Label)
+			}
+		}
 		t.JID, a.to = jid, jid
 	}
 	// 11. auditoria 'pending' + outbox (antes de enviar: rasto se o processo morrer)
@@ -612,6 +647,10 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 			s.finish(ctx, auditID, outboxID, "blocked", "kill_switch_active", nil, start)
 			return Result{}, E("kill_switch_active")
 		}
+	}
+	if !s.stillAllowed(ctx, r.approvalID, []string{t.JID}) {
+		s.finish(ctx, auditID, outboxID, "blocked", codeNotAuthorized, nil, start)
+		return Result{}, E(codeNotAuthorized)
 	}
 	// 13. envio
 	sctx, cancel := context.WithTimeout(ctx, 90*time.Second)

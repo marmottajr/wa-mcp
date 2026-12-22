@@ -7,6 +7,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"wa-mcp/internal/allowlist"
 	"wa-mcp/internal/contract"
 	"wa-mcp/internal/killswitch"
 )
@@ -103,11 +104,35 @@ type StatusOut struct {
 }
 
 func registerStatus(s *mcp.Server, d *Deps) {
-	addTool(s, d, "get_connection_status",
-		"Estado da ligação ao WhatsApp, do arquivo e das proteções (kill switch, envio). Primeira chamada de qualquer sessão. Sem parâmetros. Devolve só metadados.",
+	const desc = "Estado da ligação ao WhatsApp, do arquivo e das proteções (kill switch, envio). Primeira chamada de qualquer sessão. Sem parâmetros. Devolve só metadados."
+	if d.Allow.On() {
+		addTool(s, d, "get_connection_status", desc, "read", func(ctx context.Context, _ StatusIn) (StatusAllowlistOut, string) {
+			return buildStatusAllowlist(ctx, d), ""
+		})
+		return
+	}
+	addTool(s, d, "get_connection_status", desc,
 		"read", func(ctx context.Context, _ StatusIn) (StatusOut, string) {
 			return BuildStatus(ctx, d), ""
 		})
+}
+
+// StatusAllowlistOut: status when the chat allowlist is enabled (counts only, never JIDs or labels).
+type StatusAllowlistOut struct {
+	StatusOut
+	allowlist.Summary
+}
+
+func buildStatusAllowlist(ctx context.Context, d *Deps) StatusAllowlistOut {
+	return StatusAllowlistOut{StatusOut: BuildStatus(ctx, d), Summary: d.Allow.Summary(ctx)}
+}
+
+// AdminStatus is the body of /status: BuildStatus plus the allowlist counts when it is enabled.
+func AdminStatus(ctx context.Context, d *Deps) any {
+	if d.Allow.On() {
+		return buildStatusAllowlist(ctx, d)
+	}
+	return BuildStatus(ctx, d)
 }
 
 func BuildStatus(ctx context.Context, d *Deps) StatusOut {

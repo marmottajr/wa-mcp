@@ -46,7 +46,7 @@ func startStage2(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Ada
 			log.Error("webhook desligado: URL inválido")
 		} else {
 			whk = &webhook.Worker{DB: db, URL: cfg.Webhook.URL, Secret: sec, MaxAttempts: cfg.Webhook.MaxAttempts,
-				Timeout: time.Duration(cfg.Webhook.TimeoutSec) * time.Second, Log: log}
+				Timeout: time.Duration(cfg.Webhook.TimeoutSec) * time.Second, Log: log, Allow: deps.Allow}
 		}
 	}
 	deps.WebhookEnabled = whk != nil
@@ -54,7 +54,7 @@ func startStage2(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Ada
 	var tr *transcribe.Worker
 	if cfg.Transcribe.Enabled {
 		tr = &transcribe.Worker{DB: db, MediaDir: cfg.Paths.MediaDir, URL: cfg.Transcribe.URL, Model: cfg.Transcribe.Model, Language: cfg.Transcribe.Language,
-			MaxAttempts: cfg.Transcribe.MaxAttempts, MaxSeconds: 1800, Concurrency: cfg.Transcribe.Concurrency, Webhook: whk != nil, Log: log}
+			MaxAttempts: cfg.Transcribe.MaxAttempts, MaxSeconds: 1800, Concurrency: cfg.Transcribe.Concurrency, Webhook: whk != nil, Log: log, Allow: deps.Allow}
 		if whk != nil {
 			tr.OnOutbox = whk.Wake
 		}
@@ -107,7 +107,7 @@ func startStage2(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Ada
 
 	proc := &process.Processor{DB: db, RawDir: cfg.Paths.RawDir, DecodeReceipt: wm.DecodeReceipt, DecodeOther: wm.DecodeOther, Log: log,
 		Opt: process.Options{WebhookEnabled: whk != nil, WebhookTypes: cfg.Webhook.Types, WebhookIncludeFromMe: cfg.Webhook.IncludeFromMe,
-			TranscribeEnabled: tr != nil, Newsletters: cfg.Archive.Newsletters}}
+			TranscribeEnabled: tr != nil, Newsletters: cfg.Archive.Newsletters, Allow: deps.Allow}}
 	proc.Ident = func() (process.Decoder, string, string) {
 		d := ad.Decoder()
 		if d.OwnPN != "" {

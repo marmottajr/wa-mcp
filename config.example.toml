@@ -38,7 +38,7 @@ device_name       = "wa-mcp (arquivo)"
 platform_type     = "DESKTOP"        # validar na Etapa 1 se entrega mais histórico
 require_full_sync = true
 
-[send]                               # Etapa 4a. Envio direto, sem passo de confirmação (não existe)
+[send]                               # Etapa 4a. Envio direto, sem passo de confirmação (exceto com [allowlist] ligada)
 enabled                       = true    # Etapa 4 implementada; env WA_MCP_SEND_ENABLED sobrepõe
 min_gap_ms        = 3000
 jitter_ms         = 2000
@@ -64,6 +64,12 @@ invite_link_per_hour      = 10       # consultar + revogar/gerar link de convite
 create_per_day            = 3
 photo_per_hour            = 5        # 1–60; group_set_photo + group_remove_photo (contam também em ops_per_*)
 photo_per_day             = 20       # 1–500; a imagem segue o limite mcp.inline_max_upload_bytes
+
+[allowlist]                          # per-installation chat allowlist with two-step approval; see docs/ALLOWLIST.md
+enabled            = false           # env WA_MCP_ALLOWLIST_ENABLED. false = no filtering at all.
+                                     # true = fail-closed: only listed chats notify (webhook) and can be written to.
+                                     # Manage entries with `wa-mcp allowlist add|set|remove|list` (no restart needed).
+approval_ttl_hours = 24              # 1-168; env WA_MCP_ALLOWLIST_APPROVAL_TTL_HOURS. Lifetime of a pending approval
 
 [webhook]                            # Etapa 2c. URL/segredo/tipos também por env
 enabled         = false

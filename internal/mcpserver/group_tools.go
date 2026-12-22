@@ -93,7 +93,7 @@ func groupReq(ctx context.Context, tool, kind string, c GroupCommon) send.GroupR
 	return send.GroupRequest{Tool: tool, KeyID: keyIDFrom(ctx), IP: ipFrom(ctx), ClientRequestID: c.ClientRequestID, DryRun: c.DryRun, Kind: kind}
 }
 
-// groupExec executa e acrescenta os nomes (não confiáveis) do arquivo em untrusted_content.
+// groupExec executa a operação (guardas em send.GroupService).
 func (d *Deps) groupExec(ctx context.Context, r send.GroupRequest) (GroupOut, string) {
 	out := GroupOut{Notice: contract.UntrustedNotice}
 	if len(r.ClientRequestID) > 64 || len(r.Participants) > 200 {
@@ -103,7 +103,12 @@ func (d *Deps) groupExec(ctx context.Context, r send.GroupRequest) (GroupOut, st
 	if e != nil {
 		return out, errOut(ctx, e)
 	}
-	out.GroupResult = res
+	return d.groupOut(ctx, res), ""
+}
+
+// groupOut acrescenta os nomes (não confiáveis) do arquivo em untrusted_content.
+func (d *Deps) groupOut(ctx context.Context, res send.GroupResult) GroupOut {
+	out := GroupOut{Notice: contract.UntrustedNotice, GroupResult: res}
 	for i := range out.Participants {
 		var n sql.NullString
 		_ = d.DB.QueryRowContext(ctx, `SELECT `+nameOf("x.j")+` FROM (SELECT ? AS j) x`, out.Participants[i].JID).Scan(&n)
@@ -116,7 +121,7 @@ func (d *Deps) groupExec(ctx context.Context, r send.GroupRequest) (GroupOut, st
 		name = n.String
 	}
 	out.Untrusted.GroupName = name
-	return out, ""
+	return out
 }
 
 func registerGroupAdmin(s *mcp.Server, d *Deps) {
