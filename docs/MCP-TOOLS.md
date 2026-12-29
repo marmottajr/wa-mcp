@@ -201,15 +201,16 @@ Response: `duration_s`, `language`, `model`, `notice`, `ref`, `state`, `untruste
 
 ## `get_updates`
 
-Incremental feed: what changed since after_seq (new messages, edits, revocations, reactions). For periodic polling; store the returned last_seq.
+Incremental feed: what changed since after_seq (new messages, edits, revocations, reactions; finished transcriptions on request). For periodic polling, or long-polling with wait_seconds; store the returned last_seq.
 
 | Parameter | Type | Req. | Description |
 |---|---|---|---|
 | `after_seq` | integer | yes | 0 the first time; then the returned last_seq |
 | `chat_jid` | string |  |  |
 | `include_from_me` | boolean |  |  |
-| `kinds` | [null array] |  | message_new\|message_edited\|message_revoked\|reaction\|receipt\|chat_update |
+| `kinds` | [null array] |  | message_new\|message_edited\|message_revoked\|reaction\|receipt\|chat_update\|transcription_ready (default: the first four; transcription_ready only when listed here) |
 | `limit` | integer |  | default 100, max 500 |
+| `wait_seconds` | integer |  | 0 to 25, default 0: if no event matches the filters, wait up to this long for one before answering |
 
 Response: `events`, `gap`, `has_more`, `last_seq`, `notice`, `oldest_available_seq`.
 
@@ -757,3 +758,31 @@ or `.whatsapp.com` (no userinfo, port 443), effective IP validated at dial time 
 unspecified/multicast/reserved — protects against DNS rebinding), no proxy, cookies or credentials, ≤ 3
 redirects, each revalidated, 15 s, ≤ 5 MiB, MIME from the content.
 
+# `get_updates` — long-polling and `transcription_ready`
+
+Both are optional; a client that uses neither sees no change. Clients can detect support in `tools/list` (the `wait_seconds`
+property of the input schema). Rationale: [DECISIONS.md](DECISIONS.md) no. 87–88.
+
+**Long-polling.** With `wait_seconds` (integer, 0–25, default 0; outside the range → `invalid_argument`), a call with no
+matching event waits until one arrives or the time runs out. The response format is the same; at the deadline `events` is empty
+and `last_seq` may still have advanced over filtered events.
+
+* Answers immediately if there are events already, on `gap: true`, on shutdown, and above the cap of concurrent waiting calls
+  (8 per key, 32 in total). An empty answer can therefore arrive early: pause briefly (≥ 1 s) before calling again in that case.
+* The client's HTTP timeout must exceed `wait_seconds` (e.g. + 10 s): headers are only sent with the answer.
+* If the client disconnects, the wait ends. If the key is revoked while waiting, no events are delivered (`forbidden`).
+
+**`transcription_ready`.** Delivered only when listed in `kinds`; asking for `chat_update` does not return it. One event each time a
+transcription job ends. Same `chat_jid` filter and exclusion list as the other events; transcriptions of the owner's own audio
+only with `include_from_me: true`, like `message_new`.
+
+```json
+{"seq": 123, "kind": "transcription_ready", "ts": {"ts_ms": 0, "iso": "…"}, "chat_jid": "…", "actor_jid": "…",
+ "message": {"ref": "m_45", "message_id": "…", "has_transcription": true, "untrusted_content": {"transcription": "[áudio 0:42] …"}},
+ "transcription": {"state": "done", "model": "…", "language": "pt", "duration_s": 42, "untrusted_content": {"text": "[áudio 0:42] …"}}}
+```
+
+* `message` is the usual message object (shortened above). `transcription` uses the field names of `get_transcription`; its text is
+  the same as `message.untrusted_content.transcription`.
+* `transcription.state`: `done`, `failed` (all attempts used) or `skipped` (audio over the duration limit). Only `done` has text.
+* Audio transcribed before the upgrade generates no event; `transcribe-backlog` jobs do.

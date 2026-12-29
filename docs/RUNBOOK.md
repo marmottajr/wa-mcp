@@ -246,3 +246,22 @@ With `GEMINI_API_KEY` set, the worker first transcribes via **Gemini Transcribe*
 * Until 2026-12-07: `panic: runtime error: slice bounds out of range` in `mcpserver.fold` with concurrent contact searches
   (shared x/text transformer). Fixed in decision 76 (`sync.Pool`). If a panic shows up again:
   `docker compose logs wa-mcp 2>&1 | grep -n panic`, save the stack trace (without personal data) and notify DevForge.
+
+## 15. Internal listener for a companion service (optional)
+
+Lets a service in another compose project on the same host call `/mcp` without going through the tunnel. Off by default.
+
+1. Create the network once: `docker network create --internal wa-mcp-internal` (another name: `WA_MCP_INTERNAL_NETWORK` in `.env`).
+2. In `.env`: `COMPOSE_FILE=compose.yaml:compose.internal.yaml` (so that every script and command uses both files), then
+   `deploy/scripts/up.sh --no-deps wa-mcp`. The log shows `internal listener active`.
+3. Create a key for the companion with the scopes it needs: `docker compose exec -T wa-mcp /wa-mcp key create --name companion --scopes "read media"`.
+4. The companion joins the same external network and uses `http://wa-mcp-internal:8082/mcp` (alias: `WA_MCP_INTERNAL_ALIAS`; port:
+   `WA_MCP_INTERNAL_LISTEN`).
+
+* **Routes:** `/mcp` and `/m/{token}` (signed downloads); everything else is `404`. `download_url` from `get_media` still carries
+  `public_base_url`: a companion without Internet access replaces scheme and host with the internal ones and keeps the path (the token is valid on both).
+* **`404` on `/mcp`:** the `Host` name is not in `internal_allowed_hosts` (the override sets it to the alias).
+* **Network scope:** a Docker network opens every port the container listens on, so members of this one also reach 8080 (public listener;
+  Bearer) and 8081 (admin; separate Bearer, except `/healthz`). Likewise 8082 listens on all of the container's networks.
+  Connect only trusted services, and never give them `secrets/admin_api_key`.
+* **Turn off:** remove `COMPOSE_FILE` from `.env` and run `deploy/scripts/up.sh --no-deps wa-mcp`.

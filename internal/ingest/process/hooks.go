@@ -161,6 +161,19 @@ func ReindexMedia(tx *sql.Tx, mediaSHA string) ([]int64, error) {
 	return ids, nil
 }
 
+// FeedTranscription writes the opt-in `transcription_ready` event in the SAME transaction that closes the
+// transcription job. state is the final job state (done|failed|skipped); no text goes into the feed.
+// If the message no longer exists (merged duplicate) nothing is written. See migration 0010 for ext_kind.
+func FeedTranscription(tx *sql.Tx, msgID int64, state string, nowMS int64) error {
+	b, err := json.Marshal(map[string]string{"state": state})
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO events_feed (kind, ext_kind, chat_id, message_id, actor_jid, payload_json, ts)
+		SELECT 'chat_update', 'transcription_ready', chat_id, id, sender_jid, ?, ? FROM messages WHERE id=?`, string(b), nowMS, msgID)
+	return err
+}
+
 func mutedFlag(until *int64, nowMS int64) *bool {
 	if until == nil {
 		return nil

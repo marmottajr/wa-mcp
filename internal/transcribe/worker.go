@@ -40,7 +40,8 @@ type Worker struct {
 	Log         *slog.Logger
 	HTTP        *http.Client
 	OnOutbox    func()
-	Concurrency int // 0 or 1 = one at a time (default)
+	OnFeed      func() // called after committing a transcription_ready event (optional)
+	Concurrency int    // 0 or 1 = one at a time (default)
 	// Primary: optional primary provider (Gemini). nil = whisper only. If it fails, whisper in the same job.
 	Primary Provider
 
@@ -196,8 +197,7 @@ func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 		w.mu.Lock()
 		w.stats.skipped++
 		w.mu.Unlock()
-		_, err := w.DB.ExecContext(ctx, `UPDATE transcription_jobs SET state='skipped', error='longer_than_limit', lease_until_ts=NULL, updated_ts=? WHERE id=?`, now, j.id)
-		return true, err
+		return true, w.closeJob(ctx, j, "skipped", `UPDATE transcription_jobs SET state='skipped', error='longer_than_limit', lease_until_ts=NULL, updated_ts=? WHERE id=?`, now, j.id)
 	}
 	// rel_path = media/ab/cd/<sha>.<ext>; MediaDir = /data/media
 	path := filepath.Join(w.MediaDir, strings.TrimPrefix(filepath.Clean(j.relPath), "media/"))
@@ -213,7 +213,14 @@ func (w *Worker) RunOne(ctx context.Context) (bool, error) {
 			w.stats.failed++
 			w.mu.Unlock()
 		}
-		_, uerr := w.DB.ExecContext(ctx, `UPDATE transcription_jobs SET state=?, error=?, next_attempt_ts=?, lease_until_ts=NULL, updated_ts=? WHERE id=?`, state, truncate(err.Error(), 200), next, now, j.id)
+		const q = `UPDATE transcription_jobs SET state=?, error=?, next_attempt_ts=?, lease_until_ts=NULL, updated_ts=? WHERE id=?`
+		args := []any{state, truncate(err.Error(), 200), next, now, j.id}
+		var uerr error
+		if state == "failed" {
+			uerr = w.closeJob(ctx, j, state, q, args...)
+		} else { // will be retried: no event yet
+			_, uerr = w.DB.ExecContext(ctx, q, args...)
+		}
 		return true, errors.Join(err, uerr)
 	}
 	return true, w.finish(ctx, j, res, true)
@@ -260,6 +267,28 @@ func nullIfEmpty(s string) any {
 	return s
 }
 
+// closeJob ends a job without a transcription (failed|skipped) and writes the feed event in the same transaction.
+func (w *Worker) closeJob(ctx context.Context, j job, state, query string, args ...any) error {
+	tx, err := w.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(query, args...); err != nil {
+		return err
+	}
+	if err := process.FeedTranscription(tx, j.msgID, state, time.Now().UnixMilli()); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if w.OnFeed != nil {
+		w.OnFeed()
+	}
+	return nil
+}
+
 func (w *Worker) finish(ctx context.Context, j job, res Result, insert bool) error {
 	text := res.Text
 	now := time.Now().UnixMilli()
@@ -285,6 +314,9 @@ func (w *Worker) finish(ctx context.Context, j job, res Result, insert bool) err
 	if _, err := process.ReindexMedia(tx, j.sha); err != nil {
 		return err
 	}
+	if err := process.FeedTranscription(tx, j.msgID, "done", now); err != nil {
+		return err
+	}
 	queued := false
 	if w.Webhook {
 		// only if the message generated message_new (passed the filters) — same decision, without looking at the text
@@ -307,6 +339,9 @@ func (w *Worker) finish(ctx context.Context, j job, res Result, insert bool) err
 	w.mu.Lock()
 	w.stats.done++
 	w.mu.Unlock()
+	if w.OnFeed != nil {
+		w.OnFeed()
+	}
 	if queued && w.OnOutbox != nil {
 		w.OnOutbox()
 	}

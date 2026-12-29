@@ -29,6 +29,7 @@ import (
 
 	"wa-mcp/internal/auth"
 	"wa-mcp/internal/config"
+	"wa-mcp/internal/feed"
 	"wa-mcp/internal/guard"
 	"wa-mcp/internal/httpd"
 	"wa-mcp/internal/ingest/raw"
@@ -213,7 +214,7 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 	}
 	ks := &killswitch.KS{DB: db, SentinelPath: filepath.Join(controlDir(cfg), "KILL")}
 	st := state.New(cfg.WA.DeviceName)
-	deps := &mcpserver.Deps{DB: db, State: st, KS: ks, Log: log, SendEnabled: cfg.Send.Enabled, Loc: loc, WarnExpiryDays: cfg.Auth.WarnBeforeExpiryDays}
+	deps := &mcpserver.Deps{Feed: &feed.Notifier{}, Stop: ctx.Done(), DB: db, State: st, KS: ks, Log: log, SendEnabled: cfg.Send.Enabled, Loc: loc, WarnExpiryDays: cfg.Auth.WarnBeforeExpiryDays}
 	// Stage 5: persistent alerts + health monitor
 	hub := &alert.Hub{DB: db, Log: log, File: filepath.Join(controlDir(cfg), "alerts.jsonl")}
 	alert.SetDefault(hub)
@@ -254,7 +255,11 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 	pub := &httpd.Public{DB: db, Keys: keyStore(cfg, db), Fails: auth.NewFailLimiter(cfg.Auth.MaxFailedPerIP10Min), Signer: signer(cfg),
 		MCP: mcpserver.New(deps), Log: log, MediaDir: cfg.Paths.MediaDir, UploadsDir: cfg.Paths.UploadsDir,
 		ProxyHdr: cfg.Server.TrustedProxyHdr, RequireProxy: cfg.Server.RequireProxy, AllowedHosts: cfg.Server.AllowedHosts, MaxMCPBody: 4 << 20}
-	srv := &http.Server{Addr: cfg.Server.Listen, Handler: pub.Handler(), ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 16 << 10, IdleTimeout: 120 * time.Second}
+	srv := mcpHTTPServer(cfg.Server.Listen, pub.Handler())
+	var internal *http.Server // optional ([server] internal_listen): only /mcp and signed media, for a private network
+	if a := cfg.Server.InternalListen; a != "" {
+		internal = mcpHTTPServer(a, pub.Internal(cfg.Server.InternalAllowedHosts, auth.NewFailLimiter(cfg.Auth.MaxFailedPerIP10Min)).Handler())
+	}
 	adminKey, kerr := cfg.ReadSecret(cfg.Server.AdminKeyFile)
 	if kerr != nil {
 		// fail closed: the admin port only serves /healthz (everything else returns 503)
@@ -272,6 +277,14 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 			die("admin: %v", err)
 		}
 	}()
+	if internal != nil {
+		go func() {
+			if err := internal.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				die("internal listen: %v", err)
+			}
+		}()
+		log.Info("internal listener active", "listen", cfg.Server.InternalListen, "allowed_hosts", len(cfg.Server.InternalAllowedHosts))
+	}
 	log.Info("wa-mcp running", "version", version, "listen", cfg.Server.Listen, "admin", cfg.Server.AdminListen, "stub", *stub)
 	if sup != nil {
 		go func() {
@@ -284,7 +297,16 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 	sctx, c := context.WithTimeout(context.Background(), 10*time.Second)
 	defer c()
 	_ = srv.Shutdown(sctx)
+	if internal != nil {
+		_ = internal.Shutdown(sctx)
+	}
 	_ = adm.Shutdown(sctx)
+}
+
+// mcpHTTPServer: server for the listeners that expose /mcp. No WriteTimeout (nor ReadTimeout) on purpose: get_updates
+// may hold a request for up to 25 s (wait_seconds) and signed media downloads can be long.
+func mcpHTTPServer(addr string, h http.Handler) *http.Server {
+	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 16 << 10, IdleTimeout: 120 * time.Second}
 }
 
 // waLogger: library logs (WARN by default; WA_MCP_WA_LOG=INFO|DEBUG for diagnostics).

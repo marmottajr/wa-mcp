@@ -41,6 +41,17 @@ type Public struct {
 	RequireProxy bool
 	AllowedHosts []string // empty = any
 	MaxMCPBody   int64
+
+	internal bool // internal listener: only /mcp and /m/{token} (see Internal)
+}
+
+// Internal derives the optional internal listener ([server] internal_listen): same MCP server, keys, scopes and
+// signed media URLs, but without the upload route and without the proxy rules. Proxy headers are neither required nor
+// trusted there (a peer could forge its IP), and lockouts are counted separately from the public listener.
+func (p *Public) Internal(allowedHosts []string, fails *auth.FailLimiter) *Public {
+	q := *p
+	q.internal, q.ProxyHdr, q.RequireProxy, q.AllowedHosts, q.Fails = true, "", false, allowedHosts, fails
+	return &q
 }
 
 func (p *Public) clientIP(r *http.Request) string {
@@ -90,7 +101,7 @@ func (p *Public) Handler() http.Handler {
 		if err != nil {
 			return nil, mcpauth.ErrInvalidToken
 		}
-		return mcpserver.TokenInfo(k.KeyID, k.Scopes, p.clientIP(r), time.Time{}), nil
+		return mcpserver.WithRequestDone(mcpserver.TokenInfo(k.KeyID, k.Scopes, p.clientIP(r), time.Time{}), r.Context().Done()), nil
 	}
 	mcpH := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return p.MCP },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
@@ -119,7 +130,9 @@ func (p *Public) Handler() http.Handler {
 		}
 	})
 	mux.HandleFunc("/m/{token}", p.serveMedia)
-	mux.HandleFunc("/u/{id}", p.serveUpload)
+	if !p.internal {
+		mux.HandleFunc("/u/{id}", p.serveUpload)
+	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { notFound(w) })
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

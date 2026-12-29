@@ -6,6 +6,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -25,6 +26,9 @@ type Config struct {
 		TrustedProxyHdr string   `toml:"trusted_proxy_hdr"`
 		RequireProxy    bool     `toml:"require_proxy"`
 		AllowedHosts    []string `toml:"allowed_hosts"`
+		// Optional second listener for a companion service on a private network: only /mcp and signed media downloads.
+		InternalListen       string   `toml:"internal_listen"`        // empty = off (default); override: WA_MCP_INTERNAL_LISTEN
+		InternalAllowedHosts []string `toml:"internal_allowed_hosts"` // Host names accepted there (empty = any); override: WA_MCP_INTERNAL_ALLOWED_HOSTS (csv)
 	} `toml:"server"`
 	Session struct {
 		KeepAliveMaxFailS   int `toml:"keepalive_max_fail_s"`  // keepalives unanswered for > N s → forced reconnect (default 120)
@@ -234,6 +238,12 @@ func applyEnv(c *Config) {
 	if v := os.Getenv("WA_MCP_PUBLIC_BASE_URL"); v != "" {
 		c.Server.PublicBaseURL = v
 	}
+	if v := strings.TrimSpace(os.Getenv("WA_MCP_INTERNAL_LISTEN")); v != "" {
+		c.Server.InternalListen = v
+	}
+	if v := csv(os.Getenv("WA_MCP_INTERNAL_ALLOWED_HOSTS")); len(v) > 0 {
+		c.Server.InternalAllowedHosts = v
+	}
 	if v, ok := os.LookupEnv("WA_MCP_SEND_EXEMPT_CHATS"); ok {
 		c.Send.ExemptChats = csv(v)
 	}
@@ -334,6 +344,9 @@ func (c *Config) validate() error {
 	if _, err := c.Location(); err != nil {
 		return fmt.Errorf("invalid server.timezone %q (IANA name, e.g. UTC, Europe/Lisbon): %w", c.Server.Timezone, err)
 	}
+	if err := c.validateInternalListen(); err != nil {
+		return err
+	}
 	if c.Archive.Status {
 		return fmt.Errorf("archive.status=true is not allowed: owner's decision (status/stories stay out of the archive)")
 	}
@@ -352,6 +365,25 @@ func (c *Config) validate() error {
 	for _, t := range c.Send.AllowedChatTypes {
 		if t != "dm" && t != "group" {
 			return fmt.Errorf("send.allowed_chat_types: %q not allowed", t)
+		}
+	}
+	return nil
+}
+
+// validateInternalListen: host:port with a port of its own (sharing one with the public or admin listener would only
+// fail later, at bind time, or mix the route sets).
+func (c *Config) validateInternalListen() error {
+	a := c.Server.InternalListen
+	if a == "" {
+		return nil
+	}
+	_, port, err := net.SplitHostPort(a)
+	if n, perr := strconv.Atoi(port); err != nil || perr != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("invalid server.internal_listen %q (host:port, e.g. :8082)", a)
+	}
+	for name, other := range map[string]string{"listen": c.Server.Listen, "admin_listen": c.Server.AdminListen} {
+		if _, op, err := net.SplitHostPort(other); err == nil && op == port {
+			return fmt.Errorf("server.internal_listen %q must not use the same port as server.%s", a, name)
 		}
 	}
 	return nil

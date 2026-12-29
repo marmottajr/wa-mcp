@@ -17,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"wa-mcp/internal/contract"
+	"wa-mcp/internal/feed"
 	"wa-mcp/internal/killswitch"
 	"wa-mcp/internal/profilepic"
 	"wa-mcp/internal/state"
@@ -41,6 +42,10 @@ type Deps struct {
 	Send           *SendDeps // Stage 4 (nil = sending tools not registered)
 	// get_profile_picture (scope read; nil = tool not registered, e.g. stub mode)
 	ProfilePic *profilepic.Service
+	// get_updates long-poll (wait_seconds). Feed is signalled after each commit that may add feed events
+	// (nil = a waiting call only looks again at its deadline). Stop is closed on shutdown and releases the waiters.
+	Feed *feed.Notifier
+	Stop <-chan struct{}
 	// Stage 5 (operations)
 	Alerts        *alert.Hub
 	MediaDir      string
@@ -130,6 +135,7 @@ func addTool[In, Out any](s *mcp.Server, d *Deps, name, desc, scope string, h fu
 			code = "forbidden"
 		} else {
 			hctx := context.WithValue(context.WithValue(ctx, ctxKeyID{}, keyID), ctxErrKey{}, ed)
+			hctx = context.WithValue(hctx, ctxGone{}, goneFrom(req))
 			out, code = h(context.WithValue(hctx, ctxIP{}, ip), in)
 		}
 		if d.DB != nil {
@@ -185,6 +191,23 @@ func New(d *Deps) *mcp.Server {
 func TokenInfo(keyID string, scopes []string, ip string, exp time.Time) *mcpauth.TokenInfo {
 	return &mcpauth.TokenInfo{UserID: keyID, Scopes: scopes, Expiration: exp, Extra: map[string]any{"ip": ip}}
 }
+
+// WithRequestDone records when the HTTP request behind this token ends (client gone). The go-sdk detaches the
+// tool context from the request, on purpose: a send must not be interrupted halfway. Only waits look at this.
+func WithRequestDone(ti *mcpauth.TokenInfo, done <-chan struct{}) *mcpauth.TokenInfo {
+	ti.Extra["done"] = done
+	return ti
+}
+
+func goneFrom(req *mcp.CallToolRequest) <-chan struct{} {
+	if req == nil || req.Extra == nil || req.Extra.TokenInfo == nil {
+		return nil
+	}
+	ch, _ := req.Extra.TokenInfo.Extra["done"].(<-chan struct{})
+	return ch
+}
+
+type ctxGone struct{}
 
 type ctxKeyID struct{}
 type ctxIP struct{}

@@ -231,3 +231,26 @@ func TestGeminiTOMLCannotSetKey(t *testing.T) {
 		t.Fatalf("%+v", c.Transcribe.Gemini)
 	}
 }
+
+func TestInternalListen(t *testing.T) {
+	for _, k := range []string{"WA_MCP_TIMEZONE", "WA_MCP_INTERNAL_LISTEN", "WA_MCP_INTERNAL_ALLOWED_HOSTS"} {
+		t.Setenv(k, "")
+	}
+	if c, err := Load(""); err != nil || c.Server.InternalListen != "" || c.Server.InternalAllowedHosts != nil {
+		t.Fatalf("must be off by default: %v", err)
+	}
+	p := write(t, "[server]\ninternal_listen = \":8082\"\ninternal_allowed_hosts = [\"a\"]\n")
+	if c, err := Load(p); err != nil || c.Server.InternalListen != ":8082" || strings.Join(c.Server.InternalAllowedHosts, ",") != "a" {
+		t.Fatalf("TOML: %v", err)
+	}
+	for _, bad := range []string{"8082", ":0", ":x", ":70000", ":8080", "127.0.0.1:8081"} {
+		if _, err := Load(write(t, "[server]\ninternal_listen = \""+bad+"\"\n")); err == nil || !strings.Contains(err.Error(), "internal_listen") {
+			t.Fatalf("%q should fail: %v", bad, err)
+		}
+	}
+	t.Setenv("WA_MCP_INTERNAL_LISTEN", ":9000")
+	t.Setenv("WA_MCP_INTERNAL_ALLOWED_HOSTS", "b, c")
+	if c, err := Load(p); err != nil || c.Server.InternalListen != ":9000" || strings.Join(c.Server.InternalAllowedHosts, ",") != "b,c" {
+		t.Fatalf("env does not override: %v", err)
+	}
+}
