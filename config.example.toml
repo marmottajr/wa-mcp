@@ -7,6 +7,10 @@ allowed_hosts     = ["wa-XXXXXXXX.example.com"]
 timezone          = "UTC"            # IANA name (e.g. "Europe/Lisbon", "America/Sao_Paulo"); env WA_MCP_TIMEZONE; default = UTC
 trusted_proxy_hdr = "CF-Connecting-IP"
 require_proxy     = true             # requests without CF-Connecting-IP → 404
+# Optional second listener for a companion service on a private network (off by default; RUNBOOK §15). Serves only /mcp and
+# signed media downloads (/m/…), with the same API keys; compose.internal.yaml enables it through the environment.
+#internal_listen        = ":8082"             # env WA_MCP_INTERNAL_LISTEN; needs a port of its own
+#internal_allowed_hosts = ["wa-mcp-internal"] # env WA_MCP_INTERNAL_ALLOWED_HOSTS (csv); Host names accepted there; empty = any
 
 [session]                            # connection watchdog (docs/DECISIONS.md 68)
 keepalive_max_fail_s  = 120          # WhatsApp keepalives unanswered for more than N s → force reconnection

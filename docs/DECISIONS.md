@@ -535,3 +535,23 @@ Reason: an agent could not add a person to a group where the owner is an admin (
     * **Logs:** only `target_hash` (8 hex of the sha256 of the JID), `target_kind` (pn/lid/group), `preview` and the error class;
       never the URL, the bytes, the JID or the error text. The call is recorded in `tool_calls` like the others (arguments
       redacted; there is no base64 in the input).
+
+## Log of 29/12/2026 — companion service support (all opt-in)
+
+87. **Long-polling in `get_updates` (`wait_seconds`, 0–25).** An in-process notifier (`internal/feed`) is signalled after each
+    commit that may add feed events; the call subscribes before querying, so a commit in between is not lost, and queries once more
+    at the deadline. No database connection is held while waiting. Caps: 8 waiting calls per key, 32 in total; above them the
+    call answers without waiting instead of failing (`rate_limited` tells the agent to stop, which would be wrong here). 25 s stays
+    well below the tunnel's request timeout, and the MCP servers have no write timeout.
+    * The go-sdk detaches the tool context from the HTTP request, so the request's `Done` channel travels in the token info. Only the
+      wait looks at it: a send is still never interrupted halfway by a client that disconnects.
+    * Shutdown releases the waiters (otherwise `Shutdown` would run into its 10 s limit). The key is checked again before
+      delivering events after a wait: revocation stays immediate.
+88. **`transcription_ready` event.** `events_feed.kind` has a `CHECK` with a closed list, which SQLite can only change by rebuilding the
+    table. To keep the migration additive (0010), the event is stored as `chat_update` with the real kind in the new column
+    `ext_kind`; it shares the `seq`, so there is a single cursor. Side effect: a binary older than 0010 opened on the same
+    database shows these events as `chat_update` to clients that ask for that kind. Written in the transaction that closes the
+    job (`done`, `failed`, `skipped`); the feed stores only the state, never the text. Independent of the webhook, which is unchanged.
+89. **Internal listener (`[server] internal_listen`).** Off by default. Serves `/mcp` and `/m/{token}` only; no uploads and no admin
+    routes. `allowed_hosts` lists the public hostname, so there is a separate `internal_allowed_hosts`. Proxy headers are neither
+    required nor trusted there, and authentication lockouts are counted separately from the public listener.

@@ -1,0 +1,22 @@
+# OPTIONAL override: lets a companion service in another compose project reach /mcp directly, without the tunnel.
+#
+#   docker network create --internal wa-mcp-internal      # once; both projects join it as an external network
+#   docker compose -f compose.yaml -f compose.internal.yaml up -d wa-mcp
+#   (or COMPOSE_FILE=compose.yaml:compose.internal.yaml in .env, so that every command and script uses both files)
+#
+# The companion calls http://<alias>:8082/mcp with its own API key (`key create --name companion --scopes "read"`).
+# Only the wa-mcp service joins the network; nothing is published on the host. See docs/RUNBOOK.md §15.
+services:
+  wa-mcp:
+    environment:
+      WA_MCP_INTERNAL_LISTEN: ${WA_MCP_INTERNAL_LISTEN:-:8082}
+      # Host header accepted on this listener = the alias (the public hostname gets 404 here)
+      WA_MCP_INTERNAL_ALLOWED_HOSTS: ${WA_MCP_INTERNAL_ALIAS:-wa-mcp-internal}
+    networks:            # added to the networks in compose.yaml
+      wa-mcp-internal:
+        aliases: ["${WA_MCP_INTERNAL_ALIAS:-wa-mcp-internal}"]
+
+networks:
+  wa-mcp-internal:
+    external: true
+    name: ${WA_MCP_INTERNAL_NETWORK:-wa-mcp-internal}

@@ -2,7 +2,6 @@ package mcpserver
 
 import (
 	"context"
-	"database/sql"
 	"strconv"
 	"strings"
 	"unicode"
@@ -153,39 +152,6 @@ type SearchOut struct {
 	NextCursor string         `json:"next_cursor,omitempty"`
 }
 
-type UpdatesIn struct {
-	AfterSeq      int64    `json:"after_seq" jsonschema:"0 the first time; then the returned last_seq"`
-	Kinds         []string `json:"kinds,omitempty" jsonschema:"message_new|message_edited|message_revoked|reaction|receipt|chat_update"`
-	ChatJID       string   `json:"chat_jid,omitempty"`
-	IncludeFromMe bool     `json:"include_from_me,omitempty"`
-	Limit         int      `json:"limit,omitempty" jsonschema:"default 100, max 500"`
-}
-
-type UpdateEvent struct {
-	Seq      int64              `json:"seq"`
-	Kind     string             `json:"kind"`
-	TS       contract.Timestamp `json:"ts"`
-	ChatJID  string             `json:"chat_jid"`
-	ActorJID string             `json:"actor_jid,omitempty"`
-	Message  *contract.Message  `json:"message,omitempty"`
-	Reaction *struct {
-		Ref   string `json:"ref"`
-		Emoji string `json:"emoji"`
-		By    string `json:"by"`
-	} `json:"reaction,omitempty"`
-}
-
-type UpdatesOut struct {
-	Notice             string        `json:"notice"`
-	Events             []UpdateEvent `json:"events"`
-	LastSeq            int64         `json:"last_seq"`
-	HasMore            bool          `json:"has_more"`
-	Gap                bool          `json:"gap,omitempty"`
-	OldestAvailableSeq int64         `json:"oldest_available_seq,omitempty"`
-}
-
-var feedKinds = map[string]bool{"message_new": true, "message_edited": true, "message_revoked": true, "reaction": true, "receipt": true, "chat_update": true}
-
 func registerSearch(s *mcp.Server, d *Deps) {
 	addTool(s, d, "search_messages",
 		"Full-text search (accent-insensitive, with prefixes) over text, captions, file names and transcriptions, across all chats or in one.",
@@ -273,98 +239,7 @@ func registerSearch(s *mcp.Server, d *Deps) {
 			return out, ""
 		})
 
-	addTool(s, d, "get_updates",
-		"Incremental feed: what changed since after_seq (new messages, edits, revocations, reactions). For periodic polling; store the returned last_seq.",
-		"read", func(ctx context.Context, in UpdatesIn) (UpdatesOut, string) {
-			out := UpdatesOut{Notice: contract.UntrustedNotice, Events: []UpdateEvent{}, LastSeq: in.AfterSeq}
-			if in.AfterSeq < 0 {
-				return out, "invalid_argument"
-			}
-			kinds := in.Kinds
-			if len(kinds) == 0 {
-				kinds = []string{"message_new", "message_edited", "message_revoked", "reaction"}
-			}
-			var ph []string
-			args := []any{in.AfterSeq}
-			for _, k := range kinds {
-				if !feedKinds[k] {
-					return out, "invalid_argument"
-				}
-				ph = append(ph, "?")
-				args = append(args, k)
-			}
-			var oldest sql.NullInt64
-			_ = d.DB.QueryRowContext(ctx, `SELECT MIN(seq) FROM events_feed`).Scan(&oldest)
-			if in.AfterSeq > 0 && oldest.Valid && in.AfterSeq < oldest.Int64-1 {
-				out.Gap, out.OldestAvailableSeq = true, oldest.Int64
-				return out, ""
-			}
-			lim := clampLimit(in.Limit, 100, 500)
-			var maxSeq sql.NullInt64
-			_ = d.DB.QueryRowContext(ctx, `SELECT MAX(seq) FROM events_feed`).Scan(&maxSeq)
-			q := `SELECT f.seq, f.kind, f.ts, c.jid, f.message_id, f.actor_jid, COALESCE(m.from_me,0) FROM events_feed f JOIN chats c ON c.id=f.chat_id LEFT JOIN messages m ON m.id=f.message_id
-				WHERE f.seq > ? AND f.seq <= ` + itoa(maxSeq.Int64) + ` AND f.kind IN (` + strings.Join(ph, ",") + `) AND c.mcp_denied=0`
-			if in.ChatJID != "" {
-				q += ` AND c.jid=?`
-				args = append(args, in.ChatJID)
-			}
-			// without my own by default (only for message_new: my own edits/reactions also count as changes)
-			if !in.IncludeFromMe {
-				q += ` AND NOT (f.kind='message_new' AND COALESCE(m.from_me,0)=1)`
-			}
-			// last_seq also advances over filtered events, so the agent does not read them again
-			q += ` ORDER BY f.seq LIMIT ?`
-			args = append(args, lim+1)
-			rows, err := d.DB.QueryContext(ctx, q, args...)
-			if err != nil {
-				return out, "internal"
-			}
-			type ev struct {
-				seq, ts int64
-				kind    string
-				chat    string
-				msg     sql.NullInt64
-				actor   sql.NullString
-			}
-			var evs []ev
-			for rows.Next() {
-				var e ev
-				var fm int
-				if rows.Scan(&e.seq, &e.kind, &e.ts, &e.chat, &e.msg, &e.actor, &fm) == nil {
-					evs = append(evs, e)
-				}
-			}
-			rows.Close()
-			if len(evs) > lim {
-				out.HasMore = true
-				evs = evs[:lim]
-			}
-			for _, e := range evs {
-				ue := UpdateEvent{Seq: e.seq, Kind: e.kind, TS: contractTS(e.ts, d), ChatJID: e.chat, ActorJID: e.actor.String}
-				if e.msg.Valid {
-					if m, err := loadMessage(ctx, d.DB, d.Loc, e.msg.Int64, loadOpts{}); err == nil {
-						if e.kind == "reaction" {
-							var emoji sql.NullString
-							_ = d.DB.QueryRowContext(ctx, `SELECT emoji FROM reactions WHERE message_id=? AND reactor_jid=?`, e.msg.Int64, e.actor.String).Scan(&emoji)
-							ue.Reaction = &struct {
-								Ref   string `json:"ref"`
-								Emoji string `json:"emoji"`
-								By    string `json:"by"`
-							}{Ref: m.Ref, Emoji: emoji.String, By: e.actor.String}
-						} else {
-							ue.Message = m
-						}
-					}
-				}
-				out.Events = append(out.Events, ue)
-				out.LastSeq = e.seq
-			}
-			if !out.HasMore && maxSeq.Int64 > out.LastSeq {
-				// events that did not pass the filters are also left behind
-				out.LastSeq = maxSeq.Int64
-			}
-			return out, ""
-		})
+	registerUpdates(s, d)
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

@@ -54,7 +54,8 @@ func startStage2(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Ada
 	var tr *transcribe.Worker
 	if cfg.Transcribe.Enabled {
 		tr = &transcribe.Worker{DB: db, MediaDir: cfg.Paths.MediaDir, URL: cfg.Transcribe.URL, Model: cfg.Transcribe.Model, Language: cfg.Transcribe.Language,
-			MaxAttempts: cfg.Transcribe.MaxAttempts, MaxSeconds: 1800, Concurrency: cfg.Transcribe.Concurrency, Webhook: whk != nil, Log: log}
+			MaxAttempts: cfg.Transcribe.MaxAttempts, MaxSeconds: 1800, Concurrency: cfg.Transcribe.Concurrency, Webhook: whk != nil, Log: log,
+			OnFeed: deps.Feed.Notify}
 		if whk != nil {
 			tr.OnOutbox = whk.Wake
 		}
@@ -126,6 +127,7 @@ func startStage2(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Ada
 		return d, d.OwnPN, d.OwnLID
 	}
 	proc.OnWork = func() {
+		deps.Feed.Notify() // wakes get_updates calls waiting with wait_seconds
 		mw.Wake()
 		if tr != nil {
 			tr.Wake()
@@ -167,6 +169,7 @@ func startStage2(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Ada
 				log.Warn("pending mutations", "err", err)
 			} else if proc.OwnPN != "" {
 				log.Info("pending mutations reapplied", "applied", n)
+				deps.Feed.Notify() // reapplied mutations may have added feed events
 				break
 			}
 			time.Sleep(5 * time.Second)
