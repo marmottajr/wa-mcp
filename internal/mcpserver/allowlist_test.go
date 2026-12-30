@@ -182,6 +182,7 @@ func newAlEnv(t *testing.T, enabled bool) *alEnv {
 			MaxUpload: 64 << 20, InlineMaxUpload: 2 << 20, OwnJIDs: fw.OwnJIDs, CASPath: func(string) string { return "" },
 			Groups: &send.GroupService{Svc: svc, Client: fw, Cfg: send.GroupConfig{Enabled: true, Limits: send.GroupLimits{MaxPerCall: 20}}}}}
 	e := &alEnv{t: t, d: d, fw: fw, dir: dir}
+	withTTS(e)
 	srv := New(d)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 	// the bearer token is simply the list of scopes
@@ -325,6 +326,7 @@ func guardArgs() map[string]map[string]any {
 		"edit_message":              {"ref": "m_2", "text": "edited"},
 		"send_media":                {"to": alFriend, "kind": "image", "caption": "a caption", "source": map[string]any{"base64": img, "mime": "image/jpeg"}},
 		"send_voice_note_audio":     {"to": alFriend, "source": map[string]any{"base64": base64.StdEncoding.EncodeToString([]byte("OggS-example")), "mime": "audio/ogg"}},
+		"send_voice_note_tts":       {"to": alFriend, "texto": "hello"},
 		"mark_as_read":              {"chat_jid": alFriend},
 		"group_add_participants":    with("participants", []string{alNew}),
 		"group_remove_participants": with("participants", []string{alMember}),

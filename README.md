@@ -84,6 +84,8 @@ O token vai para `secrets/cf_tunnel_token` (600) e entra no contentor como Docke
 * `config.toml` (sem segredos) — ver [`config.example.toml`](config.example.toml).
 * `.env` (sem segredos) — tags, `DATA_DIR`, `WA_MCP_RUN_FLAGS`, e os acréscimos:
   `WA_MCP_WEBHOOK_URL`, `WA_MCP_WEBHOOK_TYPES`, `WA_MCP_SEND_EXEMPT_CHATS`.
+* Notas de voz por TTS (opcional): `WA_MCP_TTS_URL`, `WA_MCP_TTS_TOKEN_FILE`, `WA_MCP_TTS_TIMEOUT_S` — não basta o `.env`,
+  ver [RUNBOOK §4.4](docs/RUNBOOK.md).
 * Segredos — **ficheiros** em `secrets/` (pasta 700, ficheiros 600, fora do git), montados em `/run/secrets`:
   `api_key_pepper`, `url_signing_key`, `cf_tunnel_token`, (Etapa 2c) `webhook_secret`.
 
@@ -165,7 +167,8 @@ Todas as respostas seguem o contrato `untrusted_content` acima. Escopo entre par
 | `get_send_quota`, `get_audit_log` (admin_read), `engage_kill_switch` (send, só ativa) | 4a | ✅ disponível |
 | `send_media` (image/video/document/audio/sticker), `send_voice_note_audio` (ficheiro → ogg/opus PTT com forma de onda) (send) | 4b | ✅ disponível |
 | Gestão de grupos — 11 ferramentas: `group_add_participants`, `group_remove_participants`, `group_promote_admins`, `group_demote_admins`, `group_get_invite_link`, `group_reset_invite_link`, `group_create`, `group_set_name`, `group_set_description`, `group_set_photo`, `group_remove_photo` (groups, só explícito; RUNBOOK §4.1) | 4 (grupos) | ✅ disponível |
-| `send_voice_note_tts`, `synthesize_speech`, `list_tts_voices` | fase 2 | **fora** (decisão do dono) |
+| `send_voice_note_tts` (texto → fala no serviço TTS local → nota de voz) (send) | 4b (acréscimo 30/12/2026) | ✅ disponível; exige `WA_MCP_TTS_URL` e `WA_MCP_TTS_TOKEN_FILE` ([RUNBOOK §4.4](docs/RUNBOOK.md)) |
+| `synthesize_speech`, `list_tts_voices` | fase 2 | **fora** (decisão do dono) |
 
 CLI de auditoria (sem conteúdo por defeito): `docker compose exec -T wa-mcp /wa-mcp audit [--n 20] [--preview]`.
 

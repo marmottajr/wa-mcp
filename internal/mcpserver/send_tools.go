@@ -21,6 +21,7 @@ import (
 	"wa-mcp/internal/contract"
 	"wa-mcp/internal/send"
 	"wa-mcp/internal/signedurl"
+	"wa-mcp/internal/tts"
 	"wa-mcp/internal/wa"
 )
 
@@ -41,6 +42,7 @@ type SendDeps struct {
 	Halt            func() // kill switch 'halt' → fecha o socket do WhatsApp
 	OwnJIDs         func() (pn, lid string)
 	Groups          *send.GroupService // gestão de grupos (escopo `groups`); nil = ferramentas não registadas
+	TTS             *tts.Client        // send_voice_note_tts; nil ou por configurar = a ferramenta devolve tts_not_configured
 }
 
 type SendCommon struct {
@@ -736,20 +738,17 @@ func registerSend(s *mcp.Server, d *Deps) {
 			if e != nil {
 				return SendOut{}, e.Code
 			}
-			sha := send.Hash(string(p.Data))
 			r := baseReq(ctx, "send_voice_note_audio", in.SendCommon)
-			r.To, r.Kind, r.AllowNew = in.To, "ptt", true
-			r.Preview, r.Hash, r.Bytes = fmt.Sprintf("[nota de voz %ds]", p.Seconds), sha, int64(len(p.Data))
+			r.To = in.To
 			r.ReqHash = send.Hash("send_voice_note_audio", in.To, send.Hash(string(data)))
-			r.Build = func(chat, id string) (wa.OutMessage, error) {
-				return wa.OutMessage{Kind: "ptt", Quote: q, Media: &wa.OutMedia{Data: p.Data, Mime: p.Mime, Seconds: p.Seconds, Waveform: p.Waveform}}, nil
-			}
-			res, e := sd.Svc.Execute(ctx, r)
+			res, e := sd.Svc.Execute(ctx, voiceReq(r, p, q))
 			if e == nil && !res.DryRun && uploadID != "" {
 				_, _ = d.DB.ExecContext(ctx, `UPDATE uploads SET state='used' WHERE upload_id=?`, uploadID)
 			}
-			return SendOut{Result: res, DurationS: p.Seconds, Media: &SentMediaMeta{MIME: p.Mime, SizeBytes: len(p.Data), SHA256: mediaSHA(p.Data)}}, errOut(ctx, e)
+			return voiceOut(res, p), errOut(ctx, e)
 		})
+
+	registerSendTTS(s, d)
 
 	// ---- administração ----
 	addTool(s, d, "get_send_quota",
@@ -881,6 +880,20 @@ func registerSend(s *mcp.Server, d *Deps) {
 	if sd.Groups != nil {
 		registerGroupAdmin(s, d)
 	}
+}
+
+// voiceReq completa um pedido de nota de voz (send_voice_note_audio e send_voice_note_tts).
+func voiceReq(r send.Request, p *send.Prepared, q *wa.OutQuote) send.Request {
+	r.Kind, r.AllowNew = "ptt", true
+	r.Preview, r.Hash, r.Bytes = fmt.Sprintf("[nota de voz %ds]", p.Seconds), send.Hash(string(p.Data)), int64(len(p.Data))
+	r.Build = func(chat, id string) (wa.OutMessage, error) {
+		return wa.OutMessage{Kind: "ptt", Quote: q, Media: &wa.OutMedia{Data: p.Data, Mime: p.Mime, Seconds: p.Seconds, Waveform: p.Waveform}}, nil
+	}
+	return r
+}
+
+func voiceOut(res send.Result, p *send.Prepared) SendOut {
+	return SendOut{Result: res, DurationS: p.Seconds, Media: &SentMediaMeta{MIME: p.Mime, SizeBytes: len(p.Data), SHA256: mediaSHA(p.Data)}}
 }
 
 // deniedJIDs: JIDs na lista de exclusão (para esconder participantes de grupo na auditoria).

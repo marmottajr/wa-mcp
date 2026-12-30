@@ -16,6 +16,7 @@ import (
 	"wa-mcp/internal/media"
 	"wa-mcp/internal/send"
 	"wa-mcp/internal/session"
+	"wa-mcp/internal/tts"
 	"wa-mcp/internal/wa"
 	wm "wa-mcp/internal/wa/whatsmeow"
 )
@@ -94,6 +95,9 @@ func startSend(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Adapt
 		// gestão de grupos: mesmas guardas/fila/auditoria do envio; ferramentas só para chaves com o escopo `groups`
 		Groups: &send.GroupService{Svc: svc, Client: ad, Cfg: send.GroupConfig{Enabled: cfg.Groups.Enabled, Limits: groupLimits(cfg),
 			MaxImageBytes: cfg.MCP.InlineMaxUploadBytes}}}
+	// send_voice_note_tts: sem URL ou chave a ferramenta existe, mas devolve tts_not_configured
+	deps.Send.TTS = &tts.Client{URL: os.Getenv("WA_MCP_TTS_URL"), TokenFile: os.Getenv("WA_MCP_TTS_TOKEN_FILE"),
+		Timeout: time.Duration(envInt("WA_MCP_TTS_TIMEOUT_S", 300, 1, 3600)) * time.Second}
 	go uploadsJanitor(ctx, db, log)
 	if deps.Allow.On() {
 		svc.SweepApprovals(ctx, true)
@@ -110,7 +114,7 @@ func startSend(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Adapt
 			}
 		}()
 	}
-	log.Info("etapa 4 ativa", "send_enabled", enabled, "groups_enabled", cfg.Groups.Enabled, "exempt_self", cfg.Send.ExemptSelfChat, "exempt_chats", len(cfg.Send.ExemptChats))
+	log.Info("etapa 4 ativa", "send_enabled", enabled, "tts_configured", deps.Send.TTS.Configured(), "groups_enabled", cfg.Groups.Enabled, "exempt_self", cfg.Send.ExemptSelfChat, "exempt_chats", len(cfg.Send.ExemptChats))
 }
 
 // uploadsJanitor: reservas expiradas → 'expired'; ficheiros usados/expirados apagados 1 h depois.

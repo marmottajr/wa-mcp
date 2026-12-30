@@ -279,6 +279,11 @@ var errorMessages = map[string]string{
 	"not_group_admin":       "O dono não é admin deste grupo; a operação exige admin.",
 	"group_forbidden":       "O WhatsApp recusou a operação no grupo (sem permissão).",
 	"internal":              "Erro interno.",
+	// send_voice_note_tts
+	"tts_not_configured": "Serviço de texto para fala por configurar nesta instalação. Nada foi enviado.",
+	"tts_unavailable":    "Serviço de texto para fala indisponível, ocupado ou sem resposta a tempo. Nada foi enviado; tente mais tarde.",
+	"tts_error":          "O serviço de texto para fala falhou ou devolveu áudio inválido. Nada foi enviado.",
+	"tts_text_too_long":  "O texto ou o áudio gerado excede os limites do serviço de texto para fala. Nada foi enviado; use um texto mais curto.",
 	// Chat allowlist (docs/ALLOWLIST.md); só com [allowlist] enabled = true
 	"chat_not_authorized":                   "Chat fora da allowlist desta instalação. Nada foi enviado; só o dono o pode autorizar, localmente.",
 	"approval_not_supported_for_read_level": "O chat tem nível read e esta ação não suporta aprovação; exige nível auto.",

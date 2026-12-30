@@ -554,6 +554,20 @@ Envia um áudio existente como NOTA DE VOZ (convertido para ogg/opus mono 48 kHz
 
 Resposta: `audit_id`, `chat_jid`, `dry_run`, `duplicate`, `duration_s`, `limit_exempt`, `media`, `message_id`, `ok`, `quota`, `quoted_ref`, `recipient_kind`, `ref`, `status`, `ts`.
 
+## `send_voice_note_tts`
+
+Gera fala a partir de um texto (TTS local, voz sintética) e envia-a como NOTA DE VOZ para UM destinatário. Mesmas guardas e mesmo limite por hora de send_voice_note_audio. Pode demorar minutos com textos longos: use client_request_id e, se a chamada expirar, repita com o mesmo. dry_run valida as guardas sem gerar áudio.
+
+| Parâmetro | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `client_request_id` | string |  | idempotência (≤ 64): gere um UUID por intenção de envio; repetir devolve o resultado anterior |
+| `dry_run` | boolean |  | valida e aplica as guardas sem enviar |
+| `quoted` | [null object] |  |  |
+| `texto` | string | sim | o que será falado, 1–4096 caracteres |
+| `to` | string | sim | JID ou E.164 |
+
+Resposta: `audit_id`, `chat_jid`, `dry_run`, `duplicate`, `duration_s`, `limit_exempt`, `media`, `message_id`, `ok`, `quota`, `quoted_ref`, `recipient_kind`, `ref`, `status`, `ts`, `tts_cold`, `tts_generation_s`.
+
 <!-- MANUAL: o conteúdo a partir desta linha é escrito à mão e preservado pelo gerador -->
 
 # Gestão de grupos (escopo `groups`) — detalhe

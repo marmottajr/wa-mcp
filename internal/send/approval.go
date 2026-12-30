@@ -114,24 +114,33 @@ func (a *storedAction) approval(p allowlist.Pending) *Approval {
 	return &Approval{ID: p.ID, Tool: p.Tool, Summary: p.Summary, Targets: p.Targets, ExpiresTS: p.ExpiresTS, FileName: a.FileName, Quoted: a.Quoted, Group: a.Group != nil}
 }
 
+// stagedBefore: same intention repeated → same approval, not a second one. nil = nothing staged with this ID.
+func (s *Service) stagedBefore(ctx context.Context, keyID, clientRequestID, reqHash string) *Err {
+	if clientRequestID == "" {
+		return nil
+	}
+	p, found, err := allowlist.FindRequest(ctx, s.DB, keyID, clientRequestID, s.now().UnixMilli())
+	if err != nil {
+		return E("internal")
+	}
+	if !found {
+		return nil
+	}
+	var old storedAction
+	if json.Unmarshal(p.Payload, &old) != nil {
+		return E("internal")
+	}
+	if old.RequestSHA256 != reqHash {
+		return E("duplicate_request")
+	}
+	return &Err{Code: CodeApprovalRequired, Approval: old.approval(p)}
+}
+
 // stage freezes an action. It always returns a non-nil error; CodeApprovalRequired is the expected one.
 func (s *Service) stage(ctx context.Context, tool string, act storedAction, blob []byte, targets []string, summary string, notAfter time.Time) *Err {
 	now := s.now()
-	if act.ClientRequestID != "" { // same intention repeated: same approval, not a second one
-		p, found, err := allowlist.FindRequest(ctx, s.DB, act.KeyID, act.ClientRequestID, now.UnixMilli())
-		if err != nil {
-			return E("internal")
-		}
-		if found {
-			var old storedAction
-			if json.Unmarshal(p.Payload, &old) != nil {
-				return E("internal")
-			}
-			if old.RequestSHA256 != act.RequestSHA256 {
-				return E("duplicate_request")
-			}
-			return &Err{Code: CodeApprovalRequired, Approval: old.approval(p)}
-		}
+	if e := s.stagedBefore(ctx, act.KeyID, act.ClientRequestID, act.RequestSHA256); e != nil {
+		return e
 	}
 	if len(blob) > 0 {
 		if s.ApprovalDir == "" {

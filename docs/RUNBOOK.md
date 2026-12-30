@@ -129,6 +129,58 @@ rm "$DATA_DIR/uploads/photo.jpg"       # not deleted automatically
 * **Errors:** `kill_switch_active`; `not_connected` (not paired or offline for 30 s); `invalid_file` (missing, unreadable, outside uploads, too large); `image_*` (refused by the conversion); `invalid_image` (refused by WhatsApp); `not_set` / `unauthorized` (`get`: no photo / hidden); `timeout` (**the photo may have changed**: check with `get` before repeating); `whatsapp_error`; `busy` (another request is pending); `no_response` (service not running, or running in stub mode).
 * **Privacy:** the `url` from `get` is a temporary WhatsApp CDN link to the photo; do not paste it into tickets or logs. The service logs only the operation and the result code, never the path, URL or picture id.
 
+## 4.4 Notas de voz por texto (`send_voice_note_tts`, escopo `send`)
+
+Gera a fala no serviço TTS local (repositório `tts-gpu`, `POST /v1/tts`) e envia-a pelo mesmo caminho de
+`send_voice_note_audio`: mesma conversão, guardas, allowlist, aprovação e limite `voice_per_hour`.
+
+| Variável (no contentor) | Omissão | Uso |
+|---|---|---|
+| `WA_MCP_TTS_URL` | vazio | URL completa do endpoint, ex. `http://100.84.224.122:8096/v1/tts` |
+| `WA_MCP_TTS_TOKEN_FILE` | vazio | ficheiro com a chave; lido em cada pedido, tem de ser legível pelo UID 10001 |
+| `WA_MCP_TTS_TIMEOUT_S` | `300` | prazo total do pedido ao TTS, em segundos (1–3600; fora disso vale a omissão) |
+
+O `compose.yaml` ainda **não** passa estas variáveis nem monta a chave: pô-las só no `.env` não chega. Num ficheiro de
+override da instalação:
+
+```yaml
+services:
+  wa-mcp:
+    secrets: [tts_token]
+    environment:
+      WA_MCP_TTS_URL: http://100.84.224.122:8096/v1/tts
+      WA_MCP_TTS_TOKEN_FILE: /run/secrets/tts_token
+secrets:
+  tts_token: { file: ./secrets/tts_token }
+```
+
+Sem URL válida ou sem chave legível, a ferramenta continua registada e devolve `tts_not_configured`; o resto do serviço
+não muda. O log de arranque («etapa 4 ativa») traz `tts_configured`.
+
+* **Rede:** o contentor chega ao TTS pela rede `edge`. Se o TTS estiver no mesmo host, a regra de firewall sugerida no
+  README do `tts-gpu` (descartar na 8096 o que não vier de `tailscale0`) também bloqueia este contentor.
+* **Ordem:** as guardas correm antes de gerar (um envio bloqueado não ocupa a GPU e é auditado) e outra vez no envio.
+* **`dry_run`:** só valida argumentos, configuração e guardas. Não gera áudio nem contacta o TTS, por isso não devolve
+  `duration_s` nem deteta um TTS fora do ar.
+* **Idempotência:** o pedido é identificado por `to` + `texto`, não pelo áudio. Repetir um `client_request_id` já enviado ou
+  à espera de aprovação devolve o resultado anterior sem gerar de novo.
+* **Demora:** um pedido frio leva uns 31 s e um texto de 4096 caracteres pode passar de 3 minutos. O cliente MCP ou um proxy
+  no caminho pode desistir antes; repita com o mesmo `client_request_id`, que nunca envia duas vezes.
+* **Aprovação (nível `read`):** o áudio gerado fica congelado e é o que será enviado. O `summary` descreve a nota de voz
+  (duração e tamanho), como em `send_voice_note_audio`, mas **não** traz o texto falado: o agente deve mostrá-lo ao dono.
+* **Privacidade:** texto, áudio e chave nunca vão para logs. `tool_calls` guarda só o número de caracteres e a auditoria só
+  `[nota de voz Ns]`.
+
+| Código | Causa |
+|---|---|
+| `invalid_argument` | texto vazio ou acima de 4096 caracteres; com `rule=tts_rejected_text`, o TTS recusou-o (ex.: só emojis) |
+| `tts_not_configured` | falta a URL ou a chave |
+| `tts_unavailable` | sem ligação, prazo esgotado (`rule=timeout`) ou fila cheia (`rule=queue_full`, com `retry_after_s`) |
+| `tts_text_too_long` | o serviço recusou por limite de texto ou de áudio (413) |
+| `tts_error` | outra falha: chave recusada (`rule=tts_auth`), erro 5xx ou áudio inválido (`rule=invalid_audio`) |
+
+Em todos eles nada foi enviado.
+
 ## 5. Reparear o WhatsApp (QR ou código)
 
 ```bash

@@ -81,7 +81,7 @@ Listing a chat later does not queue its older messages. `get_updates` is pulled 
 
 | Tools | Chats that must be listed |
 |---|---|
-| `send_text`, `reply_to_message`, `react_to_message`, `edit_message`, `send_media`, `send_voice_note_audio` | the destination chat |
+| `send_text`, `reply_to_message`, `react_to_message`, `edit_message`, `send_media`, `send_voice_note_audio`, `send_voice_note_tts` | the destination chat |
 | `group_add_participants` | the group **and** every participant being added |
 | `group_create` | every participant |
 | `group_remove_participants`, `group_promote_admins`, `group_demote_admins` | the group |

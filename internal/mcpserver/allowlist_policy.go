@@ -62,6 +62,7 @@ var toolClasses = map[string]toolClass{
 	"edit_message":              classWrite,
 	"send_media":                classWrite,
 	"send_voice_note_audio":     classWrite,
+	"send_voice_note_tts":       classWrite,
 	"group_add_participants":    classWrite,
 	"group_remove_participants": classWrite,
 	"group_promote_admins":      classWrite,

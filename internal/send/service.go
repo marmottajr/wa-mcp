@@ -117,6 +117,7 @@ type Request struct {
 	NotAfter                         time.Time                                       // edits: end of the edit window (caps the life of a pending approval)
 
 	approvalID string // set only by Confirm: this exact request was approved by the owner
+	preflight  bool   // set only by Preflight: stop before staging or sending
 }
 
 type ReadBatch struct {
@@ -488,6 +489,15 @@ func (s *Service) engage(ctx context.Context, mode, reason, by string) {
 
 // ---------- pipeline ----------
 
+// Preflight aplica as guardas de Execute sem preparar aprovação nem enviar, para pedidos cujo conteúdo é caro de gerar.
+// Um bloqueio é auditado como em Execute. done = pedido repetido (idempotência): res é a resposta final.
+// Não reserva nada: o envio tem de passar depois por Execute, que volta a verificar tudo.
+func (s *Service) Preflight(ctx context.Context, r Request) (res Result, done bool, e *Err) {
+	r.preflight = true
+	res, e = s.Execute(ctx, r)
+	return res, res.Duplicate || res.DryRun, e
+}
+
 // Execute aplica as guardas e envia. Serializado: um envio de cada vez (limites exatos sob concorrência).
 func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 	s.mu.Lock()
@@ -574,6 +584,9 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 	}
 	// 8b. level `read`: freeze the action and wait for the owner. Limits apply when it is confirmed.
 	if needsApproval && !r.DryRun {
+		if r.preflight {
+			return Result{}, s.stagedBefore(ctx, r.KeyID, r.ClientRequestID, r.ReqHash)
+		}
 		return Result{}, s.stageSend(ctx, r, t.JID, label)
 	}
 	// 9–10. limites e anti-repetição (isentos saltam, mas ficam auditados)
@@ -595,6 +608,9 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 	}
 	if s.Client == nil || !s.Client.IsConnected() {
 		return block(E("not_connected"))
+	}
+	if r.preflight {
+		return Result{OK: true, ChatJID: t.JID, Status: "pending", RecipientKind: a.rk, LimitExempt: a.exmpt}, nil
 	}
 	// telefone novo: resolver no WhatsApp (conta para a quota quando enviado)
 	if t.Phone != "" {
