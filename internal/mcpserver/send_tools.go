@@ -41,8 +41,9 @@ type SendDeps struct {
 	EditWindow      time.Duration
 	Halt            func() // kill switch 'halt' → fecha o socket do WhatsApp
 	OwnJIDs         func() (pn, lid string)
-	Groups          *send.GroupService // gestão de grupos (escopo `groups`); nil = ferramentas não registadas
-	TTS             *tts.Client        // send_voice_note_tts; nil ou por configurar = a ferramenta devolve tts_not_configured
+	Groups          *send.GroupService   // gestão de grupos (escopo `groups`); nil = ferramentas não registadas
+	Profile         *send.ProfileService // perfil da própria conta (escopo `profile`); nil = ferramentas não registadas
+	TTS             *tts.Client          // send_voice_note_tts; nil ou por configurar = a ferramenta devolve tts_not_configured
 }
 
 type SendCommon struct {
@@ -617,7 +618,7 @@ func registerSend(s *mcp.Server, d *Deps) {
 
 	// ---- 4b: média ----
 	addTool(s, d, "create_upload",
-		"Reserva um envio de ficheiro (para send_media/send_voice_note_audio): devolve URL assinada para PUT (corpo binário) ou POST multipart (campo file). Válida 15 min; o ficheiro é apagado 1 h depois.",
+		"Reserva um envio de ficheiro (para send_media/send_voice_note_audio/set_profile_photo): devolve URL assinada para PUT (corpo binário) ou POST multipart (campo file). Válida 15 min; o ficheiro é apagado 1 h depois.",
 		"media", func(ctx context.Context, in CreateUploadIn) (CreateUploadOut, string) {
 			out := CreateUploadOut{}
 			mt, _, err := mime.ParseMediaType(in.Mime)
@@ -879,6 +880,9 @@ func registerSend(s *mcp.Server, d *Deps) {
 
 	if sd.Groups != nil {
 		registerGroupAdmin(s, d)
+	}
+	if sd.Profile != nil {
+		registerProfile(s, d)
 	}
 }
 

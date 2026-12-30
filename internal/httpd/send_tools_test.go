@@ -51,10 +51,13 @@ func (f *fakeWA) MarkRead(ctx context.Context, c, s string, ids []string, ts tim
 func (f *fakeWA) ResolvePhone(ctx context.Context, p string) (string, bool, error) {
 	return p[1:] + "@s.whatsapp.net", true, nil
 }
-func (f *fakeWA) IsConnected() bool         { return true }
-func (f *fakeWA) OwnJIDs() (string, string) { return ownPN, "" }
-func (f *fakeWA) last() wa.OutMessage       { f.mu.Lock(); defer f.mu.Unlock(); return f.sent[len(f.sent)-1] }
-func (f *fakeWA) count() int                { f.mu.Lock(); defer f.mu.Unlock(); return len(f.sent) }
+func (f *fakeWA) SetOwnProfilePhoto(context.Context, []byte) (string, error) { return "1", nil }
+func (f *fakeWA) SetOwnPushName(context.Context, string) (bool, error)       { return true, nil }
+func (f *fakeWA) SetOwnStatusMessage(context.Context, string) error          { return nil }
+func (f *fakeWA) IsConnected() bool                                          { return true }
+func (f *fakeWA) OwnJIDs() (string, string)                                  { return ownPN, "" }
+func (f *fakeWA) last() wa.OutMessage                                        { f.mu.Lock(); defer f.mu.Unlock(); return f.sent[len(f.sent)-1] }
+func (f *fakeWA) count() int                                                 { f.mu.Lock(); defer f.mu.Unlock(); return len(f.sent) }
 
 func setupSend(t *testing.T) (*env, *fakeWA) {
 	e := setup(t)
@@ -65,7 +68,8 @@ func setupSend(t *testing.T) (*env, *fakeWA) {
 	e.deps.Send = &mcpserver.SendDeps{Svc: svc, Conv: &send.Converter{}, Fetch: &send.Fetcher{MaxBytes: 25 << 20, Timeout: 5 * time.Second}, Signer: e.signer,
 		PublicBaseURL: e.ts.URL, UploadsDir: e.pub.UploadsDir, MaxUpload: 64 << 20, InlineMaxUpload: 2 << 20, OwnJIDs: fw.OwnJIDs,
 		CASPath: func(sha string) string { return CASPath(e.pub.MediaDir, sha) },
-		Groups:  &send.GroupService{Svc: svc, Client: fw, Cfg: send.GroupConfig{Enabled: true, Limits: send.DefaultGroupLimits()}}}
+		Groups:  &send.GroupService{Svc: svc, Client: fw, Cfg: send.GroupConfig{Enabled: true, Limits: send.DefaultGroupLimits()}},
+		Profile: &send.ProfileService{Svc: svc, Client: fw}}
 	e.deps.SendEnabled = true
 	e.pic = &fakePic{}
 	e.deps.ProfilePic = newTestProfilePic(t, e.pic)

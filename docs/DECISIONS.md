@@ -552,3 +552,22 @@ Motivo: um agente não conseguiu adicionar uma pessoa a um grupo onde o dono é 
       (cobre o limite de 30 min de áudio); 20 min sem duração conhecida; `http.Client.Timeout` = 60 min (≥ teto).
       Um whisper travado retém a fila no máximo esse tempo; depois o job volta à fila com backoff e, ao fim de
       `max_attempts`, fica `failed`.
+
+## Registo de 30/12/2026 — perfil da própria conta (escopo `profile`)
+
+88. **`set_profile_photo`, `set_profile_name` e `set_profile_status` (escopo novo `profile`).** Pedido do dono; substitui a
+    regra anterior de a foto própria só se poder mudar pela CLI local, que continua a funcionar.
+    * **Escopo próprio, nunca automático.** Mudar a identidade da conta não é enviar mensagens: `send` não chega e as chaves
+      existentes não o ganham (`key scopes <key_id> add profile`). `scopes` é texto livre no banco: sem migração.
+    * **Só a própria conta.** `wa.OwnProfileAdminClient` não tem nenhum método que aceite um JID.
+    * **Um caminho só:** `send.ProfileService` usa o mutex, o kill switch e o `send_audit` dos envios. A foto partilha com a
+      CLI o processamento (`ProcessProfilePhoto`) e a chamada (`SetOwnProfilePhoto`).
+    * **Allowlist:** `classWrite`, mas em `ownAccountTools`: sem chat de destino não há nível a verificar nem aprovação.
+    * **Limite de 5/hora e 10/dia, fixo.** Conta também as tentativas falhadas, porque um timeout pode ter mudado o perfil.
+      As linhas `profile_*` ficam fora da quota de mensagens, e as falhas não contam para as «3 falhas seguidas» do kill switch.
+    * **Nome:** app state (`setting_pushName`), que a whatsmeow grava em `Store.PushName`, e uma presença `unavailable` para o
+      servidor o passar a usar sem mostrar o dono online.
+    * **Sem `client_request_id`:** repetir a mesma alteração dá o mesmo perfil.
+    * **Auditoria (`tool_calls`):** a redação passou a cobrir objetos aninhados. Antes, o `source.base64` de `send_media` e
+      `send_voice_note_audio` ficava gravado por inteiro; as linhas antigas não foram alteradas. De um `url` guarda-se só a
+      parte antes de `?`.

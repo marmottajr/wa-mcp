@@ -102,6 +102,30 @@ func FuzzParseToken(f *testing.F) {
 	})
 }
 
+// Escopo `profile`: nunca vem com os outros; dá-se a uma chave existente sem trocar o token.
+func TestSetScopesProfile(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	tok, k, err := s.Create(ctx, "agent-prod", []string{"read media send admin_read groups"}, 90)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := s.Verify(ctx, tok, "1.2.3.4"); v == nil || v.Has("profile") {
+		t.Fatalf("profile só por ação explícita: %+v", v)
+	}
+	if _, err := s.SetScopes(ctx, k.KeyID, append(k.Scopes, "profile")); err != nil {
+		t.Fatal(err)
+	}
+	if v, _ := s.Verify(ctx, tok, "1.2.3.4"); v == nil || !v.Has("profile") || !v.Has("groups") || len(v.Scopes) != 6 {
+		t.Fatalf("Verify depois de SetScopes: %+v", v)
+	}
+	for sc := range map[string]bool{"read": true, "media": true, "send": true, "admin_read": true, "groups": true, "profile": true} {
+		if !ValidScopes[sc] {
+			t.Fatalf("escopo %s em falta", sc)
+		}
+	}
+}
+
 // Escopo `groups`: dar a uma chave existente sem trocar o token (efeito imediato em Verify).
 func TestSetScopesGroups(t *testing.T) {
 	ctx := context.Background()

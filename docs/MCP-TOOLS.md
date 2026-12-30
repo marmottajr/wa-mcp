@@ -10,7 +10,7 @@ Conteúdo livre (texto, legendas, nomes, transcrições, nomes de ficheiro, exce
 
 ## `create_upload`
 
-Reserva um envio de ficheiro (para send_media/send_voice_note_audio): devolve URL assinada para PUT (corpo binário) ou POST multipart (campo file). Válida 15 min; o ficheiro é apagado 1 h depois.
+Reserva um envio de ficheiro (para send_media/send_voice_note_audio/set_profile_photo): devolve URL assinada para PUT (corpo binário) ou POST multipart (campo file). Válida 15 min; o ficheiro é apagado 1 h depois.
 
 | Parâmetro | Tipo | Obrig. | Descrição |
 |---|---|---|---|
@@ -568,6 +568,39 @@ Gera fala a partir de um texto (TTS local, voz sintética) e envia-a como NOTA D
 
 Resposta: `audit_id`, `chat_jid`, `dry_run`, `duplicate`, `duration_s`, `limit_exempt`, `media`, `message_id`, `ok`, `quota`, `quoted_ref`, `recipient_kind`, `ref`, `status`, `ts`, `tts_cold`, `tts_generation_s`.
 
+## `set_profile_name`
+
+Muda o NOME (push name) da própria conta de WhatsApp, o que os outros veem quando não têm o número na agenda. Só quando o dono pediu. Altera SÓ a própria conta ligada (não há parâmetro de destino). Sujeito ao kill switch, a auditoria e a um limite comum às alterações de perfil (5/hora, 10/dia).
+
+| Parâmetro | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `dry_run` | boolean |  | valida tudo e aplica as guardas sem alterar o perfil nem gastar o upload |
+| `name` | string | sim | novo nome, 1–25 caracteres, sem quebras de linha |
+
+Resposta: `action`, `announced`, `audit_id`, `dry_run`, `image`, `ok`, `picture_id`, `quota`, `status`.
+
+## `set_profile_photo`
+
+Troca a FOTO DE PERFIL da própria conta de WhatsApp. O servidor recorta ao centro, reduz para ≤ 640×640 e envia um JPEG sem metadados. Só quando o dono pediu. Altera SÓ a própria conta ligada (não há parâmetro de destino). Sujeito ao kill switch, a auditoria e a um limite comum às alterações de perfil (5/hora, 10/dia).
+
+| Parâmetro | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `dry_run` | boolean |  | valida tudo e aplica as guardas sem alterar o perfil nem gastar o upload |
+| `source` | object | sim | exatamente um de upload_id, url, base64(+mime). JPEG ou PNG não animado, ≤ 20 MiB (base64 ≤ 2 MiB), 64–8000 px por lado, ≤ 40 MP |
+
+Resposta: `action`, `announced`, `audit_id`, `dry_run`, `image`, `ok`, `picture_id`, `quota`, `status`.
+
+## `set_profile_status`
+
+Muda o RECADO (about) do perfil da própria conta de WhatsApp. Não publica status/stories. Só quando o dono pediu. Altera SÓ a própria conta ligada (não há parâmetro de destino). Sujeito ao kill switch, a auditoria e a um limite comum às alterações de perfil (5/hora, 10/dia).
+
+| Parâmetro | Tipo | Obrig. | Descrição |
+|---|---|---|---|
+| `dry_run` | boolean |  | valida tudo e aplica as guardas sem alterar o perfil nem gastar o upload |
+| `text` | string | sim | novo recado, 1–139 caracteres |
+
+Resposta: `action`, `announced`, `audit_id`, `dry_run`, `image`, `ok`, `picture_id`, `quota`, `status`.
+
 <!-- MANUAL: o conteúdo a partir desta linha é escrito à mão e preservado pelo gerador -->
 
 # Gestão de grupos (escopo `groups`) — detalhe
@@ -771,3 +804,30 @@ ou `.whatsapp.com` (sem userinfo, porta 443), IP efetivo validado no dial (recus
 unspecified/multicast/reservados — protege de DNS rebinding), sem proxy, cookies ou credenciais, ≤ 3
 redirecionamentos revalidados, 15 s, ≤ 5 MiB, MIME pelo conteúdo.
 
+
+# Perfil da própria conta (escopo `profile`) — detalhe
+
+Decisão: [DECISIONS.md](DECISIONS.md) n.º 88; operação: [RUNBOOK.md](RUNBOOK.md) §4.5.
+
+| Ferramenta | Parâmetros | Limites | Chamada à whatsmeow |
+|---|---|---|---|
+| `set_profile_photo` | `source` = exatamente um de `upload_id`, `url`, `base64` (+ `mime`); `dry_run?` | JPEG ou PNG não animado; ≤ 20 MiB (`base64`: `mcp.inline_max_upload_bytes`, padrão 2 MiB); 64–8000 px por lado; ≤ 40 MP | `SetGroupPhoto` sem alvo (a própria conta) |
+| `set_profile_name` | `name`; `dry_run?` | 1–25 caracteres, sem quebras de linha nem controlo | `SendAppState(BuildSettingPushName)` + `SendPresence(unavailable)` |
+| `set_profile_status` | `text`; `dry_run?` | 1–139 caracteres; aceita quebras de linha | `SetStatusMessage` (sem emoji nem duração) |
+
+* **Só a própria conta:** não existe parâmetro de destino; um argumento a mais é recusado.
+* **Foto:** o formato é o do conteúdo real; com `base64`, `mime` tem de coincidir. O servidor recorta ao centro, reduz para
+  ≤ 640×640 e envia um JPEG ≤ 150 KB sem metadados. `url` tem as guardas de `send_media` (só https público, IP verificado
+  na ligação e em cada redirecionamento). `upload_id` tem de ser da mesma chave e só fica gasto depois de uma alteração real.
+* **Nome:** fica guardado na sessão e segue em todas as presenças seguintes. O servidor anuncia-o logo com uma presença
+  `unavailable`, que não mostra o dono online; `announced=false` = o nome mudou, mas esse anúncio falhou.
+* **`dry_run`:** faz as mesmas verificações (descarrega o `url`, se for o caso), sem alterar o perfil, gastar o upload ou
+  contar para o limite.
+* **Limite:** 5 por hora e 10 por dia, somando as três ferramentas → `rate_limited`, `rule=profile_per_hour` ou
+  `profile_per_day`, com `retry_after_s`. Contam as alterações pedidas ao WhatsApp, mesmo as que falharam.
+* **Guardas:** kill switch (qualquer modo) → `kill_switch_active`; `send.enabled=false` → `disabled`. A allowlist de chats
+  não se aplica: funcionam com a lista vazia e nunca pedem aprovação.
+* **Erros em `details.rule`:** `name`, `text`, `image_*` (os de «Foto do grupo»), `invalid_image` e `rejected_by_whatsapp`
+  (o WhatsApp recusou), `timeout` (código `internal`, `may_have_changed=true`: confirmar antes de repetir), `whatsapp_error`.
+* **Auditoria:** `send_audit` com `content_kind` `profile_set_photo`, `profile_set_name` ou `profile_set_status` e `to_jid` =
+  a própria conta. Da foto ficam o sha256 do JPEG final, as dimensões e o tamanho; nunca a imagem.

@@ -94,7 +94,9 @@ func startSend(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Adapt
 		EditWindow: 15 * time.Minute, Halt: sup.Kick, OwnJIDs: ad.OwnJIDs,
 		// gestão de grupos: mesmas guardas/fila/auditoria do envio; ferramentas só para chaves com o escopo `groups`
 		Groups: &send.GroupService{Svc: svc, Client: ad, Cfg: send.GroupConfig{Enabled: cfg.Groups.Enabled, Limits: groupLimits(cfg),
-			MaxImageBytes: cfg.MCP.InlineMaxUploadBytes}}}
+			MaxImageBytes: cfg.MCP.InlineMaxUploadBytes}},
+		// perfil da própria conta: ferramentas só para chaves com o escopo `profile`
+		Profile: &send.ProfileService{Svc: svc, Client: ad}}
 	// send_voice_note_tts: sem URL ou chave a ferramenta existe, mas devolve tts_not_configured
 	deps.Send.TTS = &tts.Client{URL: os.Getenv("WA_MCP_TTS_URL"), TokenFile: os.Getenv("WA_MCP_TTS_TOKEN_FILE"),
 		Timeout: time.Duration(envInt("WA_MCP_TTS_TIMEOUT_S", 300, 1, 3600)) * time.Second}

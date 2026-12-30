@@ -18,8 +18,9 @@ import (
 
 // ValidScopes: `groups` (gestão de grupos: adicionar/remover/promover/despromover, link de convite, criar,
 // nome/descrição) é separado de `send` — as chaves existentes não o ganham sem uma ação explícita do dono
-// (`wa-mcp key scopes <key_id> add groups`). Ver docs/DECISIONS.md.
-var ValidScopes = map[string]bool{"read": true, "media": true, "send": true, "admin_read": true, "groups": true}
+// (`wa-mcp key scopes <key_id> add groups`). `profile` (foto, nome e recado da própria conta) segue a mesma regra.
+// Ver docs/DECISIONS.md.
+var ValidScopes = map[string]bool{"read": true, "media": true, "send": true, "admin_read": true, "groups": true, "profile": true}
 
 var ErrUnauthorized = errors.New("unauthorized")
 

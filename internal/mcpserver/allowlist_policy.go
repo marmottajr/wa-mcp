@@ -74,8 +74,19 @@ var toolClasses = map[string]toolClass{
 	"group_set_description":     classWrite,
 	"group_set_photo":           classWrite,
 	"group_remove_photo":        classWrite,
+	"set_profile_photo":         classWrite, // own account: see ownAccountTools
+	"set_profile_name":          classWrite,
+	"set_profile_status":        classWrite,
 
 	"mark_as_read": classEphemeral,
+}
+
+// ownAccountTools: writes with no target chat. They change only the connected account, so there is no level to check and
+// no approval to wait for: they work with an empty allowlist and keep their own output schema.
+var ownAccountTools = map[string]bool{
+	"set_profile_photo":  true,
+	"set_profile_name":   true,
+	"set_profile_status": true,
 }
 
 func instructions(d *Deps) string {

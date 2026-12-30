@@ -111,9 +111,9 @@ O agente deve ler `get_connection_status` no arranque de cada sessão e de hora 
 * **Erros:** `media_too_large` = a foto em alta resolução passa de `mcp.inline_max_bytes` (512 KiB) → o agente deve repetir com `preview=true`; `media_unavailable` = o download foi recusado pelas guardas (host fora de `*.whatsapp.net`/`*.fbcdn.net`/`*.whatsapp.com`, IP privado, redirecionamento, conteúdo que não é JPEG/PNG/WebP) ou falhou; `has_picture=false` com `reason` `not_set`/`unauthorized` não é erro.
 * **Logs:** `get_profile_picture: …` com `target_hash` (8 hex), `target_kind` e `class` (`timeout`, `url_rejected`, `dial_rejected`, `bad_image`, `http_status`, `other`). Muitos `url_rejected`/`dial_rejected` = o WhatsApp mudou de CDN (rever a allowlist em `internal/profilepic/fetch.go`, DECISIONS n.º 86) ou algo anómalo: avisar o DevForge.
 
-## 4.3 Own profile photo (local CLI only)
+## 4.3 Own profile photo (local CLI)
 
-Sets the profile photo of the account this instance is paired with. There is no MCP tool for it: an agent holding an API key cannot change it.
+Sets the profile photo of the account this instance is paired with. An agent can only do this with the `profile` scope (§4.5); this command needs no API key and does not count towards the limit of the MCP tools.
 
 ```bash
 cp photo.jpg "$DATA_DIR/uploads/"      # the container user (uid 10001) must be able to read it
@@ -180,6 +180,17 @@ não muda. O log de arranque («etapa 4 ativa») traz `tts_configured`.
 | `tts_error` | outra falha: chave recusada (`rule=tts_auth`), erro 5xx ou áudio inválido (`rule=invalid_audio`) |
 
 Em todos eles nada foi enviado.
+
+## 4.5 Perfil da própria conta (escopo `profile`)
+
+`set_profile_photo`, `set_profile_name` e `set_profile_status` mudam a foto, o nome e o recado da conta ligada a esta instância, e só dela. Parâmetros e erros: [MCP-TOOLS.md](MCP-TOOLS.md), «Perfil da própria conta».
+
+* **Dar a uma chave existente** (sem trocar o token; efeito imediato): `docker compose exec -T wa-mcp /wa-mcp key scopes <key_id> add profile`. Tirar: `key scopes <key_id> remove profile`. Nenhuma chave o recebe sozinha. Para enviar a foto por `upload_id`, a chave precisa também de `media` (`create_upload`).
+* **Limite:** 5 alterações por hora e 10 por dia, somando as três ferramentas. É fixo no código (`DefaultProfileLimits`) e não gasta a quota de mensagens.
+* **Desligar já:** kill switch (§4), em qualquer modo, ou tirar o escopo. `send.enabled=false` também as desliga. A allowlist de chats não se aplica.
+* **Ver o que foi feito:** `get_audit_log`, ou `sqlite3 … "SELECT ts,key_id,tool,outcome,block_reason,content_sha256,bytes FROM send_audit WHERE content_kind LIKE 'profile_%' ORDER BY id DESC LIMIT 20"`. Da foto fica só o sha256, as dimensões e o tamanho.
+* **`internal` com `rule=timeout`:** a alteração pode ter sido aplicada; confirmar no telemóvel antes de repetir.
+* **Voltar a uma versão anterior:** não há migração de banco. As chaves com `profile` continuam a autenticar, mas a versão antiga recusa `key rotate` e `key scopes … add` enquanto o tiverem (`escopo inválido "profile"`): correr antes `key scopes <key_id> remove profile`. As alterações de perfil das últimas 24 h passam a contar na quota de mensagens dessa versão.
 
 ## 5. Reparear o WhatsApp (QR ou código)
 

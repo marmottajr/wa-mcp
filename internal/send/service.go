@@ -326,8 +326,8 @@ var msgKinds = `('text','image','video','document','audio','ptt','sticker')`
 
 // globalCond: o que conta nos limites globais de envio (global_per_hour/day, quota). Ficam de fora as
 // leituras (limite próprio) e as operações de gestão de grupos (content_kind group_*, limites próprios
-// em GroupService). O detetor de rajadas (autoGuards) continua a contar tudo.
-const globalCond = `content_kind != 'read' AND substr(content_kind,1,6) != 'group_'`
+// em GroupService) e as alterações ao próprio perfil (profile_*, limites em ProfileService). O detetor de rajadas (autoGuards) continua a contar tudo.
+const globalCond = `content_kind != 'read' AND substr(content_kind,1,6) != 'group_' AND substr(content_kind,1,8) != 'profile_'`
 
 func (s *Service) count(ctx context.Context, since time.Time, cond string, args ...any) (int, int64) {
 	q := `SELECT COUNT(*), COALESCE(MIN(ts),0) FROM send_audit WHERE outcome='sent' AND limit_exempt IS NULL AND ts > ? AND ` + cond
@@ -596,7 +596,8 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 		}
 		if r.RepeatCheck && r.Hash != "" && s.Cfg.Limits.SameTextMax24h > 0 {
 			var n int
-			_ = s.DB.QueryRowContext(ctx, `SELECT COUNT(DISTINCT to_jid) FROM send_audit WHERE outcome='sent' AND limit_exempt IS NULL AND content_sha256=? AND to_jid != ? AND ts > ?`,
+			// profile_* fica de fora: o nome/recado da própria conta usa o mesmo Hash, mas não é uma mensagem enviada
+			_ = s.DB.QueryRowContext(ctx, `SELECT COUNT(DISTINCT to_jid) FROM send_audit WHERE outcome='sent' AND limit_exempt IS NULL AND content_sha256=? AND to_jid != ? AND ts > ? AND substr(content_kind,1,8) != 'profile_'`,
 				r.Hash, t.JID, s.now().Add(-24*time.Hour).UnixMilli()).Scan(&n)
 			if n >= s.Cfg.Limits.SameTextMax24h {
 				return block(&Err{Code: "rate_limited", Rule: "same_text", RetryAfter: 3600})

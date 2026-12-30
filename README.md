@@ -112,7 +112,7 @@ Comandos a partir de `~/wa-mcp` no Mac Mini; `CLI` = `docker compose exec -T wa-
 ## Segurança
 
 * **Chaves API** `wamcp_k_<8hex>_<43 base64url>` (256 bits); o servidor guarda só `HMAC(pepper, segredo)`;
-  escopos `read media send admin_read` (+ `groups` para gerir grupos, só explícito: `key scopes <key_id> add groups`, RUNBOOK §4.1); expiração 90 dias; **rotação com sobreposição** (7 dias);
+  escopos `read media send admin_read` (+ `groups` para gerir grupos, só explícito: `key scopes <key_id> add groups`, RUNBOOK §4.1; e `profile` para mudar a foto, o nome e o recado da própria conta, também só explícito, RUNBOOK §4.5); expiração 90 dias; **rotação com sobreposição** (7 dias);
   **revogação imediata** (validação lê o banco a cada pedido); > 10 falhas/10 min por IP → `429` 15 min.
 * **Porta de administração (`127.0.0.1:8081`):** exige **Bearer** mesmo só em localhost (`secrets/admin_api_key`, 600, gerada pelo `bootstrap.sh`; comparação em tempo constante; nunca logada). Falha fechada: sem chave configurada responde 503. Só `/healthz` é livre e devolve apenas `ok` (HEALTHCHECK do contentor). `/pair` pede a chave num formulário e guarda um cookie de sessão (HttpOnly, SameSite=Strict, HMAC — nunca a chave).
 * **Transporte:** só HTTPS via túnel; sem portas públicas além de `127.0.0.1:8081` (com Bearer); pedidos sem
@@ -168,6 +168,7 @@ Todas as respostas seguem o contrato `untrusted_content` acima. Escopo entre par
 | `send_media` (image/video/document/audio/sticker), `send_voice_note_audio` (ficheiro → ogg/opus PTT com forma de onda) (send) | 4b | ✅ disponível |
 | Gestão de grupos — 11 ferramentas: `group_add_participants`, `group_remove_participants`, `group_promote_admins`, `group_demote_admins`, `group_get_invite_link`, `group_reset_invite_link`, `group_create`, `group_set_name`, `group_set_description`, `group_set_photo`, `group_remove_photo` (groups, só explícito; RUNBOOK §4.1) | 4 (grupos) | ✅ disponível |
 | `send_voice_note_tts` (texto → fala no serviço TTS local → nota de voz) (send) | 4b (acréscimo 30/12/2026) | ✅ disponível; exige `WA_MCP_TTS_URL` e `WA_MCP_TTS_TOKEN_FILE` ([RUNBOOK §4.4](docs/RUNBOOK.md)) |
+| `set_profile_photo`, `set_profile_name`, `set_profile_status` — só a própria conta (profile, só explícito; [RUNBOOK §4.5](docs/RUNBOOK.md)) | 4 (acréscimo 30/12/2026) | ✅ disponível |
 | `synthesize_speech`, `list_tts_voices` | fase 2 | **fora** (decisão do dono) |
 
 CLI de auditoria (sem conteúdo por defeito): `docker compose exec -T wa-mcp /wa-mcp audit [--n 20] [--preview]`.

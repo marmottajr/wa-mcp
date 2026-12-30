@@ -128,7 +128,7 @@ func processGroupPhoto(b64, mime string, maxBytes int64) (*groupPhoto, *Err) {
 }
 
 // ProcessProfilePhoto runs a local image file (JPEG or PNG, detected from its bytes) through the same steps as a
-// group photo. Used for the account's own profile photo (internal/ownphoto); no MCP tool calls it.
+// group photo. Used for the account's own profile photo: local CLI (internal/ownphoto) and ProfileService.
 func ProcessProfilePhoto(raw []byte, maxBytes int64) ([]byte, GroupImageInfo, *Err) {
 	if int64(len(raw)) > maxBytes {
 		return nil, GroupImageInfo{}, imgErr("image_too_large", map[string]any{"max_bytes": maxBytes})

@@ -97,26 +97,36 @@ func has(scopes []string, s string) bool {
 	return false
 }
 
-// redact: só nomes de argumentos e valores curtos; nunca texto de mensagens/base64.
+// redact: só nomes de argumentos e valores curtos; nunca texto de mensagens/base64, também em objetos aninhados
+// (ex.: source.base64). De um URL fica só a parte antes de «?», que pode trazer uma assinatura.
 func redact(in any) string {
 	b, _ := json.Marshal(in)
 	var m map[string]any
 	if json.Unmarshal(b, &m) != nil {
 		return "{}"
 	}
+	redactMap(m)
+	out, _ := json.Marshal(m)
+	return string(out)
+}
+
+func redactMap(m map[string]any) {
 	for k, v := range m {
-		if s, ok := v.(string); ok {
+		if sub, ok := v.(map[string]any); ok {
+			redactMap(sub)
+		} else if s, ok := v.(string); ok {
 			lk := strings.ToLower(k)
 			if strings.Contains(lk, "text") || strings.Contains(lk, "caption") || strings.Contains(lk, "base64") || strings.Contains(lk, "reason") || lk == "query" ||
 				lk == "name" || lk == "description" {
 				m[k] = fmt.Sprintf("<%d chars>", len([]rune(s)))
-			} else if len(s) > 120 {
-				m[k] = s[:120]
+				continue
 			}
+			if lk == "url" {
+				s, _, _ = strings.Cut(s, "?")
+			}
+			m[k] = s[:min(len(s), 120)]
 		}
 	}
-	out, _ := json.Marshal(m)
-	return string(out)
 }
 
 // addTool envolve o handler com escopo + auditoria + descrição fixa com aviso. scope pode ter alternativas ("send|groups").
@@ -154,7 +164,7 @@ func addTool[In, Out any](s *mcp.Server, d *Deps, name, desc, scope string, h fu
 		}
 		return nil, out, nil
 	}
-	if d.Allow.On() && class == classWrite {
+	if d.Allow.On() && class == classWrite && !ownAccountTools[name] {
 		addApprovalTool(s, d, t, run)
 		return
 	}

@@ -257,7 +257,7 @@ func run(ctx context.Context, cfg *config.Config, args []string) {
 		// get_profile_picture (escopo read): só leitura no WhatsApp; download com guardas SSRF; cache 5 min; limite por hora
 		deps.ProfilePic = &profilepic.Service{Client: ad, Fetcher: profilepic.NewFetcher(), InlineMax: cfg.MCP.InlineMaxBytes,
 			PerHour: envInt("WA_MCP_PROFILE_PIC_PER_HOUR", profilepic.DefaultPerHour, 1, 3600), Log: log}
-		// own profile photo: requests from the local CLI only (control directory), never from an MCP tool
+		// own profile photo: requests from the local CLI (control directory); the MCP tools use send.ProfileService
 		go (&ownphoto.Service{Client: ad, KS: ks, ControlDir: controlDir(cfg), UploadsDir: cfg.Paths.UploadsDir, Log: log}).Run(ctx)
 	}
 	if deps.Allow.On() {
@@ -418,7 +418,7 @@ func cmdKey(ctx context.Context, cfg *config.Config, args []string) {
 		// key scopes <key_id> add|remove|set <escopos…> — efeito imediato, sem trocar o token
 		// (ex.: dar a gestão de grupos a uma chave existente: key scopes k_xxxxxxxx add groups)
 		if len(args) < 4 {
-			die("uso: key scopes <key_id> add|remove|set <escopo> [escopo…]   (escopos: read media send admin_read groups)")
+			die("uso: key scopes <key_id> add|remove|set <escopo> [escopo…]   (escopos: read media send admin_read groups profile)")
 		}
 		k, err := ks.Get(ctx, args[1])
 		if err != nil {

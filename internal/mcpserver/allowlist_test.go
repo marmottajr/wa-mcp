@@ -44,7 +44,7 @@ const (
 	alAdmin  = "15550000004@s.whatsapp.net"
 	alNew    = "15550000005@s.whatsapp.net"
 	alGroup  = "120363000000000001@g.us"
-	allScope = "read media send groups admin_read"
+	allScope = "read media send groups admin_read profile"
 )
 
 // alWA records everything that would be visible to third parties.
@@ -53,6 +53,8 @@ type alWA struct {
 	n       int
 	effects []string
 	sent    []wa.OutMessage
+
+	profileErr error // answer of WhatsApp to the own-profile calls
 }
 
 func (f *alWA) hit(s string) { f.mu.Lock(); f.effects = append(f.effects, s); f.mu.Unlock() }
@@ -120,6 +122,19 @@ func (f *alWA) GetProfilePicture(context.Context, string, bool) (*wa.ProfilePict
 	return nil, wa.ErrProfilePicNotSet
 }
 
+func (f *alWA) SetOwnProfilePhoto(_ context.Context, jpeg []byte) (string, error) {
+	f.hit(fmt.Sprintf("profile:photo:%t", bytes.HasPrefix(jpeg, []byte{0xFF, 0xD8, 0xFF})))
+	return "1700000001", f.profileErr
+}
+func (f *alWA) SetOwnPushName(_ context.Context, name string) (bool, error) {
+	f.hit("profile:name:" + name)
+	return true, f.profileErr
+}
+func (f *alWA) SetOwnStatusMessage(_ context.Context, text string) error {
+	f.hit("profile:status:" + text)
+	return f.profileErr
+}
+
 type alEnv struct {
 	t    *testing.T
 	d    *Deps
@@ -180,7 +195,8 @@ func newAlEnv(t *testing.T, enabled bool) *alEnv {
 		Backfill:   func(context.Context, string, int) (string, string) { return "m_1", "" },
 		Send: &SendDeps{Svc: svc, Conv: conv, Fetch: &send.Fetcher{}, Signer: &signedurl.Signer{Key: []byte(strings.Repeat("k", 32))}, PublicBaseURL: "https://wa.example.com",
 			MaxUpload: 64 << 20, InlineMaxUpload: 2 << 20, OwnJIDs: fw.OwnJIDs, CASPath: func(string) string { return "" },
-			Groups: &send.GroupService{Svc: svc, Client: fw, Cfg: send.GroupConfig{Enabled: true, Limits: send.GroupLimits{MaxPerCall: 20}}}}}
+			Groups:  &send.GroupService{Svc: svc, Client: fw, Cfg: send.GroupConfig{Enabled: true, Limits: send.GroupLimits{MaxPerCall: 20}}},
+			Profile: &send.ProfileService{Svc: svc, Client: fw}}}
 	e := &alEnv{t: t, d: d, fw: fw, dir: dir}
 	withTTS(e)
 	srv := New(d)
@@ -339,6 +355,9 @@ func guardArgs() map[string]map[string]any {
 		"group_set_description":     with("description", "Other description"),
 		"group_set_photo":           with("image_base64", img, "mime", "image/jpeg"),
 		"group_remove_photo":        with(),
+		"set_profile_photo":         {"source": map[string]any{"base64": img, "mime": "image/jpeg"}},
+		"set_profile_name":          {"name": "Example Name"},
+		"set_profile_status":        {"text": "Example about"},
 	}
 }
 
@@ -453,6 +472,16 @@ func TestAllowlistGuardEveryWriteToolEnforced(t *testing.T) {
 			}
 			if args == nil {
 				t.Fatal("no guardArgs for this tool")
+			}
+			if ownAccountTools[n] { // no target chat: runs directly with an empty list, and nothing is staged
+				for _, on := range []bool{true, false} {
+					e := newAlEnv(t, on)
+					if out := e.ok(n, args); out["status"] != "done" || out["approval_required"] != nil || e.fw.count() != 1 ||
+						e.str(`SELECT COUNT(*) FROM pending_approvals`) != "0" || e.str(`SELECT to_jid FROM send_audit WHERE outcome='sent'`) != alOwn {
+						t.Fatalf("own account, allowlist=%t: %v %v", on, out, e.fw.effects)
+					}
+				}
+				return
 			}
 			// enabled + empty: blocked, nothing staged, blocked attempt audited
 			e := newAlEnv(t, true)

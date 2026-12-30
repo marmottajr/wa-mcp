@@ -1,5 +1,6 @@
 // Package ownphoto sets and reads the account's OWN profile photo on behalf of the local CLI
-// (`wa-mcp profile-photo`). It is not an MCP tool and must not become one.
+// (`wa-mcp profile-photo`). The MCP tool set_profile_photo is separate (internal/send.ProfileService, scope `profile`);
+// both share the image processing and the WhatsApp call.
 //
 // The CLI never opens a WhatsApp session. It leaves a request file in the control directory (like PAIR_PHONE) and
 // the running service, which owns the only session, answers in a result file. Timeline of a request:
@@ -37,7 +38,7 @@ const (
 	PickupWindow   = 30 * time.Second // how long a request stays valid (e.g. while reconnecting)
 	opTimeout      = 25 * time.Second // PickupWindow + poll + opTimeout < RequestTimeout
 
-	MaxFileBytes = 20 << 20 // a local file, so larger than the inline MCP limit; pixels are limited by internal/send
+	MaxFileBytes = send.ProfilePhotoMaxBytes // a local file, so larger than the inline MCP limit; pixels are limited by internal/send
 )
 
 type request struct {

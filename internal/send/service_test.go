@@ -364,6 +364,41 @@ func TestSameTextAntiRepeat(t *testing.T) {
 	}
 }
 
+type fakeProfileClient struct{ *fakeClient }
+
+func (fakeProfileClient) SetOwnProfilePhoto(context.Context, []byte) (string, error) {
+	return "pic", nil
+}
+func (fakeProfileClient) SetOwnPushName(context.Context, string) (bool, error) { return true, nil }
+func (fakeProfileClient) SetOwnStatusMessage(context.Context, string) error    { return nil }
+
+// O nome e o recado partilham o hash com um texto igual, mas não contam como destinatário na anti-repetição.
+func TestSameTextIgnoresProfileChanges(t *testing.T) {
+	const text = "volto já"
+	for _, kind := range []string{ProfileKindName, ProfileKindStatus} {
+		t.Run(kind, func(t *testing.T) {
+			e := setup(t)
+			ctx := context.Background()
+			p := &ProfileService{Svc: e.svc, Client: fakeProfileClient{e.fc}}
+			if _, err := p.Execute(ctx, ProfileRequest{Tool: "t", KeyID: "k_test", Kind: kind, Text: text}); err != nil {
+				t.Fatal(err)
+			}
+			var n int
+			if err := e.db.QueryRow(`SELECT COUNT(*) FROM send_audit WHERE outcome='sent' AND content_kind=? AND content_sha256=?`, kind, NormText(text)).Scan(&n); err != nil || n != 1 {
+				t.Fatalf("o cenário exige o mesmo hash na auditoria do perfil: n=%d err=%v", n, err)
+			}
+			for i := 0; i < 2; i++ {
+				if _, err := e.svc.Execute(ctx, textReq(known(i), text, "")); err != nil {
+					t.Fatalf("envio %d bloqueado pela alteração de perfil: %+v", i+1, err)
+				}
+			}
+			if _, err := e.svc.Execute(ctx, textReq(known(2), text, "")); code(err) != "rate_limited" || err.Rule != "same_text" {
+				t.Fatalf("3.º destinatário com o mesmo texto: %+v", err)
+			}
+		})
+	}
+}
+
 func TestAutoKillSwitchOnFailures(t *testing.T) {
 	e := setup(t)
 	e.fc.fail = errors.New("server returned error 500")

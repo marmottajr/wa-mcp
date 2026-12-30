@@ -87,11 +87,14 @@ Listing a chat later does not queue its older messages. `get_updates` is pulled 
 | `group_remove_participants`, `group_promote_admins`, `group_demote_admins` | the group |
 | `group_set_name`, `group_set_description`, `group_set_photo`, `group_remove_photo`, `group_get_invite_link`, `group_reset_invite_link` | the group |
 | `mark_as_read` | the chat, at level `auto` only |
+| `set_profile_photo`, `set_profile_name`, `set_profile_status` | none: they change only the connected account |
 
 With several chats, the strictest level applies.
 
 * `mark_as_read` is ephemeral: approving a read receipt hours later makes no sense. At level `read` it returns
   `approval_not_supported_for_read_level`.
+* The `set_profile_*` tools are writes without a target chat, so they work with an empty list and never ask for approval.
+  What protects them is the separate `profile` scope, the kill switch and their own limit.
 * `group_create` without participants always needs approval. A new group is not listed automatically.
 * This server has no tools for forwarding, deleting, polls or typing indicators. If one is added, it refuses to run
   while the allowlist is enabled until it is classified, and the tests fail.
