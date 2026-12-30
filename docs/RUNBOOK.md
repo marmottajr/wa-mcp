@@ -111,6 +111,50 @@ O agente deve ler `get_connection_status` no arranque de cada sessão e de hora 
 * **Erros:** `media_too_large` = a foto em alta resolução passa de `mcp.inline_max_bytes` (512 KiB) → o agente deve repetir com `preview=true`; `media_unavailable` = o download foi recusado pelas guardas (host fora de `*.whatsapp.net`/`*.fbcdn.net`/`*.whatsapp.com`, IP privado, redirecionamento, conteúdo que não é JPEG/PNG/WebP) ou falhou; `has_picture=false` com `reason` `not_set`/`unauthorized` não é erro.
 * **Logs:** `get_profile_picture: …` com `target_hash` (8 hex), `target_kind` e `class` (`timeout`, `url_rejected`, `dial_rejected`, `bad_image`, `http_status`, `other`). Muitos `url_rejected`/`dial_rejected` = o WhatsApp mudou de CDN (rever a allowlist em `internal/profilepic/fetch.go`, DECISIONS n.º 86) ou algo anómalo: avisar o DevForge.
 
+## 4.3 Nota de voz a partir de texto (`send_voice_note_tts`, escopo `send`)
+
+Gera o áudio no serviço local `tts-gpu` (`POST /v1/tts`) e envia-o pelo mesmo caminho de `send_voice_note_audio`.
+
+**Ativar** (o `compose.yaml` do repositório ainda não o faz):
+
+1. Copiar a chave do `tts-gpu` para `secrets/tts_token`, modo 600 e dono 10001, como os outros segredos lidos pelo `wa-mcp`.
+2. No compose, juntar ao serviço `wa-mcp`:
+   ```yaml
+   services:
+     wa-mcp:
+       secrets: [api_key_pepper, url_signing_key, webhook_secret, admin_api_key, tts_token]
+       environment:
+         WA_MCP_TTS_URL: http://100.84.224.122:8096/v1/tts
+         WA_MCP_TTS_TOKEN_FILE: /run/secrets/tts_token
+         # WA_MCP_TTS_TIMEOUT_S: 300
+   secrets:
+     tts_token: { file: ./secrets/tts_token }
+   ```
+3. Recriar o `wa-mcp` e procurar no log de arranque `send_voice_note_tts configurada`. Se disser `não configurada`, o
+   campo `rule` diz porquê (`url_missing`, `url_invalid`, `token_file_missing`, `token_file_unreadable`, `token_invalid`).
+
+A chave é lida em cada pedido. Mudar a URL ou o prazo exige recriar o contentor.
+
+* **`dry_run`:** aplica as guardas sem contactar o TTS nem gerar áudio; por isso não devolve `duration_s` e não deteta um
+  TTS fora do ar. Sem configuração devolve `tts_not_configured`.
+* **Demora:** um pedido frio leva cerca de 30 s e um texto de 4096 caracteres perto de 3 min. O cliente MCP ou o Cloudflare
+  Tunnel podem desistir antes, e a nota de voz **pode ser enviada na mesma**. Usar sempre `client_request_id` e repetir
+  com o **mesmo** valor: nunca sai uma segunda mensagem.
+* **Limites:** conta em `voice_per_hour`, junto com `send_voice_note_audio`. Uma geração falhada não conta.
+* **Resposta:** a de `send_voice_note_audio` mais `tts_generation_s` e `tts_cold`. Um resultado `duplicate` não traz
+  `duration_s`, `media` nem os campos `tts_*`.
+
+| Erro | Causa (`details.rule`) |
+|---|---|
+| `tts_not_configured` | falta a URL ou a chave (regras acima) |
+| `tts_unavailable` | `connection`, `timeout`, `cancelled`; `busy` = fila cheia, repetir após `retry_after_s`; `http_status` = 502/504 |
+| `tts_error` | `auth` = chave recusada; `invalid_audio` = resposta que não é áudio utilizável; `http_status` = outro erro do serviço |
+| `tts_text_too_long` | texto ou áudio acima dos limites do serviço ou das notas de voz (900 s, 16 MiB) |
+| `invalid_argument` | texto vazio ou acima de 4096 caracteres; `tts_text_rejected` = nada para falar (ex.: só emojis) |
+
+* **Logs:** `send_voice_note_tts: áudio não gerado` com `code`, `rule` e `http_status`. O texto, o áudio e a chave nunca são
+  registados; em `tool_calls` fica só o número de caracteres. Tal como nas outras notas de voz, o áudio **enviado** fica no arquivo de média.
+
 ## 5. Reparear o WhatsApp (QR ou código)
 
 ```bash

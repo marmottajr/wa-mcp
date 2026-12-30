@@ -107,6 +107,11 @@ type Request struct {
 	TargetRef                        string // reação/edição/leitura: ref da mensagem alvo
 	Build                            func(chatJID, id string) (wa.OutMessage, error)
 	Read                             []ReadBatch // mark_as_read: um lote por remetente
+
+	// Preflight (só com DryRun): verificação antes de um trabalho caro (ex.: gerar áudio) para um envio real.
+	// Difere do dry_run pedido pelo cliente: exige ligação ao WhatsApp e os bloqueios ficam auditados. Não reserva
+	// nada: o envio volta a passar por todas as guardas.
+	Preflight bool
 }
 
 type ReadBatch struct {
@@ -487,7 +492,7 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 		a.rk = "group"
 	}
 	block := func(e *Err) (Result, *Err) {
-		if !r.DryRun {
+		if !r.DryRun || r.Preflight {
 			reason := e.Code
 			if e.Rule != "" {
 				reason += ":" + e.Rule
@@ -563,6 +568,9 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 				return block(&Err{Code: "rate_limited", Rule: "same_text", RetryAfter: 3600})
 			}
 		}
+	}
+	if r.Preflight && (s.Client == nil || !s.Client.IsConnected()) {
+		return block(E("not_connected"))
 	}
 	if r.DryRun {
 		return Result{OK: true, DryRun: true, ChatJID: t.JID, Status: "would_send", RecipientKind: a.rk, LimitExempt: a.exmpt, Quota: s.quota(ctx)}, nil

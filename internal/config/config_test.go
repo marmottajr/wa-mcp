@@ -296,3 +296,22 @@ func TestGeminiBaseURLOnlyValidatedWhenUsed(t *testing.T) {
 		t.Fatalf("gemini: %v", err)
 	}
 }
+
+func TestTTSEnv(t *testing.T) {
+	for _, k := range []string{"WA_MCP_TTS_URL", "WA_MCP_TTS_TOKEN_FILE", "WA_MCP_TTS_TIMEOUT_S"} {
+		t.Setenv(k, "")
+	}
+	c, err := Load("")
+	if err != nil || c.TTS.URL != "" || c.TTS.TokenFile != "" || c.TTS.TimeoutSec != 300 {
+		t.Fatalf("omissão: %+v %v", c.TTS, err)
+	}
+	t.Setenv("WA_MCP_TTS_URL", " http://127.0.0.1:9/v1/tts ")
+	t.Setenv("WA_MCP_TTS_TOKEN_FILE", "/run/secrets/tts_token")
+	for in, want := range map[string]int{"600": 600, "0": 300, "-5": 300, "3601": 300, "abc": 300} {
+		t.Setenv("WA_MCP_TTS_TIMEOUT_S", in)
+		c, err := Load("")
+		if err != nil || c.TTS.URL != "http://127.0.0.1:9/v1/tts" || c.TTS.TokenFile != "/run/secrets/tts_token" || c.TTS.TimeoutSec != want {
+			t.Fatalf("%q: %+v %v", in, c.TTS, err)
+		}
+	}
+}

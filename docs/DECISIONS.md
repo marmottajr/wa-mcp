@@ -552,3 +552,19 @@ Motivo: um agente não conseguiu adicionar uma pessoa a um grupo onde o dono é 
       (cobre o limite de 30 min de áudio); 20 min sem duração conhecida; `http.Client.Timeout` = 60 min (≥ teto).
       Um whisper travado retém a fila no máximo esse tempo; depois o job volta à fila com backoff e, ao fim de
       `max_attempts`, fica `failed`.
+
+## Registo de 30/12/2026 — nota de voz a partir de texto (`send_voice_note_tts`)
+
+88. **`send_voice_note_tts` (escopo `send`; 41 ferramentas no total).** Substitui a decisão de deixar o TTS para a fase 2,
+    mas com o serviço local `tts-gpu` em vez do Piper. `synthesize_speech` e `list_tts_voices` continuam fora.
+    * **Mesmo caminho:** `Converter.Prepare("ptt")` → `Service.Execute`, com o código de envio partilhado com
+      `send_voice_note_audio` (`sendVoice`). O tipo é `ptt`, logo o limite `voice_per_hour` é comum às duas.
+    * **Guardas duas vezes:** antes da geração (`Request.Preflight`), para não gastar GPU num envio que seria recusado, e
+      outra vez no envio, porque a geração pode durar minutos e corre **fora** do mutex da fila. O `Preflight` é um
+      `DryRun` que audita os bloqueios e exige ligação ao WhatsApp.
+    * **Idempotência:** `ReqHash` = ferramenta + `to` + `texto`, nunca os bytes do áudio, que variam entre gerações. Uma
+      falha do TTS não ocupa o `client_request_id`. Tal como em `send_voice_note_audio`, `quoted` não entra no hash.
+    * **Falhas do TTS** não contam como falhas de envio (não aproximam o kill switch automático) nem ficam em `send_audit`;
+      ficam em `tool_calls`.
+    * **Cliente HTTP** (`internal/tts`): sem proxy do ambiente, sem seguir redirecionamentos, sem novas tentativas, resposta até
+      16 MiB. O destino vem só da configuração, por isso não se aplicam as guardas SSRF de `send_media`.

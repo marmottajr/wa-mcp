@@ -103,6 +103,13 @@ type Config struct {
 		MaxAttempts   int      `toml:"max_attempts"`
 		TimeoutSec    int      `toml:"timeout_s"`
 	} `toml:"webhook"`
+	// Texto para fala (send_voice_note_tts). Só por variáveis de ambiente; sem URL ou sem ficheiro da chave a
+	// ferramenta devolve tts_not_configured.
+	TTS struct {
+		URL        string `toml:"-"` // WA_MCP_TTS_URL (endpoint completo, .../v1/tts)
+		TokenFile  string `toml:"-"` // WA_MCP_TTS_TOKEN_FILE
+		TimeoutSec int    `toml:"-"` // WA_MCP_TTS_TIMEOUT_S (1–3600); 300
+	} `toml:"-"`
 	Transcribe struct {
 		Enabled     bool   `toml:"enabled"`
 		Engine      string `toml:"engine"`   // whisper.cpp
@@ -176,6 +183,7 @@ func Defaults() *Config {
 	c.Webhook.Types = []string{"text", "audio", "ptt", "image", "video", "document", "sticker", "location", "contact"}
 	c.Webhook.MaxAttempts = 12
 	c.Webhook.TimeoutSec = 10
+	c.TTS.TimeoutSec = 300
 	c.Transcribe.Engine = "whisper.cpp"
 	c.Transcribe.URL = "http://whisper:8080/inference"
 	c.Transcribe.Model = "ggml-large-v3-q5_0"
@@ -255,6 +263,11 @@ func applyEnv(c *Config) {
 	}
 	if v := os.Getenv("WA_MCP_GROUPS_ENABLED"); v != "" {
 		c.Groups.Enabled, _ = strconv.ParseBool(v)
+	}
+	c.TTS.URL = strings.TrimSpace(os.Getenv("WA_MCP_TTS_URL"))
+	c.TTS.TokenFile = strings.TrimSpace(os.Getenv("WA_MCP_TTS_TOKEN_FILE"))
+	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv("WA_MCP_TTS_TIMEOUT_S"))); err == nil && n >= 1 && n <= 3600 {
+		c.TTS.TimeoutSec = n
 	}
 	if v := os.Getenv("WA_MCP_TRANSCRIBE_ENABLED"); v != "" {
 		c.Transcribe.Enabled, _ = strconv.ParseBool(v)

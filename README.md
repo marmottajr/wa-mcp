@@ -163,7 +163,19 @@ Todas as respostas seguem o contrato `untrusted_content` acima. Escopo entre par
 | `get_send_quota`, `get_audit_log` (admin_read), `engage_kill_switch` (send, só ativa) | 4a | ✅ disponível |
 | `send_media` (image/video/document/audio/sticker), `send_voice_note_audio` (ficheiro → ogg/opus PTT com forma de onda) (send) | 4b | ✅ disponível |
 | Gestão de grupos — 11 ferramentas: `group_add_participants`, `group_remove_participants`, `group_promote_admins`, `group_demote_admins`, `group_get_invite_link`, `group_reset_invite_link`, `group_create`, `group_set_name`, `group_set_description`, `group_set_photo`, `group_remove_photo` (groups, só explícito; RUNBOOK §4.1) | 4 (grupos) | ✅ disponível |
-| `send_voice_note_tts`, `synthesize_speech`, `list_tts_voices` | fase 2 | **fora** (decisão do dono) |
+| `send_voice_note_tts` (send) — texto → fala (serviço local `tts-gpu`) → nota de voz; mesmas guardas e limite de `send_voice_note_audio`; exige configuração (abaixo) | acréscimo 30/12/2026 | ✅ disponível (`tts_not_configured` sem configuração) |
+| `synthesize_speech`, `list_tts_voices` | fase 2 | **fora** (decisão do dono) |
+
+### `send_voice_note_tts`: configuração
+
+| Variável | Omissão | Uso |
+|---|---|---|
+| `WA_MCP_TTS_URL` | vazia | endpoint completo, ex. `http://100.84.224.122:8096/v1/tts` |
+| `WA_MCP_TTS_TOKEN_FILE` | vazia | ficheiro com a chave do serviço, legível pelo uid 10001 (ex. `/run/secrets/tts_token`) |
+| `WA_MCP_TTS_TIMEOUT_S` | `300` | prazo de cada geração, em segundos (1–3600; fora disso, 300) |
+
+Sem URL ou sem chave legível, a ferramenta continua registada e devolve `tts_not_configured`, sem enviar nada. O
+`compose.yaml` ainda **não** passa estas variáveis nem o segredo ao contentor: ver [RUNBOOK §4.3](docs/RUNBOOK.md).
 
 CLI de auditoria (sem conteúdo por defeito): `docker compose exec -T wa-mcp /wa-mcp audit [--n 20] [--preview]`.
 

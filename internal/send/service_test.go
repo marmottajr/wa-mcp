@@ -441,3 +441,30 @@ func TestDefaultLimitsNewRecipientQuota(t *testing.T) {
 		t.Fatalf("outros limites alterados por engano: %+v", L)
 	}
 }
+
+// Preflight: nada é enviado nem reservado, mas (ao contrário do dry_run) exige ligação e audita os bloqueios.
+func TestPreflight(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	pre := func(to string) Request {
+		r := textReq(to, "x", "pre-1")
+		r.DryRun, r.Preflight = true, true
+		return r
+	}
+	res, err := e.svc.Execute(ctx, pre(known(0)))
+	if err != nil || !res.DryRun || len(e.fc.sent) != 0 || auditCount(t, e.db, "pending") != 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if _, err := e.svc.Execute(ctx, pre("status@broadcast")); code(err) != "recipient_not_allowed" || auditCount(t, e.db, "blocked") != 1 {
+		t.Fatalf("bloqueio não auditado: %v", err)
+	}
+	e.fc.connected = false
+	if _, err := e.svc.Execute(ctx, pre(known(0))); code(err) != "not_connected" {
+		t.Fatalf("sem ligação: %v", err)
+	}
+	e.fc.connected = true
+	// o client_request_id continua livre para o envio real
+	if res, err := e.svc.Execute(ctx, textReq(known(0), "x", "pre-1")); err != nil || res.Duplicate || len(e.fc.sent) != 1 {
+		t.Fatalf("envio depois da verificação: %+v %v", res, err)
+	}
+}

@@ -21,6 +21,7 @@ import (
 	"wa-mcp/internal/contract"
 	"wa-mcp/internal/send"
 	"wa-mcp/internal/signedurl"
+	"wa-mcp/internal/tts"
 	"wa-mcp/internal/wa"
 )
 
@@ -31,6 +32,7 @@ type SendDeps struct {
 	Svc             *send.Service
 	Conv            *send.Converter
 	Fetch           *send.Fetcher
+	TTS             *tts.Client // send_voice_note_tts; nil ou incompleto = tts_not_configured
 	Signer          *signedurl.Signer
 	PublicBaseURL   string
 	UploadsDir      string
@@ -130,6 +132,19 @@ type VoiceIn struct {
 	SendCommon
 	Source SourceIn      `json:"source" jsonschema:"áudio em qualquer formato; é convertido para ogg/opus com forma de onda"`
 	Quoted *MessageRefIn `json:"quoted,omitempty"`
+}
+
+type VoiceTTSIn struct {
+	To string `json:"to" jsonschema:"JID ou E.164"`
+	SendCommon
+	Texto  string        `json:"texto" jsonschema:"o que será falado, 1–4096 caracteres"`
+	Quoted *MessageRefIn `json:"quoted,omitempty"`
+}
+
+type VoiceTTSOut struct {
+	SendOut
+	TTSGenerationS *float64 `json:"tts_generation_s,omitempty" jsonschema:"tempo de geração do áudio, incluindo fila e carga do modelo"`
+	TTSCold        *bool    `json:"tts_cold,omitempty" jsonschema:"true se este pedido teve de carregar o modelo"`
 }
 
 type CreateUploadIn struct {
@@ -298,6 +313,35 @@ func (sd *SendDeps) quote(t *msgTarget) *wa.OutQuote {
 
 func baseReq(ctx context.Context, tool string, c SendCommon) send.Request {
 	return send.Request{Tool: tool, KeyID: keyIDFrom(ctx), IP: ipFrom(ctx), ClientRequestID: c.ClientRequestID, DryRun: c.DryRun}
+}
+
+// voiceReq: base comum das notas de voz (mesmo tipo "ptt", logo o mesmo limite voice_per_hour).
+func voiceReq(ctx context.Context, tool, to string, c SendCommon) send.Request {
+	r := baseReq(ctx, tool, c)
+	r.To, r.Kind, r.AllowNew = to, "ptt", true
+	return r
+}
+
+// sendVoice envia áudio já preparado como nota de voz; r vem de voiceReq, com o ReqHash da ferramenta.
+func (sd *SendDeps) sendVoice(ctx context.Context, r send.Request, q *wa.OutQuote, p *send.Prepared) (SendOut, string) {
+	r.Preview, r.Hash, r.Bytes = fmt.Sprintf("[nota de voz %ds]", p.Seconds), send.Hash(string(p.Data)), int64(len(p.Data))
+	r.Build = func(chat, id string) (wa.OutMessage, error) {
+		return wa.OutMessage{Kind: "ptt", Quote: q, Media: &wa.OutMedia{Data: p.Data, Mime: p.Mime, Seconds: p.Seconds, Waveform: p.Waveform}}, nil
+	}
+	res, e := sd.Svc.Execute(ctx, r)
+	return SendOut{Result: res, DurationS: p.Seconds, Media: &SentMediaMeta{MIME: p.Mime, SizeBytes: len(p.Data), SHA256: mediaSHA(p.Data)}}, errOut(ctx, e)
+}
+
+// ttsErr converte um erro do TTS no erro da ferramenta; o log leva só a categoria.
+func (d *Deps) ttsErr(ctx context.Context, e *tts.Err) string {
+	if d.Log != nil {
+		d.Log.Warn("send_voice_note_tts: áudio não gerado", "code", e.Code, "rule", e.Rule, "http_status", e.Status)
+	}
+	se := &send.Err{Code: e.Code, Rule: e.Rule, RetryAfter: e.RetryAfter}
+	if e.Status != 0 {
+		se.Extra = map[string]any{"http_status": e.Status}
+	}
+	return errOut(ctx, se)
 }
 
 // loadSource: exatamente uma origem. Devolve bytes, mime declarado, nome, upload_id usado.
@@ -732,19 +776,62 @@ func registerSend(s *mcp.Server, d *Deps) {
 			if e != nil {
 				return SendOut{}, e.Code
 			}
-			sha := send.Hash(string(p.Data))
-			r := baseReq(ctx, "send_voice_note_audio", in.SendCommon)
-			r.To, r.Kind, r.AllowNew = in.To, "ptt", true
-			r.Preview, r.Hash, r.Bytes = fmt.Sprintf("[nota de voz %ds]", p.Seconds), sha, int64(len(p.Data))
+			r := voiceReq(ctx, "send_voice_note_audio", in.To, in.SendCommon)
 			r.ReqHash = send.Hash("send_voice_note_audio", in.To, send.Hash(string(data)))
-			r.Build = func(chat, id string) (wa.OutMessage, error) {
-				return wa.OutMessage{Kind: "ptt", Quote: q, Media: &wa.OutMedia{Data: p.Data, Mime: p.Mime, Seconds: p.Seconds, Waveform: p.Waveform}}, nil
-			}
-			res, e := sd.Svc.Execute(ctx, r)
-			if e == nil && !res.DryRun && uploadID != "" {
+			out, code := sd.sendVoice(ctx, r, q, p)
+			if code == "" && !out.DryRun && uploadID != "" {
 				_, _ = d.DB.ExecContext(ctx, `UPDATE uploads SET state='used' WHERE upload_id=?`, uploadID)
 			}
-			return SendOut{Result: res, DurationS: p.Seconds, Media: &SentMediaMeta{MIME: p.Mime, SizeBytes: len(p.Data), SHA256: mediaSHA(p.Data)}}, errOut(ctx, e)
+			return out, code
+		})
+
+	addTool(s, d, "send_voice_note_tts",
+		"Gera fala a partir de um texto (voz sintética, serviço local) e envia-a como NOTA DE VOZ para UM destinatário. Só quando o dono pediu. Mesmas guardas e limite por hora de send_voice_note_audio. Pode demorar minutos (textos longos ou modelo descarregado): use sempre client_request_id e, se a chamada expirar, repita com o MESMO. dry_run valida as guardas sem gerar áudio.",
+		"send", func(ctx context.Context, in VoiceTTSIn) (VoiceTTSOut, string) {
+			if !validText(in.Texto, maxText) || len(in.ClientRequestID) > 64 {
+				return VoiceTTSOut{}, "invalid_argument"
+			}
+			if e := sd.TTS.Check(); e != nil {
+				return VoiceTTSOut{}, d.ttsErr(ctx, e)
+			}
+			var q *wa.OutQuote
+			if in.Quoted != nil {
+				t, code := loadTarget(ctx, d.DB, *in.Quoted)
+				if code != "" {
+					return VoiceTTSOut{}, code
+				}
+				q = sd.quote(t)
+			}
+			r := voiceReq(ctx, "send_voice_note_tts", in.To, in.SendCommon)
+			// hash do pedido e não do áudio, que varia entre gerações
+			r.ReqHash = send.Hash("send_voice_note_tts", in.To, in.Texto)
+			// guardas e idempotência antes de gastar GPU; a geração corre fora da fila de envio e, por isso,
+			// sendVoice volta a verificar tudo
+			pre := r
+			pre.Preview, pre.DryRun, pre.Preflight = "[nota de voz TTS]", true, !in.DryRun
+			res, e := sd.Svc.Execute(ctx, pre)
+			if e != nil || in.DryRun || res.Duplicate {
+				return VoiceTTSOut{SendOut: SendOut{Result: res}}, errOut(ctx, e)
+			}
+			au, te := sd.TTS.Speak(ctx, in.Texto)
+			if te != nil {
+				return VoiceTTSOut{}, d.ttsErr(ctx, te)
+			}
+			p, e := sd.Conv.Prepare(ctx, "ptt", au.Data, "audio/ogg", "", true)
+			if e != nil {
+				switch e.Code { // o áudio não veio do cliente: a culpa não é de um argumento
+				case "invalid_argument":
+					return VoiceTTSOut{}, d.ttsErr(ctx, &tts.Err{Code: "tts_error", Rule: "invalid_audio"})
+				case "media_too_large":
+					return VoiceTTSOut{}, d.ttsErr(ctx, &tts.Err{Code: "tts_text_too_long", Rule: "audio_too_large"})
+				}
+				return VoiceTTSOut{}, e.Code
+			}
+			out, code := sd.sendVoice(ctx, r, q, p)
+			if out.Duplicate { // outro pedido igual enviou primeiro: este áudio não é o que foi enviado
+				return VoiceTTSOut{SendOut: SendOut{Result: out.Result}}, code
+			}
+			return VoiceTTSOut{SendOut: out, TTSGenerationS: au.GenerationS, TTSCold: au.Cold}, code
 		})
 
 	// ---- administração ----

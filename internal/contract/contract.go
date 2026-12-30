@@ -256,6 +256,10 @@ var errorMessages = map[string]string{
 	"not_in_group":          "O dono não é participante deste grupo.",
 	"not_group_admin":       "O dono não é admin deste grupo; a operação exige admin.",
 	"group_forbidden":       "O WhatsApp recusou a operação no grupo (sem permissão).",
+	"tts_not_configured":    "Texto para fala não configurado neste servidor. Nada foi enviado.",
+	"tts_unavailable":       "Serviço de texto para fala indisponível ou ocupado. Nada foi enviado.",
+	"tts_error":             "O serviço de texto para fala falhou. Nada foi enviado.",
+	"tts_text_too_long":     "Texto longo demais para uma nota de voz. Nada foi enviado.",
 	"internal":              "Erro interno.",
 }
 

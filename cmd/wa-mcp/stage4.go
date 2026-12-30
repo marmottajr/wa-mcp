@@ -16,6 +16,7 @@ import (
 	"wa-mcp/internal/media"
 	"wa-mcp/internal/send"
 	"wa-mcp/internal/session"
+	"wa-mcp/internal/tts"
 	"wa-mcp/internal/wa"
 	wm "wa-mcp/internal/wa/whatsmeow"
 )
@@ -89,10 +90,16 @@ func startSend(ctx context.Context, cfg *config.Config, db *sql.DB, ad *wm.Adapt
 		Fetch: &send.Fetcher{MaxBytes: 25 << 20, Timeout: 30 * time.Second}, Signer: signer(cfg), PublicBaseURL: cfg.Server.PublicBaseURL,
 		UploadsDir: cfg.Paths.UploadsDir, MaxUpload: 64 << 20, InlineMaxUpload: cfg.MCP.InlineMaxUploadBytes,
 		CASPath:    func(sha string) string { return httpd.CASPath(cfg.Paths.MediaDir, sha) },
+		TTS:        &tts.Client{URL: cfg.TTS.URL, TokenFile: cfg.TTS.TokenFile, Timeout: time.Duration(cfg.TTS.TimeoutSec) * time.Second},
 		EditWindow: 15 * time.Minute, Halt: sup.Kick, OwnJIDs: ad.OwnJIDs,
 		// gestão de grupos: mesmas guardas/fila/auditoria do envio; ferramentas só para chaves com o escopo `groups`
 		Groups: &send.GroupService{Svc: svc, Client: ad, Cfg: send.GroupConfig{Enabled: cfg.Groups.Enabled, Limits: groupLimits(cfg),
 			MaxImageBytes: cfg.MCP.InlineMaxUploadBytes}}}
+	if e := deps.Send.TTS.Check(); e != nil {
+		log.Info("send_voice_note_tts não configurada (devolve tts_not_configured)", "rule", e.Rule)
+	} else {
+		log.Info("send_voice_note_tts configurada", "timeout_s", cfg.TTS.TimeoutSec)
+	}
 	go uploadsJanitor(ctx, db, log)
 	log.Info("etapa 4 ativa", "send_enabled", enabled, "groups_enabled", cfg.Groups.Enabled, "exempt_self", cfg.Send.ExemptSelfChat, "exempt_chats", len(cfg.Send.ExemptChats))
 }
