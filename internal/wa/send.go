@@ -61,7 +61,9 @@ type SendClient interface {
 	NewMessageID() string
 	Send(ctx context.Context, m OutMessage) (SentMessage, error)
 	MarkRead(ctx context.Context, chatJID, senderJID string, ids []string, ts time.Time) error
-	// ResolvePhone: IsOnWhatsApp para um único número E.164 (conta para a quota de novos).
+	// Send, MarkRead e ResolvePhone devolvem *SendError quando a falha vem da biblioteca ou do servidor.
+	// ResolvePhone: IsOnWhatsApp para um único número E.164 (conta para a quota de novos). Devolve o JID do número (PN)
+	// quando o servidor o dá.
 	ResolvePhone(ctx context.Context, e164 string) (jid string, onWA bool, err error)
 	IsConnected() bool
 	OwnJIDs() (pn, lid string)

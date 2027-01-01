@@ -568,3 +568,27 @@ Motivo: um agente não conseguiu adicionar uma pessoa a um grupo onde o dono é 
       ficam em `tool_calls`.
     * **Cliente HTTP** (`internal/tts`): sem proxy do ambiente, sem seguir redirecionamentos, sem novas tentativas, resposta até
       16 MiB. O destino vem só da configuração, por isso não se aplicam as guardas SSRF de `send_media`.
+
+## Registo de 01/01/2027 — falhas de envio por destinatário
+
+89. **Uma falha de um só destinatário não bloqueia os outros** (altera o n.º 43). Origem: três tentativas para um número sem
+    conversa anterior falharam com `server_error` e ativaram o kill switch com a sessão a funcionar. O erro original não era
+    registado, por isso a causa exata desse caso não é conhecida.
+    * **Classificação no adaptador** (`internal/wa/whatsmeow/senderr.go`), que é quem conhece os tipos da whatsmeow; o serviço
+      recebe `wa.SendError`. São **do destinatário**: `not_on_whatsapp`, `lid_unresolved`, `invalid_jid`,
+      `recipient_refused` (4xx) e `no_session`. São **gerais**: timeout, ligação, sessão, 5xx, upload de média e qualquer erro
+      desconhecido. Também são gerais os 4xx que falam da conta ou da sessão: 401, 408, 419, 429 e 463 (conta restrita,
+      especificacao.md §4.8).
+    * **Kill switch automático:** 3 falhas gerais seguidas (mesmo que para a mesma pessoa), ou 3 destinatários **diferentes** com
+      falha de envio sem nenhum envio com êxito pelo meio. As duas contagens são independentes.
+    * **Pausa por destinatário:** 3 falhas → recusado durante 15 min após a última (`recipient_cooldown`). Só em memória.
+      `mark_as_read` fica de fora.
+    * **Consulta antes de enviar:** qualquer número desconhecido do arquivo é confirmado com `IsOnWhatsApp`, venha como
+      `+número` ou JID. Não se consultam grupos, LIDs, o self-chat nem contactos conhecidos. Um "não está" é uma resposta clara do
+      servidor, sem tentativa de envio: conta para a pausa, não para o kill switch. Se a própria consulta falhar por um erro
+      geral, conta como falha geral. Quando o servidor devolve outro JID para o número, as guardas são repetidas para esse; usa-se o
+      PN e não o LID, para a auditoria e as quotas reconhecerem a pessoa.
+    * **Erro original:** no log e em `send_audit.block_reason` (sem migração), com URLs, chaves, conteúdo do pedido e números
+      removidos ou mascarados. `outbox.error_code` continua a ter só o código.
+    * **Grupos:** as falhas por participante vêm no resultado e as recusas da operação têm códigos próprios; já não contavam e
+      continuam a não contar. Ganham apenas o registo do erro original.

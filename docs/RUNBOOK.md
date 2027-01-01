@@ -90,7 +90,11 @@ O agente deve ler `get_connection_status` no arranque de cada sessão e de hora 
 * Ver: CLI `killswitch status`.
 * **Desativar (só local):** CLI `killswitch off` **e** `rm $DATA_DIR/control/KILL`. Antes, ler `audit` e os alertas para perceber a causa.
 * Bloqueia também a gestão de grupos (§4.1), em qualquer modo. `get_profile_picture` (§4.2) só é bloqueada em `halt`.
-* Automático (read_only): 3 falhas de envio seguidas (nas operações de grupo só contam falhas de ligação/servidor); > 2× o limite horário em 10 min; ≥ 10 bloqueios de contacto novo/h. Automático (halt): `logged_out`, `temp_ban`.
+* Automático (read_only): 3 falhas **gerais** de envio seguidas (ligação, sessão, servidor, timeout; nas operações de grupo só contam estas) ou 3 destinatários **diferentes** com falha de envio seguidos, sem nenhum envio com êxito pelo meio; > 2× o limite horário em 10 min; ≥ 10 bloqueios de contacto novo/h. Automático (halt): `logged_out`, `temp_ban`.
+
+* **Falha só de um destinatário** (`destinatario_indisponivel`): não ativa o kill switch. À 3.ª falha esse destinatário fica em pausa 15 min após a última (`rule=recipient_cooldown`, `retry_after_s`); os outros continuam. A pausa é só em memória: reiniciar limpa-a.
+* **Ver o erro original do WhatsApp:** CLI `audit`, `get_audit_log` (`block_reason`) ou o log `envio falhou` (`code`, `reason`, `err_type`, `wa_code`, `err`). Formato na auditoria: `código[:motivo] | tipo=… | wa_code=… | erro`. Para filtrar por código: `block_reason LIKE 'server_error%'`. Números mascarados (4 últimos dígitos); nunca há conteúdo da mensagem.
+* **`wa_code=463`:** o WhatsApp está a limitar a conta (tipicamente em contactos novos), não é um problema do destinatário; conta como falha geral. Ler os avisos no telemóvel antes de voltar a enviar.
 
 ## 4.1 Gestão de grupos (escopo `groups`)
 

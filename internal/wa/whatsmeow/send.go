@@ -28,18 +28,27 @@ func (a *Adapter) OwnJIDs() (string, string) {
 func (a *Adapter) ResolvePhone(ctx context.Context, e164 string) (string, bool, error) {
 	r, err := a.cli.IsOnWhatsApp(ctx, []string{strings.TrimPrefix(e164, "+")})
 	if err != nil {
-		return "", false, err
+		return "", false, sendErr(err)
 	}
 	if len(r) == 0 || !r[0].IsIn {
 		return "", false, nil
 	}
-	return r[0].JID.ToNonAD().String(), true, nil
+	return resolvedJID(r[0]).String(), true, nil
+}
+
+// resolvedJID prefere o JID do número: o servidor pode responder com o LID, mas o arquivo, a auditoria e as quotas
+// identificam as pessoas pelo PN (a whatsmeow já guardou o mapa PN→LID e troca-o ao enviar).
+func resolvedJID(r types.IsOnWhatsAppResponse) types.JID {
+	if r.PhoneNumber.Server == types.DefaultUserServer && r.PhoneNumber.User != "" {
+		return r.PhoneNumber.ToNonAD()
+	}
+	return r.JID.ToNonAD()
 }
 
 func (a *Adapter) MarkRead(ctx context.Context, chat, sender string, ids []string, ts time.Time) error {
 	c, err := types.ParseJID(chat)
 	if err != nil {
-		return err
+		return invalidJID(err)
 	}
 	var s types.JID
 	if sender != "" {
@@ -51,7 +60,11 @@ func (a *Adapter) MarkRead(ctx context.Context, chat, sender string, ids []strin
 	for i, id := range ids {
 		mids[i] = types.MessageID(id)
 	}
-	return a.cli.MarkRead(ctx, mids, ts, c, s)
+	return sendErr(a.cli.MarkRead(ctx, mids, ts, c, s))
+}
+
+func invalidJID(err error) error {
+	return &wa.SendError{Reason: wa.ReasonInvalidJID, Type: "ParseJID", Err: err}
 }
 
 func ctxInfo(m wa.OutMessage) *waE2E.ContextInfo {
@@ -145,18 +158,18 @@ func (a *Adapter) build(ctx context.Context, chat types.JID, m wa.OutMessage) (*
 func (a *Adapter) Send(ctx context.Context, m wa.OutMessage) (wa.SentMessage, error) {
 	chat, err := types.ParseJID(m.ChatJID)
 	if err != nil {
-		return wa.SentMessage{}, err
+		return wa.SentMessage{}, invalidJID(err)
 	}
 	if a.cli.Store.ID == nil {
-		return wa.SentMessage{}, errors.New("não emparelhado")
+		return wa.SentMessage{}, describeErr(fmt.Errorf("não emparelhado: %w", whatsmeow.ErrNotLoggedIn))
 	}
 	msg, err := a.build(ctx, chat, m)
 	if err != nil {
-		return wa.SentMessage{}, err
+		return wa.SentMessage{}, describeErr(err) // upload/montagem: nunca é do destinatário
 	}
 	resp, err := a.cli.SendMessage(ctx, chat, msg, whatsmeow.SendRequestExtra{ID: types.MessageID(m.ID)})
 	if err != nil {
-		return wa.SentMessage{}, err
+		return wa.SentMessage{}, sendErr(err)
 	}
 	own := a.cli.Store.ID.ToNonAD()
 	info := types.MessageInfo{

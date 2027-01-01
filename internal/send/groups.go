@@ -375,6 +375,14 @@ func groupErrCode(err error) string {
 	return classify(err) // timeout | not_connected | server_error
 }
 
+// groupFailure: como newFailure, com os códigos próprios dos grupos (nunca CodeRecipient: as recusas de um grupo ou
+// de um participante têm códigos seus e já não contam para o kill switch).
+func groupFailure(err error, content ...string) failure {
+	f := newFailure(err, content...)
+	f.Code, f.Reason = groupErrCode(err), ""
+	return f
+}
+
 // groupToolErr: código de auditoria → erro da ferramenta.
 func groupToolErr(code string) *Err {
 	switch code {
@@ -653,13 +661,17 @@ func (g *GroupService) Execute(ctx context.Context, r GroupRequest) (GroupResult
 	if isCreate {
 		a.to = "group:new"
 	}
+	detail := "" // erro original, quando o bloqueio vem de uma falha do WhatsApp
 	block := func(e *Err) (GroupResult, *Err) {
 		if !r.DryRun {
 			reason := e.Code
 			if e.Rule != "" {
 				reason += ":" + e.Rule
 			}
-			g.insertAudit(ctx, &r, a, "blocked", reason, s.now().Sub(start).Milliseconds())
+			if detail != "" {
+				reason = detail
+			}
+			g.insertAudit(context.WithoutCancel(ctx), &r, a, "blocked", reason, s.now().Sub(start).Milliseconds())
 			s.autoGuards(ctx, e.Code)
 		}
 		return GroupResult{}, e
@@ -830,7 +842,10 @@ func (g *GroupService) Execute(ctx context.Context, r GroupRequest) (GroupResult
 		st, err = g.Client.GroupState(lctx, a.to)
 		cancel()
 		if err != nil {
-			return block(groupToolErr(groupErrCode(err)))
+			f := groupFailure(err)
+			s.logFailure("estado do grupo indisponível", r.Tool, a.to, 0, f)
+			detail = f.detail()
+			return block(groupToolErr(f.Code))
 		}
 		me := findMember(st, ownPN, ownLID)
 		if me == nil {
@@ -942,15 +957,13 @@ func (g *GroupService) Execute(ctx context.Context, r GroupRequest) (GroupResult
 		s.last = s.now()
 	}
 	if callErr != nil {
-		code := groupErrCode(callErr)
-		s.log().Warn("operação de grupo falhou", "tool", r.Tool, "code", code, "audit_id", auditID)
-		s.finish(ctx, auditID, outboxID, "failed", code, nil, start)
+		f := groupFailure(callErr, name, r.Topic)
+		code := f.Code
+		s.logFailure("operação de grupo falhou", r.Tool, a.to, auditID, f)
+		s.finishFailed(ctx, auditID, outboxID, f, start)
 		// só falhas de transporte/servidor contam para o kill switch automático (recusas semânticas não)
 		if code == "timeout" || code == "server_error" || code == "not_connected" {
-			s.consecFails++
-			if s.consecFails >= 3 {
-				s.engage(ctx, "read_only", "3 falhas de envio seguidas", "auto:send_failures")
-			}
+			s.noteFailure(ctx, f, a.to)
 		}
 		return GroupResult{}, groupToolErr(code)
 	}

@@ -673,7 +673,7 @@ func TestGroupFailuresAndAutoKillSwitch(t *testing.T) {
 	if st, _ := e.ks.Get(ctx); st.State != "read_only" {
 		t.Fatalf("kill switch devia ter ativado após 3 falhas: %+v", st)
 	}
-	if n := auditRows(t, e, `outcome='failed' AND block_reason='timeout'`); n != 3 {
+	if n := auditRows(t, e, `outcome='failed' AND block_reason LIKE 'timeout | % | request timed out'`); n != 3 {
 		t.Fatalf("auditoria de falhas = %d", n)
 	}
 }

@@ -737,6 +737,30 @@ Não gastam a quota de mensagens (`global_per_hour/day`) nem são isentas (self-
 `group_invite_get`, `group_invite_reset`, `group_set_photo`, `group_remove_photo`, com `participants`, `participants_new` e `targets` (JIDs; os excluídos
 aparecem como `[excluído]`); nome/descrição novos (≤ 80 car.) em `untrusted_content.content_preview`.
 
+# Falhas de envio (escopo `send`) — detalhe
+
+Decisões: [DECISIONS.md](DECISIONS.md) n.º 89; operação: [RUNBOOK.md](RUNBOOK.md) §4. Vale para `send_text`, `reply_to_message`,
+`react_to_message`, `edit_message`, `send_media`, `send_voice_note_audio` e `send_voice_note_tts`.
+
+`destinatario_indisponivel` = o problema é só com aquele destinatário; os outros envios continuam. Não insistir.
+
+| `details.rule` | Significado |
+|---|---|
+| `not_on_whatsapp` | o número não está no WhatsApp |
+| `lid_unresolved` | o WhatsApp não devolveu os dados deste número |
+| `recipient_refused` | o WhatsApp recusou o envio para este chat (`details.wa_code` = código 4xx) |
+| `invalid_jid` / `no_session` | endereço inválido / não foi possível cifrar para os dispositivos dele |
+| `recipient_cooldown` | 3 falhas seguidas: recusado sem tentar até passar `retry_after_s` (15 min após a última) |
+
+`not_connected` e `internal` são falhas gerais: 3 seguidas ativam o kill switch. Três destinatários **diferentes** com falha de
+envio seguidos também.
+
+`to`: um número que o arquivo não conhece é confirmado no WhatsApp antes do envio, venha com `+` ou
+como `…@s.whatsapp.net`. O `dry_run` não faz esta consulta.
+
+Em `get_audit_log`, o `block_reason` de uma falha do WhatsApp traz o erro original:
+`código[:motivo] | tipo=… | wa_code=… | erro` (números mascarados, sem conteúdo).
+
 # Foto de perfil (`get_profile_picture`, escopo `read`) — detalhe
 
 Decisões: [DECISIONS.md](DECISIONS.md) n.º 86; operação: [RUNBOOK.md](RUNBOOK.md) §4.2.
