@@ -28,6 +28,7 @@ type fakeWA struct {
 	reads      int
 	n          int
 	groupCalls []string // gestão de grupos (group_tools_test.go)
+	notOnWA    string   // E.164 que não está no WhatsApp
 }
 
 func (f *fakeWA) NewMessageID() string {
@@ -49,7 +50,7 @@ func (f *fakeWA) MarkRead(ctx context.Context, c, s string, ids []string, ts tim
 	return nil
 }
 func (f *fakeWA) ResolvePhone(ctx context.Context, p string) (string, bool, error) {
-	return p[1:] + "@s.whatsapp.net", true, nil
+	return p[1:] + "@s.whatsapp.net", p != f.notOnWA, nil
 }
 func (f *fakeWA) IsConnected() bool         { return true }
 func (f *fakeWA) OwnJIDs() (string, string) { return ownPN, "" }
@@ -101,6 +102,20 @@ func TestSendToolsStage4(t *testing.T) {
 	expect("send_text", map[string]any{"to": "status@broadcast", "text": "olá"}, "recipient_not_allowed")
 	expect("send_text", map[string]any{"to": "1555888880000@s.whatsapp.net", "text": "olá"}, "chat_denied")
 	// idempotência pela ferramenta
+	// só dígitos, sem "+": recusado
+	expect("send_text", map[string]any{"to": "15550001111", "text": "olá"}, "invalid_argument")
+	// número fora do WhatsApp, em JID ou com "+": erro próprio, com o motivo, e nada é enviado
+	fw.notOnWA = "+15550001111"
+	sentBefore := fw.count()
+	for _, to := range []string{"15550001111@s.whatsapp.net", "+15550001111"} {
+		un := expect("send_text", map[string]any{"to": to, "text": "olá"}, "destinatario_indisponivel")
+		if det, _ := un["details"].(map[string]any); det["rule"] != "not_on_whatsapp" || !strings.Contains(fmt.Sprint(un["message"]), "só com este destinatário") {
+			t.Fatalf("destinatario_indisponivel: %v", un)
+		}
+	}
+	if fw.count() != sentBefore {
+		t.Fatal("nada devia ter sido enviado")
+	}
 	d := expect("send_text", map[string]any{"to": ownPN, "text": strings.Repeat("a", 4096), "client_request_id": "c1"}, "")
 	if d["duplicate"] != true || fw.count() != 1 {
 		t.Fatalf("duplicado: %v (%d enviadas)", d, fw.count())

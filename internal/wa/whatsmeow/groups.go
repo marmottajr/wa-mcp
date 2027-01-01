@@ -16,21 +16,24 @@ import (
 var _ wa.GroupAdminClient = (*Adapter)(nil)
 
 // groupErr traduz os erros da whatsmeow para os erros canónicos de wa (o resto passa tal como está
-// e é classificado como timeout/not_connected/server_error pelo serviço).
-func groupErr(err error) error {
+// e é classificado como timeout/not_connected/server_error pelo serviço). Leva sempre o tipo e o código
+// originais (wa.SendError) para o log e a auditoria.
+func groupErr(err error) error { return describeErr(canonicalGroupErr(err)) }
+
+func canonicalGroupErr(err error) error {
 	switch {
 	case err == nil:
 		return nil
 	case errors.Is(err, whatsmeow.ErrInvalidImageFormat): // antes de ErrIQNotAcceptable (a whatsmeow embrulha o 406)
-		return fmt.Errorf("%w: %v", wa.ErrGroupInvalidImage, err)
+		return fmt.Errorf("%w: %w", wa.ErrGroupInvalidImage, err)
 	case errors.Is(err, whatsmeow.ErrGroupNotFound), errors.Is(err, whatsmeow.ErrIQNotFound):
-		return fmt.Errorf("%w: %v", wa.ErrGroupNotFound, err)
+		return fmt.Errorf("%w: %w", wa.ErrGroupNotFound, err)
 	case errors.Is(err, whatsmeow.ErrNotInGroup):
-		return fmt.Errorf("%w: %v", wa.ErrGroupNotMember, err)
+		return fmt.Errorf("%w: %w", wa.ErrGroupNotMember, err)
 	case errors.Is(err, whatsmeow.ErrGroupInviteLinkUnauthorized), errors.Is(err, whatsmeow.ErrIQNotAuthorized), errors.Is(err, whatsmeow.ErrIQForbidden):
-		return fmt.Errorf("%w: %v", wa.ErrGroupForbidden, err)
+		return fmt.Errorf("%w: %w", wa.ErrGroupForbidden, err)
 	case errors.Is(err, whatsmeow.ErrIQNotAcceptable):
-		return fmt.Errorf("%w: %v", wa.ErrGroupRejected, err)
+		return fmt.Errorf("%w: %w", wa.ErrGroupRejected, err)
 	}
 	return err
 }

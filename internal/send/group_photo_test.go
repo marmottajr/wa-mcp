@@ -400,7 +400,7 @@ func TestGroupPhotoGuards(t *testing.T) {
 	if st, _ := e.ks.Get(ctx); st.State != "off" {
 		t.Fatalf("kill switch ativado por recusa de imagem: %+v", st)
 	}
-	if n := auditRows(t, e, `outcome='failed' AND block_reason='invalid_image' AND content_kind='group_set_photo'`); n != 3 {
+	if n := auditRows(t, e, `outcome='failed' AND block_reason LIKE 'invalid_image | %' AND content_kind='group_set_photo'`); n != 3 {
 		t.Fatalf("auditoria invalid_image = %d", n)
 	}
 }

@@ -3,8 +3,9 @@
 //
 // Pipeline (por ordem; falha → erro tipado + linha 'blocked' em send_audit):
 //
-//	kill switch → send.enabled → validação/tipo de destino → idempotência → destinatário novo (quota)
-//	→ limites (janelas deslizantes sobre send_audit) → anti-repetição → auditoria 'pending' + outbox
+//	kill switch → send.enabled → validação/tipo de destino → idempotência → destinatário em pausa (falhas repetidas)
+//	→ destinatário novo (quota) → limites (janelas deslizantes sobre send_audit) → anti-repetição
+//	→ número desconhecido: está no WhatsApp? → auditoria 'pending' + outbox
 //	→ fila serializada (intervalo mínimo + jitter) → envio → auditoria final ('sent'|'failed').
 //
 // Isentos de limites (mas auditados e sujeitos ao kill switch): self-chat e WA_MCP_SEND_EXEMPT_CHATS.
@@ -77,7 +78,9 @@ type Service struct {
 
 	mu          sync.Mutex
 	last        time.Time
-	consecFails int
+	consecFails int               // falhas gerais seguidas
+	failedTo    map[string]bool   // destinatários diferentes que falharam desde o último envio com êxito
+	strikes     map[string]strike // falhas recentes por destinatário (pausa de 15 min)
 }
 
 // Err — erro tipado (código §2.1) com detalhes opcionais (nunca conteúdo).
@@ -278,8 +281,9 @@ func (s *Service) resolve(ctx context.Context, to string) (*target, *Err) {
 	if !t.Known {
 		t.Known = s.isKnown(ctx, t)
 	}
-	if !t.Known && strings.HasPrefix(to, "+") {
-		t.Phone = to
+	// número nunca visto: confirmar que está no WhatsApp antes de enviar. Um LID não é um número (não se consulta).
+	if !t.Known && (strings.HasPrefix(to, "+") || pnRe.MatchString(to)) {
+		t.Phone = "+" + strings.TrimSuffix(t.JID, "@s.whatsapp.net")
 	}
 	return t, nil
 }
@@ -297,6 +301,16 @@ func (s *Service) isKnown(ctx context.Context, t *target) bool {
 		return true
 	}
 	return s.DB.QueryRowContext(ctx, `SELECT 1 FROM new_recipients WHERE jid=?`, t.JID).Scan(&one) == nil
+}
+
+func (t *target) kind() string {
+	switch {
+	case t.Group:
+		return "group"
+	case t.Known:
+		return "known"
+	}
+	return "new"
 }
 
 func (s *Service) exemptOf(t *target) string {
@@ -491,13 +505,17 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 	if strings.HasSuffix(a.to, "@g.us") {
 		a.rk = "group"
 	}
+	detail := "" // erro original, quando o bloqueio vem de uma falha do WhatsApp
 	block := func(e *Err) (Result, *Err) {
 		if !r.DryRun || r.Preflight {
 			reason := e.Code
 			if e.Rule != "" {
 				reason += ":" + e.Rule
 			}
-			s.insertAudit(ctx, a, "blocked", reason, s.now().Sub(start).Milliseconds())
+			if detail != "" {
+				reason = detail
+			}
+			s.insertAudit(context.WithoutCancel(ctx), a, "blocked", reason, s.now().Sub(start).Milliseconds())
 			s.autoGuards(ctx, e.Code)
 		}
 		return Result{}, e
@@ -527,15 +545,7 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 	if e != nil {
 		return block(e)
 	}
-	a.exmpt = s.exemptOf(t)
-	switch {
-	case t.Group:
-		a.rk = "group"
-	case t.Known:
-		a.rk = "known"
-	default:
-		a.rk = "new"
-	}
+	a.exmpt, a.rk = s.exemptOf(t), t.kind()
 	// 6. idempotência
 	if r.ClientRequestID != "" {
 		if res, e, found := s.previous(ctx, &r, t); found {
@@ -543,6 +553,12 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 				return block(e)
 			}
 			return res, nil
+		}
+	}
+	// destinatário que falhou várias vezes há pouco: recusado sem tentar (os outros não são afetados)
+	if r.Kind != "read" {
+		if e := s.cooldown(t.JID); e != nil {
+			return block(e)
 		}
 	}
 	// 7–8. destinatário novo: sem confirmação, só quota
@@ -584,12 +600,35 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 		jid, ok, err := s.Client.ResolvePhone(lctx, t.Phone)
 		cancel()
 		if err != nil {
-			return block(E("internal"))
+			f := newFailure(err)
+			s.logFailure("consulta do número no WhatsApp falhou", r.Tool, t.JID, 0, f)
+			if ctx.Err() == nil { // se foi o cliente a desistir, não há falha do WhatsApp para contar
+				s.noteFailure(ctx, f, t.JID)
+			}
+			detail = f.detail()
+			return block(f.toolErr())
 		}
-		if !ok {
-			return block(E("not_found"))
+		if !ok { // resposta clara do servidor, sem tentativa de envio: não conta para o kill switch
+			s.strikeRecipient(t.JID)
+			return block(recipientErr(wa.ReasonNotOnWhatsApp))
 		}
-		t.JID, a.to = jid, jid
+		// o servidor pode dar outro JID para o mesmo número (ex.: nono dígito): as guardas valem para o verdadeiro
+		if jid != t.JID {
+			real, e := s.resolve(ctx, jid)
+			if e != nil {
+				return block(e)
+			}
+			t, a.to = real, real.JID
+			a.exmpt, a.rk = s.exemptOf(t), t.kind()
+			if e := s.cooldown(t.JID); e != nil {
+				return block(e)
+			}
+			if a.exmpt == "" {
+				if e := s.checkLimits(ctx, t.JID, r.Kind); e != nil {
+					return block(e)
+				}
+			}
+		}
 	}
 	// 11. auditoria 'pending' + outbox (antes de enviar: rasto se o processo morrer)
 	waID := ""
@@ -643,19 +682,17 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 	}
 	s.last = s.now()
 	if sendErr != nil {
-		s.consecFails++
-		code := classify(sendErr)
-		s.log().Warn("envio falhou", "tool", r.Tool, "code", code, "audit_id", auditID)
-		s.finish(ctx, auditID, outboxID, "failed", code, nil, start)
-		if s.consecFails >= 3 {
-			s.engage(ctx, "read_only", "3 falhas de envio seguidas", "auto:send_failures")
-		}
-		if code == "not_connected" {
-			return Result{}, E("not_connected")
-		}
-		return Result{}, E("internal")
+		f := newFailure(sendErr, outContent(out)...)
+		s.logFailure("envio falhou", r.Tool, t.JID, auditID, f)
+		s.finishFailed(ctx, auditID, outboxID, f, start)
+		s.noteFailure(ctx, f, t.JID)
+		return Result{}, f.toolErr()
 	}
-	s.consecFails = 0
+	if r.Build != nil {
+		s.noteSent(t.JID)
+	} else {
+		s.consecFails = 0 // recibos de leitura não têm confirmação: não provam que se consegue enviar
+	}
 	if !t.Known {
 		_, _ = s.DB.ExecContext(ctx, `INSERT OR IGNORE INTO new_recipients(jid, first_sent_ts, first_sent_by) VALUES(?,?,?)`, t.JID, s.now().UnixMilli(), r.KeyID)
 	}
@@ -744,20 +781,21 @@ func (s *Service) previous(ctx context.Context, r *Request, t *target) (Result, 
 		res.Status = "pending"
 	default: // falhou antes: devolve a mesma falha (não reenvia com o mesmo ID)
 		code := "internal"
-		if errCode.String == "not_connected" {
-			code = "not_connected"
+		if errCode.String == "not_connected" || errCode.String == CodeRecipient {
+			code = errCode.String
 		}
 		return Result{}, &Err{Code: code}, true
 	}
 	return res, nil, true
 }
 
+// classify: código das falhas gerais (as de destinatário vêm marcadas pelo adaptador, ver newFailure).
 func classify(err error) string {
 	m := strings.ToLower(err.Error())
 	switch {
 	case errors.Is(err, context.DeadlineExceeded) || strings.Contains(m, "timed out") || strings.Contains(m, "timeout"):
 		return "timeout"
-	case strings.Contains(m, "not connected") || strings.Contains(m, "websocket not connected") || strings.Contains(m, "not logged in"):
+	case strings.Contains(m, "not connected") || strings.Contains(m, "websocket not connected") || strings.Contains(m, "not logged in") || strings.Contains(m, "não emparelhado"):
 		return "not_connected"
 	default:
 		return "server_error"

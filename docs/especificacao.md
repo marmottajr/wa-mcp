@@ -351,7 +351,7 @@ sequenceDiagram
 | Tipo | Formato | Notas |
 |---|---|---|
 | `JID` | string | `1556999999999@s.whatsapp.net` (pessoa), `12036…@g.us` (grupo), `…@lid` (identificador oculto), `status@broadcast`, `…@newsletter`. Sempre sem sufixo de dispositivo |
-| `Recipient` | string | `JID` **ou** telefone E.164 (`+1555912345678`) — **nunca nome**. Telefones são resolvidos com `IsOnWhatsApp` (conta para o limite de destinatários novos) |
+| `Recipient` | string | `JID` **ou** telefone E.164 (`+1555912345678`) — **nunca nome**. Números desconhecidos do arquivo, com `+` ou em forma de JID, são confirmados com `IsOnWhatsApp` antes do envio (conta para o limite de destinatários novos) |
 | `MessageRef` | objeto `{ref}` ou `{chat_jid, message_id}` | `ref` é uma string opaca estável (`m_48213`) devolvida em todos os resultados. Alternativa: `chat_jid` + `message_id` (ID do WhatsApp; para grupos pode ser necessário `sender_jid` se houver ambiguidade) |
 | `Timestamp` (entrada) | ISO-8601 com *offset* (`2026-12-05T14:30:00+00:00`) **ou** *epoch* em ms | Entrada sem *offset* é rejeitada |
 | `Timestamp` (saída) | `{ts_ms:int, iso:string}` | `iso` no fuso configurado (`Europe/Lisbon`) |
@@ -404,6 +404,7 @@ quota:{hour_remaining, day_remaining, new_recipients_day_remaining}
 | `kill_switch_active` | Envios bloqueados (devolve estado e motivo) |
 | `rate_limited` | Limite por chat/global/tipo excedido (devolve `retry_after_s`) |
 | `new_recipient_blocked` | Quota diária ou semanal de destinatários novos esgotada (não há confirmação por envio; o agente envia direto até à quota) |
+| `destinatario_indisponivel` | Problema só com aquele destinatário: não está no WhatsApp, o servidor recusou-o ou está em pausa por falhas repetidas (`details.rule`, `details.wa_code`, `retry_after_s`). Não conta para o kill switch automático, salvo 3 destinatários diferentes seguidos |
 | `recipient_not_allowed` | Tipo de chat proibido para envio (status, broadcast, newsletter) ou chat na lista de bloqueio |
 | `chat_denied` | Chat na lista de exclusão de leitura (`chats.mcp_denied`; pronta, vazia por defeito — Q7) |
 | `duplicate_request` | Mesmo `client_request_id` com conteúdo diferente |
@@ -1557,12 +1558,12 @@ Regras:
 | 5 | Tipo de destino | Só `dm` e `group` (config `allowed_chat_types`); **nunca** `status@broadcast`, listas de difusão, newsletters; `chats.send_blocked=1` bloqueia |
 | 6 | Idempotência | `(key_id, client_request_id)` já visto → devolve o resultado anterior; mesmo ID com `request_sha256` diferente → `duplicate_request` |
 | 7 | Destinatário conhecido? | **Conhecido** = JID com ≥ 1 mensagem no arquivo (entrada ou saída), ou presente na agenda (`contact_names.source='address_book'`), ou grupo onde o dono participa. Caso contrário **novo** |
-| 8 | Destinatário novo | **Sem confirmação por envio.** Aplica só a quota (`new_recipients_per_day=5`, `_per_week=15`). Resolve telefone com `IsOnWhatsApp` (conta para a quota); regista em `new_recipients`. Quota esgotada → `new_recipient_blocked` |
+| 8 | Destinatário novo | **Sem confirmação por envio.** Aplica só a quota (`new_recipients_per_day=5`, `_per_week=15`). Confirma o número com `IsOnWhatsApp` (conta para a quota), também quando vem como JID; se não estiver no WhatsApp → `destinatario_indisponivel`, sem tentar enviar; regista em `new_recipients`. Quota esgotada → `new_recipient_blocked` |
 | 9 | Limites | Janelas deslizantes calculadas sobre `send_audit` (`outcome='sent'`): por chat/min e /hora, global/hora e /dia, voz/hora, média/hora, reações/hora, edições/hora, leituras/hora |
 | 10 | Anti-repetição | O mesmo texto (hash normalizado) para > `same_text_max_recipients_24h` destinatários distintos → bloqueado |
 | 11 | Auditoria `pending` | Grava antes de enviar (se o processo morrer a meio, fica rasto) |
 | 12 | Fila serializada + humanização | Um único *worker* de envio; intervalo mínimo `min_gap_ms + jitter`; indicador "a escrever…/a gravar áudio…" proporcional (texto: ~6 car./s, 1–8 s; voz: até 5 s) **se** o teste da Etapa 1 mostrar que não altera as notificações do telemóvel |
-| 13 | Envio + auditoria final | `sent` (com `message_id`) ou `failed` (com `error_code`) |
+| 13 | Envio + auditoria final | `sent` (com `message_id`) ou `failed` (com o código e o erro original sanitizado) |
 
 **Valores por defeito** (Q3, opção A): intervalo mínimo entre envios 3 s (+0–2 s); 6/min e 60/h por chat; 40/h e 250/dia globais; 10 notas de voz/h; 20 médias/h; 5 destinatários novos/dia e 15/semana; texto ≤ 4096; mesmo texto a no máx. 2 destinatários distintos/24 h. **Sem confirmação por envio.**
 
@@ -1570,7 +1571,7 @@ Regras:
 - Estados: `off` → `read_only` (bloqueia todos os envios; leituras e receção continuam) → `halt` (fecha também o socket do WhatsApp; zero tráfego).
 - **Ativação**: (a) manual no Mac: `wa-mcp killswitch on --mode halt --reason "…"` ou ficheiro-sentinela `~/wa-mcp-data/KILL` (o serviço vigia-o); (b) pelo agente: `engage_kill_switch` (**só ativa**); (c) **automática**:
   - `TemporaryBan`, `LoggedOut`, `ClientOutdated`, aviso "conta em risco"/código 463/"conta restrita";
-  - ≥ 3 falhas de envio seguidas com erros do servidor;
+  - ≥ 3 falhas gerais de envio seguidas (ligação, sessão, servidor, timeout), ou 3 destinatários **diferentes** com falha de envio seguidos; repetir um destinatário com problema não conta;
   - **rajada anómala**: mais de 2× o limite horário global em 10 min (indica agente descontrolado);
   - ≥ 5 tentativas bloqueadas por "destinatário novo" numa hora (alerta primeiro; kill switch se continuar).
 - **Desativação**: **apenas localmente** (`wa-mcp killswitch off`, pede motivo) — o agente não consegue, de propósito. Fica em `kill_switch` (persistente em reinício) e em `connection_log`.

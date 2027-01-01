@@ -246,6 +246,8 @@ var errorMessages = map[string]string{
 	"kill_switch_active":    "Envios bloqueados pelo kill switch. Pare e avise o dono.",
 	"rate_limited":          "Limite de envio excedido. Pare e avise o dono.",
 	"new_recipient_blocked": "Destinatário novo bloqueado pela quota.",
+	"destinatario_indisponivel": "Não foi possível enviar a este destinatário: o número pode não estar no WhatsApp ou o WhatsApp recusou-o. " +
+		"O problema é só com este destinatário; os outros envios continuam a funcionar. Confirme o número com o dono e não insista (se vier retry_after_s, espere esse tempo).",
 	"recipient_not_allowed": "Tipo de chat não permitido para envio.",
 	"chat_denied":           "Chat na lista de exclusão.",
 	"duplicate_request":     "Mesmo client_request_id com conteúdo diferente.",
