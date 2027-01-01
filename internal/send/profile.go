@@ -275,10 +275,11 @@ func (p *ProfileService) Execute(ctx context.Context, r ProfileRequest) (Profile
 	}
 	fctx := context.WithoutCancel(ctx) // o desfecho fica registado mesmo que o cliente desista
 	if err != nil {
-		code := profileErrCode(err)
-		s.log().Warn("alteração de perfil falhou", "tool", r.Tool, "code", code, "audit_id", auditID)
-		s.finish(fctx, auditID, 0, "failed", code, nil, start)
-		return ProfileResult{}, profileToolErr(code)
+		f := classifyFailure(err, text)
+		f.code = profileErrCode(err)
+		s.log().Warn("alteração de perfil falhou", append([]any{"tool", r.Tool, "audit_id", auditID}, f.logAttrs()...)...)
+		s.finish(fctx, auditID, 0, "failed", f.auditReason(), nil, start)
+		return ProfileResult{}, profileToolErr(f.code)
 	}
 	s.finish(fctx, auditID, 0, "sent", "", nil, start)
 	s.autoGuards(fctx, "")

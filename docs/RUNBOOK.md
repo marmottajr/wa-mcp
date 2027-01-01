@@ -90,7 +90,11 @@ O agente deve ler `get_connection_status` no arranque de cada sessão e de hora 
 * Ver: CLI `killswitch status`.
 * **Desativar (só local):** CLI `killswitch off` **e** `rm $DATA_DIR/control/KILL`. Antes, ler `audit` e os alertas para perceber a causa.
 * Bloqueia também a gestão de grupos (§4.1), em qualquer modo. `get_profile_picture` (§4.2) só é bloqueada em `halt`.
-* Automático (read_only): 3 falhas de envio seguidas (nas operações de grupo só contam falhas de ligação/servidor); > 2× o limite horário em 10 min; ≥ 10 bloqueios de contacto novo/h. Automático (halt): `logged_out`, `temp_ban`.
+* Automático (read_only): 3 falhas de envio gerais seguidas (ligação, sessão, servidor, timeout; nas operações de grupo só estas contam) ou 3 destinatários diferentes a falhar seguidos; > 2× o limite horário em 10 min; ≥ 10 bloqueios de contacto novo/h. Automático (halt): `logged_out`, `temp_ban`.
+
+* **`destinatario_indisponivel`:** o problema é só com aquele número ou chat e, repetido, não ativa o kill switch. Após 3 falhas em 15 min, esse destinatário fica recusado durante 15 min desde a última (`details.rule=recipient_cooldown`, `retry_after_s`). É em memória: reiniciar o serviço limpa a pausa.
+* **Ver o erro original do WhatsApp:** CLI `audit`, coluna REASON (ou `block_reason` em `get_audit_log`): `código: tipo=… codigo=… erro=…`, com os números mascarados e sem conteúdo. O log tem o mesmo em `envio falhou` (`scope=destinatario|geral`, `err_type`, `err_code`, `err`).
+* **`codigo=463`:** o WhatsApp pode estar a restringir a conta para contactos novos. Conta como falha geral: parar os envios a números novos antes de desligar o kill switch.
 
 ## 4.1 Gestão de grupos (escopo `groups`)
 
