@@ -32,6 +32,11 @@ type fakeClient struct {
 	fail      error
 	connected bool
 	n         int
+
+	failTo    map[string]error // por destinatário
+	lookups   []string
+	lookupErr error
+	absent    map[string]bool // números fora do WhatsApp
 }
 
 func (f *fakeClient) NewMessageID() string {
@@ -46,6 +51,9 @@ func (f *fakeClient) Send(ctx context.Context, m wa.OutMessage) (wa.SentMessage,
 	if f.fail != nil {
 		return wa.SentMessage{}, f.fail
 	}
+	if err := f.failTo[m.ChatJID]; err != nil {
+		return wa.SentMessage{}, err
+	}
 	f.sent = append(f.sent, m)
 	return wa.SentMessage{ID: m.ID, TS: time.Now(), ChatJID: m.ChatJID}, nil
 }
@@ -56,6 +64,15 @@ func (f *fakeClient) MarkRead(ctx context.Context, c, s string, ids []string, ts
 	return f.fail
 }
 func (f *fakeClient) ResolvePhone(ctx context.Context, e164 string) (string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lookups = append(f.lookups, e164)
+	if f.lookupErr != nil {
+		return "", false, f.lookupErr
+	}
+	if f.absent[e164] {
+		return "", false, nil
+	}
 	return e164[1:] + "@s.whatsapp.net", true, nil
 }
 func (f *fakeClient) IsConnected() bool         { return f.connected }

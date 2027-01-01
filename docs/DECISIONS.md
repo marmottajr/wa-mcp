@@ -166,7 +166,7 @@
 42. **Isenções:** só o self-chat (PN/LID próprios) e `WA_MCP_SEND_EXEMPT_CHATS` (vazia até o agente dar o JID do grupo
     "resumos"). Isentos continuam auditados (`limit_exempt=self_chat|allowlist`) e sujeitos ao kill switch,
     à validação e à idempotência; não gastam quota de contactos novos.
-43. **Kill switch automático (read_only):** 3 falhas seguidas; > 2× o limite horário em tentativas em 10 min; ≥ 10
+43. **Kill switch automático (read_only):** 3 falhas seguidas (quais contam: decisão 89); > 2× o limite horário em tentativas em 10 min; ≥ 10
     bloqueios de contacto novo/h (≥ 5/h só alerta). `halt` fecha o socket já (`Supervisor.Kick`) e não reconecta até
     `wa-mcp killswitch off` (só CLI). Arranque: `Recover()` marca envios interrompidos como `failed` — nunca reenvia.
 44. **Repetição do mesmo `client_request_id`:** devolve o resultado anterior (`duplicate:true`) sem nova linha de auditoria;
@@ -571,3 +571,27 @@ Motivo: um agente não conseguiu adicionar uma pessoa a um grupo onde o dono é 
     * **Auditoria (`tool_calls`):** a redação passou a cobrir objetos aninhados. Antes, o `source.base64` de `send_media` e
       `send_voice_note_audio` ficava gravado por inteiro; as linhas antigas não foram alteradas. De um `url` guarda-se só a
       parte antes de `?`.
+
+## Registo de 01/01/2027 — falhas de envio por destinatário
+
+89. **Uma falha só de um destinatário não bloqueia os envios todos.** Três tentativas falhadas para o mesmo número, sem
+    histórico, ligaram o kill switch com a sessão online, e o erro original não ficou registado.
+    * **Do destinatário** (`destinatario_indisponivel`, com `details.reason`): fora do WhatsApp, sem LID, JID inválido,
+      consulta do número/LID/dispositivos recusada ou incompleta, mensagem recusada com 4xx. Repetidas para o mesmo
+      destino, não contam para o kill switch.
+    * **Gerais** (`internal` ou `not_connected`): ligação, sessão, timeout, 5xx, falha do upload e tudo o que não se
+      reconhece. Também 401, 408, 419, 429 e **463**, que falam da sessão ou da conta inteira. Ligam o kill switch à 3.ª seguida.
+    * **Vários destinatários:** 3 destinos diferentes a falhar seguidos, por qualquer motivo, também o ligam. Um envio com
+      sucesso põe as contagens a zero.
+    * **Pausa por destinatário:** 3 falhas do destinatário em 15 min → recusado durante 15 min desde a última
+      (`recipient_cooldown`), sem tocar no WhatsApp. Em memória, sem configuração; não se aplica ao self-chat.
+    * **Consulta prévia:** qualquer número sem histórico passa por `IsOnWhatsApp`, não só os que trazem `+`: também
+      `<número>@s.whatsapp.net`. Só dígitos, sem `+`, continua a ser recusado (`invalid_argument`). Grupos, LIDs, self-chat e contactos com histórico não são consultados.
+      «Não está no WhatsApp» é uma resposta normal: conta para a pausa, não para o kill switch. Se a consulta falhar, conta
+      como um envio falhado. Com `+`, o código passou de `not_found` para `destinatario_indisponivel`.
+    * **Forma do número:** usa-se o número devolvido pelo WhatsApp em vez do LID (arquivo, allowlist e quotas usam o
+      número) e volta a verificar-se a lista de exclusão e o bloqueio desse chat.
+    * **Registo sem migração:** `send_audit.block_reason` = `código: tipo=… codigo=… erro=…`, também em grupos e perfil;
+      `outbox.error_code` fica só com o código. O texto passa por `logredact`, perde URLs, segredos e textos do pedido, e é
+      cortado a 200 caracteres. O chamador do envio recebe só o motivo e o código numérico.
+    * **Grupos:** falhas por participante continuam a vir no resultado e não contam; só contam as da chamada inteira.

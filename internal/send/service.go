@@ -3,8 +3,9 @@
 //
 // Pipeline (por ordem; falha → erro tipado + linha 'blocked' em send_audit):
 //
-//	kill switch → send.enabled → validação/tipo de destino → [allowlist] → idempotência → destinatário novo (quota)
-//	→ limites (janelas deslizantes sobre send_audit) → anti-repetição → auditoria 'pending' + outbox
+//	kill switch → send.enabled → validação/tipo de destino → [allowlist] → idempotência → pausa do destinatário
+//	→ destinatário novo (quota) → limites (janelas deslizantes sobre send_audit) → anti-repetição
+//	→ número sem histórico: existe no WhatsApp? → auditoria 'pending' + outbox
 //	→ fila serializada (intervalo mínimo + jitter) → envio → auditoria final ('sent'|'failed').
 //
 // Isentos de limites (mas auditados e sujeitos ao kill switch): self-chat e WA_MCP_SEND_EXEMPT_CHATS.
@@ -29,6 +30,7 @@ import (
 	"wa-mcp/internal/allowlist"
 	"wa-mcp/internal/contract"
 	"wa-mcp/internal/killswitch"
+	"wa-mcp/internal/logredact"
 	"wa-mcp/internal/wa"
 )
 
@@ -80,9 +82,10 @@ type Service struct {
 	Allow       *allowlist.Engine // chat allowlist; nil or disabled = no authorization step
 	ApprovalDir string            // frozen media of pending approvals (required for media when Allow is on)
 
-	mu          sync.Mutex
-	last        time.Time
-	consecFails int
+	mu         sync.Mutex
+	last       time.Time
+	streak     failStreak
+	recipients map[string]recipientFails
 }
 
 // Err — erro tipado (código §2.1) com detalhes opcionais (nunca conteúdo).
@@ -93,6 +96,7 @@ type Err struct {
 	Extra      map[string]any // metadados extra para details (ex.: índice do participante inválido); nunca conteúdo
 	Unsent     bool           // stopped by a guard: certainly nothing reached WhatsApp
 	Approval   *Approval      // only with CodeApprovalRequired
+	detail     string         // erro original já mascarado: só para a auditoria
 }
 
 func (e *Err) Error() string { return e.Code }
@@ -284,8 +288,9 @@ func (s *Service) resolve(ctx context.Context, to string) (*target, *Err) {
 	if !t.Known {
 		t.Known = s.isKnown(ctx, t)
 	}
-	if !t.Known && strings.HasPrefix(to, "+") {
-		t.Phone = to
+	// número sem histórico, em E.164 ou como JID: confirmar que existe antes de enviar (um LID já veio do WhatsApp)
+	if user, ok := strings.CutSuffix(t.JID, "@s.whatsapp.net"); ok && !t.Known && !strings.HasSuffix(to, "@lid") {
+		t.Phone = "+" + user
 	}
 	return t, nil
 }
@@ -477,14 +482,17 @@ func (s *Service) autoGuards(ctx context.Context, lastCode string) {
 	}
 }
 
-func (s *Service) engage(ctx context.Context, mode, reason, by string) {
+func (s *Service) engage(ctx context.Context, mode, reason, by string) bool {
 	st, err := s.KS.Engage(ctx, mode, reason, by)
-	if err == nil {
-		alert.Raise("CRÍTICO", "kill_switch_auto", "kill switch ativado automaticamente ("+st.State+")", "by", by)
-		if st.State == "halt" && s.OnHalt != nil {
-			s.OnHalt()
-		}
+	if err != nil {
+		s.log().Error("kill switch automático não gravado", "by", by, "err", err)
+		return false
 	}
+	alert.Raise("CRÍTICO", "kill_switch_auto", "kill switch ativado automaticamente ("+st.State+")", "by", by)
+	if st.State == "halt" && s.OnHalt != nil {
+		s.OnHalt()
+	}
+	return true
 }
 
 // ---------- pipeline ----------
@@ -510,9 +518,13 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 	block := func(e *Err) (Result, *Err) {
 		e.Unsent = true
 		if !r.DryRun {
+			ctx := context.WithoutCancel(ctx) // auditar mesmo que o cliente desista
 			reason := e.Code
 			if e.Rule != "" {
 				reason += ":" + e.Rule
+			}
+			if e.detail != "" {
+				reason += ": " + e.detail
 			}
 			s.insertAudit(ctx, a, "blocked", reason, s.now().Sub(start).Milliseconds())
 			s.autoGuards(ctx, e.Code)
@@ -572,6 +584,13 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 			return res, nil
 		}
 	}
+	// 6b. destinatário que acabou de falhar várias vezes: pausa só para ele
+	to := t.JID // chave das contagens: o destino pedido, antes de o WhatsApp o resolver
+	if !t.Self {
+		if e := s.inCooldown(to); e != nil {
+			return block(e)
+		}
+	}
 	// 7–8. destinatário novo: sem confirmação, só quota
 	if !t.Known {
 		if !r.AllowNew {
@@ -618,13 +637,29 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 		lctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		jid, ok, err := s.Client.ResolvePhone(lctx, t.Phone)
 		cancel()
-		if err != nil {
-			return block(E("internal"))
+		if err != nil { // nada foi enviado, mas a falha conta como a de um envio
+			f := classifyFailure(err)
+			s.log().Warn("consulta do número falhou; nada foi enviado", append([]any{"tool", r.Tool, "to", logredact.Redact(to)}, f.logAttrs()...)...)
+			s.noteSendFailure(context.WithoutCancel(ctx), to, f)
+			e := f.toolErr()
+			e.detail = f.detail()
+			return block(e)
 		}
-		if !ok {
-			return block(E("not_found"))
+		if !ok { // resposta normal do servidor: não conta para o kill switch
+			s.noteRecipientFailure(to)
+			return block(&Err{Code: CodeRecipientUnavailable, Extra: map[string]any{"reason": wa.ReasonNotOnWhatsApp}, detail: "tipo=" + wa.ReasonNotOnWhatsApp})
 		}
-		if s.Allow.On() && jid != t.JID { // the server may answer with another form of the number: check what will be used
+		if jid != t.JID { // outra forma do número (ou LID): valem a lista de exclusão e os bloqueios desse chat
+			t2, e := s.resolve(ctx, jid)
+			if e != nil {
+				return block(e)
+			}
+			if t2.Known && !t2.Group {
+				a.rk = "known"
+			}
+			t, jid = t2, t2.JID
+		}
+		if s.Allow.On() && jid != to { // the server may answer with another form of the number: check what will be used
 			d := s.check(ctx, jid)
 			if e := levelErr(d.Level, false); e != nil {
 				return block(e)
@@ -633,7 +668,7 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 				return Result{}, s.stageSend(ctx, r, jid, d.Label)
 			}
 		}
-		t.JID, a.to = jid, jid
+		a.to = jid
 	}
 	// 11. auditoria 'pending' + outbox (antes de enviar: rasto se o processo morrer)
 	waID := ""
@@ -691,19 +726,14 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 	}
 	s.last = s.now()
 	if sendErr != nil {
-		s.consecFails++
-		code := classify(sendErr)
-		s.log().Warn("envio falhou", "tool", r.Tool, "code", code, "audit_id", auditID)
-		s.finish(ctx, auditID, outboxID, "failed", code, nil, start)
-		if s.consecFails >= 3 {
-			s.engage(ctx, "read_only", "3 falhas de envio seguidas", "auto:send_failures")
-		}
-		if code == "not_connected" {
-			return Result{}, E("not_connected")
-		}
-		return Result{}, E("internal")
+		fctx := context.WithoutCancel(ctx) // a falha fica registada mesmo que o cliente desista
+		f := classifyFailure(sendErr, privateTexts(out)...)
+		s.log().Warn("envio falhou", append([]any{"tool", r.Tool, "audit_id", auditID, "to", logredact.Redact(t.JID)}, f.logAttrs()...)...)
+		s.finish(fctx, auditID, outboxID, "failed", f.auditReason(), nil, start)
+		s.noteSendFailure(fctx, to, f)
+		return Result{}, f.toolErr()
 	}
-	s.consecFails = 0
+	s.noteSuccess(to)
 	if !t.Known {
 		_, _ = s.DB.ExecContext(ctx, `INSERT OR IGNORE INTO new_recipients(jid, first_sent_ts, first_sent_by) VALUES(?,?,?)`, t.JID, s.now().UnixMilli(), r.KeyID)
 	}
@@ -739,6 +769,7 @@ func (s *Service) Execute(ctx context.Context, r Request) (Result, *Err) {
 	return res, nil
 }
 
+// finish: reason é "código" ou "código: detalhe"; o outbox guarda só o código (repetições idempotentes).
 func (s *Service) finish(ctx context.Context, auditID, outboxID int64, outcome, reason string, msgID *int64, start time.Time) {
 	lat := s.now().Sub(start).Milliseconds()
 	var mid any
@@ -747,7 +778,8 @@ func (s *Service) finish(ctx context.Context, auditID, outboxID int64, outcome, 
 	}
 	_, _ = s.DB.ExecContext(ctx, `UPDATE send_audit SET outcome=?, block_reason=?, message_id=?, latency_ms=? WHERE id=?`, outcome, nz(reason), mid, lat, auditID)
 	if outboxID > 0 {
-		_, _ = s.DB.ExecContext(ctx, `UPDATE outbox SET state=?, error_code=?, message_id=?, updated_ts=? WHERE id=?`, outcome, nz(reason), mid, s.now().UnixMilli(), outboxID)
+		code, _, _ := strings.Cut(reason, ": ")
+		_, _ = s.DB.ExecContext(ctx, `UPDATE outbox SET state=?, error_code=?, message_id=?, updated_ts=? WHERE id=?`, outcome, nz(code), mid, s.now().UnixMilli(), outboxID)
 	}
 }
 
@@ -792,8 +824,8 @@ func (s *Service) previous(ctx context.Context, r *Request, t *target) (Result, 
 		res.Status = "pending"
 	default: // falhou antes: devolve a mesma falha (não reenvia com o mesmo ID)
 		code := "internal"
-		if errCode.String == "not_connected" {
-			code = "not_connected"
+		if errCode.String == "not_connected" || errCode.String == CodeRecipientUnavailable {
+			code = errCode.String
 		}
 		return Result{}, &Err{Code: code}, true
 	}

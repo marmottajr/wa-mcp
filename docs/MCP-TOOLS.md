@@ -831,3 +831,19 @@ Decisão: [DECISIONS.md](DECISIONS.md) n.º 88; operação: [RUNBOOK.md](RUNBOOK
   (o WhatsApp recusou), `timeout` (código `internal`, `may_have_changed=true`: confirmar antes de repetir), `whatsapp_error`.
 * **Auditoria:** `send_audit` com `content_kind` `profile_set_photo`, `profile_set_name` ou `profile_set_status` e `to_jid` =
   a própria conta. Da foto ficam o sha256 do JPEG final, as dimensões e o tamanho; nunca a imagem.
+
+# Falha de um só destinatário (`destinatario_indisponivel`)
+
+Vale para todas as ferramentas que escrevem num chat (`send_*`, `reply_to_message`, `react_to_message`, `edit_message`,
+`mark_as_read`). O problema é com aquele número ou chat; os outros continuam a funcionar. Não insistir: confirmar o número com o dono.
+
+| `details` | Significado |
+|---|---|
+| `reason=not_on_whatsapp` | o número não está no WhatsApp |
+| `reason=invalid_recipient` | JID inválido ou de um tipo que não recebe mensagens |
+| `reason=lookup_failed` | o WhatsApp recusou a consulta do número, ou respondeu incompleto |
+| `reason=refused_by_whatsapp` | o WhatsApp recusou a mensagem para este destinatário |
+| `rule=recipient_cooldown` | 3 falhas em 15 min: recusado sem tentar; `retry_after_s` diz quando acaba |
+
+`wa_code` traz o código do WhatsApp, quando existe. Um número sem histórico (`+<cc><número>` ou
+`<número>@s.whatsapp.net`) é confirmado no WhatsApp antes do envio; `dry_run` não faz essa consulta. Decisão: [DECISIONS.md](DECISIONS.md) n.º 89.

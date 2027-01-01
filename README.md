@@ -140,6 +140,7 @@ Comandos a partir de `~/wa-mcp` no Mac Mini; `CLI` = `docker compose exec -T wa-
   nem para contacto novo; **não existe passo de confirmação** (a antiga opção `require_new_recipient_confirm` nunca teve efeito e foi removida — DECISIONS 64); limites opção A — **40/h, 250/dia, 6/min por chat**; **quota de destinatários novos (5/dia, 15/semana)**; **um destinatário por pedido**
   (não existe ferramenta de envio múltiplo); nunca status/broadcast/newsletter; auditoria de cada tentativa
   (`send_audit`); **kill switch** (`read_only|halt`) — o agente só o pode **ativar**, desativar é local.
+  Uma falha só de um destinatário (`destinatario_indisponivel`) não o ativa; falhas gerais ou de vários destinatários sim.
   Isenção de limites **só** para o self-chat e para a allowlist `WA_MCP_SEND_EXEMPT_CHATS` (ex.: grupo
   "resumos"); os envios isentos continuam auditados (`send_audit.limit_exempt`).
 * **Allowlist de chats (opcional, desligada por omissão):** com `[allowlist] enabled = true`, só os chats autorizados

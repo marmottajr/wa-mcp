@@ -351,7 +351,7 @@ sequenceDiagram
 | Tipo | Formato | Notas |
 |---|---|---|
 | `JID` | string | `1556999999999@s.whatsapp.net` (pessoa), `12036…@g.us` (grupo), `…@lid` (identificador oculto), `status@broadcast`, `…@newsletter`. Sempre sem sufixo de dispositivo |
-| `Recipient` | string | `JID` **ou** telefone E.164 (`+1555912345678`) — **nunca nome**. Telefones são resolvidos com `IsOnWhatsApp` (conta para o limite de destinatários novos) |
+| `Recipient` | string | `JID` **ou** telefone E.164 (`+1555912345678`) — **nunca nome**. Números sem histórico, em E.164 ou como `<número>@s.whatsapp.net`, são resolvidos com `IsOnWhatsApp` (conta para o limite de destinatários novos) |
 | `MessageRef` | objeto `{ref}` ou `{chat_jid, message_id}` | `ref` é uma string opaca estável (`m_48213`) devolvida em todos os resultados. Alternativa: `chat_jid` + `message_id` (ID do WhatsApp; para grupos pode ser necessário `sender_jid` se houver ambiguidade) |
 | `Timestamp` (entrada) | ISO-8601 com *offset* (`2026-12-05T14:30:00+00:00`) **ou** *epoch* em ms | Entrada sem *offset* é rejeitada |
 | `Timestamp` (saída) | `{ts_ms:int, iso:string}` | `iso` no fuso configurado (`Europe/Lisbon`) |
@@ -405,6 +405,7 @@ quota:{hour_remaining, day_remaining, new_recipients_day_remaining}
 | `rate_limited` | Limite por chat/global/tipo excedido (devolve `retry_after_s`) |
 | `new_recipient_blocked` | Quota diária ou semanal de destinatários novos esgotada (não há confirmação por envio; o agente envia direto até à quota) |
 | `recipient_not_allowed` | Tipo de chat proibido para envio (status, broadcast, newsletter) ou chat na lista de bloqueio |
+| `destinatario_indisponivel` | O envio falha só para este destinatário: fora do WhatsApp, JID inválido, LID não resolvido ou recusado (`details.reason`); ou em pausa após 3 falhas (`details.rule=recipient_cooldown`, `retry_after_s`) |
 | `chat_denied` | Chat na lista de exclusão de leitura (`chats.mcp_denied`; pronta, vazia por defeito — Q7) |
 | `duplicate_request` | Mesmo `client_request_id` com conteúdo diferente |
 | `media_unavailable` | Média expirada/não descarregável |
@@ -1570,7 +1571,7 @@ Regras:
 - Estados: `off` → `read_only` (bloqueia todos os envios; leituras e receção continuam) → `halt` (fecha também o socket do WhatsApp; zero tráfego).
 - **Ativação**: (a) manual no Mac: `wa-mcp killswitch on --mode halt --reason "…"` ou ficheiro-sentinela `~/wa-mcp-data/KILL` (o serviço vigia-o); (b) pelo agente: `engage_kill_switch` (**só ativa**); (c) **automática**:
   - `TemporaryBan`, `LoggedOut`, `ClientOutdated`, aviso "conta em risco"/código 463/"conta restrita";
-  - ≥ 3 falhas de envio seguidas com erros do servidor;
+  - ≥ 3 falhas de envio gerais seguidas (ligação, sessão, servidor, timeout) ou 3 destinatários diferentes a falhar seguidos; repetir a falha de um só destinatário não conta (DECISIONS 89);
   - **rajada anómala**: mais de 2× o limite horário global em 10 min (indica agente descontrolado);
   - ≥ 5 tentativas bloqueadas por "destinatário novo" numa hora (alerta primeiro; kill switch se continuar).
 - **Desativação**: **apenas localmente** (`wa-mcp killswitch off`, pede motivo) — o agente não consegue, de propósito. Fica em `kill_switch` (persistente em reinício) e em `connection_log`.

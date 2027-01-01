@@ -378,6 +378,12 @@ func groupErrCode(err error) string {
 	return classify(err) // timeout | not_connected | server_error
 }
 
+func groupFailure(err error, private ...string) failure {
+	f := classifyFailure(err, private...)
+	f.code, f.reason = groupErrCode(err), ""
+	return f
+}
+
 // groupToolErr: código de auditoria → erro da ferramenta.
 func groupToolErr(code string) *Err {
 	switch code {
@@ -865,7 +871,11 @@ func (g *GroupService) Execute(ctx context.Context, r GroupRequest) (GroupResult
 		st, err = g.Client.GroupState(lctx, a.to)
 		cancel()
 		if err != nil {
-			return block(groupToolErr(groupErrCode(err)))
+			f := groupFailure(err)
+			s.log().Warn("consulta do grupo falhou; nada foi alterado", append([]any{"tool", r.Tool}, f.logAttrs()...)...)
+			e := groupToolErr(f.code)
+			e.detail = f.detail()
+			return block(e)
 		}
 		me := findMember(st, ownPN, ownLID)
 		if me == nil {
@@ -981,20 +991,19 @@ func (g *GroupService) Execute(ctx context.Context, r GroupRequest) (GroupResult
 		s.last = s.now()
 	}
 	if callErr != nil {
-		code := groupErrCode(callErr)
-		s.log().Warn("operação de grupo falhou", "tool", r.Tool, "code", code, "audit_id", auditID)
-		s.finish(ctx, auditID, outboxID, "failed", code, nil, start)
+		fctx := context.WithoutCancel(ctx)
+		f := groupFailure(callErr, name, r.Topic)
+		code := f.code
+		s.log().Warn("operação de grupo falhou", append([]any{"tool", r.Tool, "audit_id", auditID}, f.logAttrs()...)...)
+		s.finish(fctx, auditID, outboxID, "failed", f.auditReason(), nil, start)
 		// só falhas de transporte/servidor contam para o kill switch automático (recusas semânticas não)
 		if code == "timeout" || code == "server_error" || code == "not_connected" {
-			s.consecFails++
-			if s.consecFails >= 3 {
-				s.engage(ctx, "read_only", "3 falhas de envio seguidas", "auto:send_failures")
-			}
+			s.noteFailure(fctx, a.to, true)
 		}
 		return GroupResult{}, groupToolErr(code)
 	}
 	if willCall {
-		s.consecFails = 0
+		s.noteSuccess(a.to)
 	}
 	// 12. resultado por participante
 	for k, i := range applyIdx {

@@ -28,30 +28,40 @@ func (a *Adapter) OwnJIDs() (string, string) {
 func (a *Adapter) ResolvePhone(ctx context.Context, e164 string) (string, bool, error) {
 	r, err := a.cli.IsOnWhatsApp(ctx, []string{strings.TrimPrefix(e164, "+")})
 	if err != nil {
-		return "", false, err
+		return "", false, sendError(err)
 	}
+	jid, ok := resolvedJID(r)
+	return jid, ok, nil
+}
+
+// resolvedJID prefere o número ao LID: é a forma usada no arquivo, na allowlist e nas quotas. A whatsmeow guarda o par
+// LID↔número desta consulta e troca-o ao enviar.
+func resolvedJID(r []types.IsOnWhatsAppResponse) (string, bool) {
 	if len(r) == 0 || !r[0].IsIn {
-		return "", false, nil
+		return "", false
 	}
-	return r[0].JID.ToNonAD().String(), true, nil
+	if pn := r[0].PhoneNumber; pn.Server == types.DefaultUserServer && pn.User != "" {
+		return pn.ToNonAD().String(), true
+	}
+	return r[0].JID.ToNonAD().String(), true
 }
 
 func (a *Adapter) MarkRead(ctx context.Context, chat, sender string, ids []string, ts time.Time) error {
 	c, err := types.ParseJID(chat)
 	if err != nil {
-		return err
+		return invalidJID(err)
 	}
 	var s types.JID
 	if sender != "" {
 		if s, err = types.ParseJID(sender); err != nil {
-			return err
+			return invalidJID(err)
 		}
 	}
 	mids := make([]types.MessageID, len(ids))
 	for i, id := range ids {
 		mids[i] = types.MessageID(id)
 	}
-	return a.cli.MarkRead(ctx, mids, ts, c, s)
+	return sendError(a.cli.MarkRead(ctx, mids, ts, c, s))
 }
 
 func ctxInfo(m wa.OutMessage) *waE2E.ContextInfo {
@@ -145,18 +155,18 @@ func (a *Adapter) build(ctx context.Context, chat types.JID, m wa.OutMessage) (*
 func (a *Adapter) Send(ctx context.Context, m wa.OutMessage) (wa.SentMessage, error) {
 	chat, err := types.ParseJID(m.ChatJID)
 	if err != nil {
-		return wa.SentMessage{}, err
+		return wa.SentMessage{}, invalidJID(err)
 	}
 	if a.cli.Store.ID == nil {
 		return wa.SentMessage{}, errors.New("não emparelhado")
 	}
 	msg, err := a.build(ctx, chat, m)
 	if err != nil {
-		return wa.SentMessage{}, err
+		return wa.SentMessage{}, contentError(err)
 	}
 	resp, err := a.cli.SendMessage(ctx, chat, msg, whatsmeow.SendRequestExtra{ID: types.MessageID(m.ID)})
 	if err != nil {
-		return wa.SentMessage{}, err
+		return wa.SentMessage{}, sendError(err)
 	}
 	own := a.cli.Store.ID.ToNonAD()
 	info := types.MessageInfo{

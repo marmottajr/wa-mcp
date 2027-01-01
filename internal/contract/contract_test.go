@@ -135,3 +135,11 @@ func TestFormatAudioTranscript(t *testing.T) {
 		t.Fatal("vazio")
 	}
 }
+
+// Um código sem mensagem fixa chega ao chamador como "internal".
+func TestRecipientUnavailableReachesTheCaller(t *testing.T) {
+	e := NewError("destinatario_indisponivel")
+	if e.Code != "destinatario_indisponivel" || !strings.Contains(e.Message, "destinatário") {
+		t.Fatalf("%+v", e)
+	}
+}

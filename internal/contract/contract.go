@@ -279,6 +279,8 @@ var errorMessages = map[string]string{
 	"not_group_admin":       "O dono não é admin deste grupo; a operação exige admin.",
 	"group_forbidden":       "O WhatsApp recusou a operação no grupo (sem permissão).",
 	"internal":              "Erro interno.",
+	// falha de um só destinatário (details.reason; details.rule=recipient_cooldown durante a pausa)
+	"destinatario_indisponivel": "Não foi possível enviar para este destinatário. O problema é com o número ou chat indicado (por exemplo, não está no WhatsApp ou o WhatsApp recusou-o), não com o serviço: confirme o número com o dono e não insista. Os envios para outros destinatários continuam a funcionar.",
 	// send_voice_note_tts
 	"tts_not_configured": "Serviço de texto para fala por configurar nesta instalação. Nada foi enviado.",
 	"tts_unavailable":    "Serviço de texto para fala indisponível, ocupado ou sem resposta a tempo. Nada foi enviado; tente mais tarde.",
